@@ -42,6 +42,8 @@
 #define IDLE_TASK_STACK_SIZE        512
 #define LARGER_TASK_STACK_SIZE      768
 #define VENTI_TASK_STACK_SIZE       896
+#define ULTRA_TASK_STACK_SIZE       1056
+#define TRENTA_TASK_STACK_SIZE      1184
 
 /* Default task stack size */
 #define TASK_STACK_SIZE             512
