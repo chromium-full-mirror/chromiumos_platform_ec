@@ -149,12 +149,12 @@ static inline task_ *__task_id_to_ptr(task_id_t id)
 
 void interrupt_disable(void)
 {
-	asm("cpsid i");
+	asm volatile("cpsid i");
 }
 
 void interrupt_enable(void)
 {
-	asm("cpsie i");
+	asm volatile("cpsie i");
 }
 
 inline int is_interrupt_enabled(void)
@@ -162,7 +162,7 @@ inline int is_interrupt_enabled(void)
 	int primask;
 
 	/* Interrupts are enabled when PRIMASK bit is 0 */
-	asm("mrs %0, primask":"=r"(primask));
+	asm volatile("mrs %0, primask" : "=r"(primask));
 
 	return !(primask & 0x1);
 }
@@ -170,15 +170,16 @@ inline int is_interrupt_enabled(void)
 inline int in_interrupt_context(void)
 {
 	int ret;
-	asm("mrs %0, ipsr\n"              /* read exception number */
-	    "lsl %0, #23\n" : "=r"(ret)); /* exception bits are the 9 LSB */
+	asm volatile("mrs %0, ipsr\n" /* read exception number */
+		     "lsl %0, #23\n"
+		     : "=r"(ret)); /* exception bits are the 9 LSB */
 	return ret;
 }
 
 static inline int get_interrupt_context(void)
 {
 	int ret;
-	asm("mrs %0, ipsr\n" : "=r"(ret)); /* read exception number */
+	asm volatile("mrs %0, ipsr\n" : "=r"(ret)); /* read exception number */
 	return ret & 0x1ff;                /* exception bits are the 9 LSB */
 }
 
