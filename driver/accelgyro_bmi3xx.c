@@ -341,6 +341,7 @@ BUILD_ASSERT(sizeof(struct bmi3_irq_burst) <= 64);
  */
 static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 {
+	uint32_t interrupt_timestamp = last_interrupt_timestamp;
 	bool has_read_fifo = false;
 	struct bmi3_irq_burst burst;
 	int fill_lvl;
@@ -387,7 +388,7 @@ static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 		 */
 		memcpy(&fifo_frame.data[1], burst.fifo, sizeof(burst.fifo));
 		fifo_frame.available_fifo_len = 1 + ARRAY_SIZE(burst.fifo);
-		bmi3_parse_fifo_data(s, &fifo_frame, last_interrupt_timestamp);
+		bmi3_parse_fifo_data(s, &fifo_frame, interrupt_timestamp);
 		has_read_fifo = true;
 
 		if (fill_lvl <= ARRAY_SIZE(burst.fifo))
@@ -418,7 +419,7 @@ static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 		if (rv)
 			break;
 
-		bmi3_parse_fifo_data(s, &fifo_frame, last_interrupt_timestamp);
+		bmi3_parse_fifo_data(s, &fifo_frame, interrupt_timestamp);
 	}
 
 	if (i == 200) {
