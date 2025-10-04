@@ -16,10 +16,12 @@ from zmake import multiproc
 from zmake import util
 
 
-class BaseSigner(abc.ABC):  # pylint: disable=too-few-public-methods
+class BaseSigner(abc.ABC):
     """Abstract base for signers."""
 
-    @abc.abstractmethod
+    def __init__(self):
+        self.logger = logging.getLogger(self.__class__.__name__)
+
     def sign(
         self,
         files: Iterable[Tuple[Path, str]],
@@ -34,18 +36,80 @@ class BaseSigner(abc.ABC):  # pylint: disable=too-few-public-methods
             work_dir: A directory to write outputs and temporary files into.
             jobclient: A JobClient object to use.
 
-        Returns:
-            An iterable of 2-tuples (output_path, output_name) which should be
-            copied into the output directory, and the output filename.
+        Yields:
+            2-tuples (output_path, output_name) which should be copied into
+            the output directory, and the output filename.
+        """
+        for path, name in files:
+            if name == "ec.bin":
+                yield from self.sign_ec(path, work_dir, jobclient)
+            else:
+                yield path, name
+
+    @abc.abstractmethod
+    def sign_ec(
+        self,
+        bin_file: Path,
+        work_dir: Path,
+        jobclient: jobserver.JobClient,
+    ) -> Iterable[Tuple[Path, str]]:
+        """Sign an EC binary.
+
+        Args:
+            bin_file: Path to the unsigned EC binary.
+            work_dir: A directory to write outputs and temporary files into.
+            jobclient: A JobClient object to use.
+
+        Yields:
+            2-tuples (output_path, output_name) which should be copied into
+            the output directory, and the output filename.
         """
         raise NotImplementedError
 
+    def _run_futility(
+        self,
+        args: List[Union[str, Path]],
+        work_dir: Path,
+        jobclient: jobserver.JobClient,
+    ) -> None:
+        """Helper to execute futility command.
 
-class NullSigner(BaseSigner):  # pylint: disable=too-few-public-methods
+        Args:
+            args: Command-line arguments.
+            work_dir: A directory to write outputs and temporary files into.
+            jobclient: A JobClient object to use.
+        """
+        proc = jobclient.popen(
+            [util.get_tool_path("futility"), *args],
+            cwd=work_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+        multiproc.LogWriter.log_output(self.logger, logging.DEBUG, proc.stdout)
+        multiproc.LogWriter.log_output(self.logger, logging.ERROR, proc.stderr)
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            # Kill and reap the child process so a hung futility invocation is
+            # not left running in the background.
+            proc.kill()
+            proc.wait()
+            raise
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, proc.args)
+
+
+class NullSigner(BaseSigner):
     """A signer that does nothing."""
 
-    def sign(self, files, work_dir, jobclient):
-        return files
+    def sign_ec(
+        self,
+        bin_file: Path,
+        work_dir: Path,
+        jobclient: jobserver.JobClient,
+    ) -> Iterable[Tuple[Path, str]]:
+        yield bin_file, "ec.bin"
 
 
 class RwsigSigner(BaseSigner):
@@ -65,32 +129,8 @@ class RwsigSigner(BaseSigner):
         Arg:
             key: Path to a RSA key in PEM format.
         """
+        super().__init__()
         self.key = key
-        self.logger = logging.getLogger(self.__class__.__name__)
-
-    def sign(
-        self,
-        files: Iterable[Tuple[Path, str]],
-        work_dir: Path,
-        jobclient: jobserver.JobClient,
-    ) -> Iterable[Tuple[Path, str]]:
-        """Sign a firmware image using rwsig algorithm.
-
-        Args:
-            files: An iterable of 2-tuples (output_path, output_name) of
-                   unsigned artifacts produced by output packer and their name.
-            work_dir: A directory to write outputs and temporary files into.
-            jobclient: A JobClient object to use.
-
-        Returns:
-            An iterable of 2-tuples (output_name, output_path) which should be
-            copied into the output directory, and the output filename.
-        """
-        for path, name in files:
-            if name == "ec.bin":
-                yield from self.sign_ec(path, work_dir, jobclient)
-            else:
-                yield path, name
 
     def sign_ec(
         self,
@@ -106,7 +146,7 @@ class RwsigSigner(BaseSigner):
             jobclient: A JobClient object to use.
 
         Yields:
-            2-tuples (output_name, output_path) which should be copied into
+            2-tuples (output_path, output_name) which should be copied into
             the output directory, and the output filename.
         """
         ec_rw = work_dir / "ec_rw"
@@ -164,28 +204,48 @@ class RwsigSigner(BaseSigner):
         yield signed_bin, "ec.bin"
         yield pri_key, "key.vbprik2"
 
-    def _run_futility(
+
+class RochksumSigner(BaseSigner):
+    """Signer to calculate a checksum for the EC RO.
+
+    This expects that the image is packed using FMAP and contains an EC_RO
+    section with a 32-byte RO_CHECKSUM section at its end to hold the SHA-256
+    checksum.
+
+    When chained with other signers, this signer must run after any signer that
+    modifies EC_RO (such as RwsigSigner, which writes KEY_RO inside EC_RO), or
+    the checksum will be invalidated.
+    """
+
+    def sign_ec(
         self,
-        args: List[Union[str, Path]],
+        bin_file: Path,
         work_dir: Path,
         jobclient: jobserver.JobClient,
-    ) -> None:
-        """Helper to execute futility command.
+    ) -> Iterable[Tuple[Path, str]]:
+        """Calculate checksum of an EC RO binary.
 
         Args:
-            args: Command-line arguments.
+            bin_file: Path to the unsigned EC binary.
             work_dir: A directory to write outputs and temporary files into.
             jobclient: A JobClient object to use.
+
+        Yields:
+            2-tuples (output_path, output_name) which should be copied into
+            the output directory, and the output filename.
         """
-        proc = jobclient.popen(
-            [util.get_tool_path("futility"), *args],
-            cwd=work_dir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
+        signed_bin = work_dir / "ec-rochksum.bin"
+
+        self._run_futility(
+            [
+                "sign",
+                "--type",
+                "ro_chksum",
+                bin_file,
+                signed_bin,
+            ],
+            work_dir,
+            jobclient,
         )
-        multiproc.LogWriter.log_output(self.logger, logging.DEBUG, proc.stdout)
-        multiproc.LogWriter.log_output(self.logger, logging.ERROR, proc.stderr)
-        proc.wait(timeout=60)
-        if proc.returncode:
-            raise subprocess.CalledProcessError(proc.returncode, proc.args)
+
+        yield signed_bin, "ec.bin"
