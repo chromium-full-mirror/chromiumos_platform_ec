@@ -47,6 +47,16 @@ static const struct emul *emul2 = EMUL_DT_GET(TPS6699X_NODE2);
 static const struct device *dev = DEVICE_DT_GET(TPS6699X_NODE);
 static const struct device *dev2 = DEVICE_DT_GET(TPS6699X_NODE2);
 static enum port_control_access access;
+static bool test_cc_cb_called;
+static union cci_event_t test_cc_cb_cci;
+
+static void test_cc_cb(const struct device *dev,
+		       const struct pdc_callback *callback,
+		       union cci_event_t cci_event)
+{
+	test_cc_cb_called = true;
+	test_cc_cb_cci = cci_event;
+}
 
 static void tps6699x_before_test(void *data)
 {
@@ -956,4 +966,63 @@ ZTEST_USER(tps6699x, test_delayed_response)
 	/* Reset delay for subsequent tests */
 	emul_pdc_set_response_delay(emul, 0);
 	zassert_true(pdc_is_init_done(dev));
+}
+
+ZTEST_USER(tps6699x, test_update_retimer_enable)
+{
+	struct pdc_callback callback;
+
+	callback.handler = test_cc_cb;
+	pdc_set_cc_callback(dev, &callback);
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+
+	zassert_ok(pdc_update_retimer_fw(dev, true));
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+
+	pdc_set_cc_callback(dev, NULL);
+}
+
+ZTEST_USER(tps6699x, test_update_retimer_disable)
+{
+	struct pdc_callback callback;
+
+	callback.handler = test_cc_cb;
+	pdc_set_cc_callback(dev, &callback);
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+
+	zassert_ok(pdc_update_retimer_fw(dev, false));
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+
+	pdc_set_cc_callback(dev, NULL);
+}
+
+ZTEST_USER(tps6699x, test_update_retimer_fail)
+{
+	struct pdc_callback callback;
+
+	callback.handler = test_cc_cb;
+	pdc_set_cc_callback(dev, &callback);
+
+	emul_pdc_fail_reg_write(emul, REG_COMMAND_FOR_I2C1);
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+
+	zassert_ok(pdc_update_retimer_fw(dev, true));
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_true(test_cc_cb_cci.error);
+
+	pdc_set_cc_callback(dev, NULL);
 }
