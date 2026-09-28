@@ -1,0 +1,16 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include "../../../../program/ec-aic/rtk-aic/project.overlay"
+
+/ {
+	chosen {
+		cros-ec,espi = &espi0;
+	};
+};
+
+&espi0 {
+	status = "okay";
+};
