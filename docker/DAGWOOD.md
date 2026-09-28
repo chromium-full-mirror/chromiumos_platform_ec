@@ -13,10 +13,10 @@ inside the `ec-builder` container.
 ## Real Device Testing on Dagwood
 
 To run tests against a Dagwood board and EC Add-In Card (AIC) connected to the
-host, use `./dagwood` (in `/workspace/src/platform/ec`) or the
-`run_dagwood_tests.py` helper script. It automatically handles device forwarding
-and configures Twister with the required parameters (toolchain, flash command,
-etc.).
+host, run `./dagwood` through the `run_docker.sh` helper script, which starts
+the container with access to the host's USB devices and serial ports.
+`./dagwood` locates the Dagwood board and its EC serial port and invokes
+Twister with the required parameters (toolchain, flash command, etc.).
 
 Test results are written to `workspace/src/platform/ec/twister-out/`.
 
@@ -27,16 +27,17 @@ startup.
 
 To run all EC-AIC tests on `realtek/rts5912`:
 ```bash
-./run_dagwood_tests.py -p realtek/rts5912
+./run_docker.sh ./dagwood -p realtek/rts5912
 ```
 
 ### Nuvoton (`npcx9/npcx9m7f`) Example
 For Nuvoton boards, the container automatically builds and pre-installs the
-`uartupdatetool` utility and the `npcx_monitor.bin` monitor binary on startup.
+`uartupdatetool` utility and the `npcx_monitor.bin` monitor binary on
+startup.
 
 To run all EC-AIC tests on `npcx9/npcx9m7f`:
 ```bash
-./run_dagwood_tests.py -p npcx9/npcx9m7f
+./run_docker.sh ./dagwood -p npcx9/npcx9m7f
 ```
 
 ### ITE (`it8xxx2/it82002aw`) Example
@@ -44,28 +45,28 @@ For ITE boards, the container pre-installs `itecomdbgr` on image build.
 
 To run all EC-AIC tests on `it8xxx2/it82002aw`:
 ```bash
-./run_dagwood_tests.py -p it8xxx2/it82002aw
+./run_docker.sh ./dagwood -p it8xxx2/it82002aw
 ```
 
 ### Customizing the Run
-You can override the defaults using the script options:
+You can override the defaults using the `./dagwood` options:
 
 *   **Specify one or more test directories**:
     ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -T zephyr/test/ec-aic -T zephyr/test/another-test
+    ./run_docker.sh ./dagwood -p realtek/rts5912 -T zephyr/test/ec-aic -T zephyr/test/another-test
     ```
 *   **Run one or more specific test scenarios**:
     ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -s aic.i2c -s another.scenario
+    ./run_docker.sh ./dagwood -p realtek/rts5912 -s aic.i2c -s another.scenario
     ```
 *   **Specify a different serial port**:
     ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -d /dev/ttyACM0
+    ./run_docker.sh ./dagwood -p realtek/rts5912 -d /dev/ttyACM0
     ```
 
 For help on options:
 ```bash
-./run_dagwood_tests.py -h
+./run_docker.sh ./dagwood -h
 ```
 
 ---
