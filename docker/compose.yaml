@@ -2,38 +2,67 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-# The EC firmware container. Start it with run_docker.sh, which runs
-# "docker compose run --rm shell"; a stopped container cannot be started
-# again.
+# The EC firmware container and named task services. Start them with
+# run_docker.sh or "docker compose run --rm <service>"; a stopped
+# container cannot be started again.
 
 # Name the containers after the image rather than after this directory.
 name: ec-builder
 
+x-ec: &ec
+  build: .
+  image: ec-builder
+  pull_policy: never
+  # Hardware access is granted in three independent layers:
+  #
+  # 1. Bind-mounting /dev makes the host device nodes visible, including
+  #    any device hotplugged or re-enumerated after the container starts.
+  #    A device that resets into a bootloader and comes back as a
+  #    different ttyACM number stays usable.
+  # 2. The device cgroup controller still denies open() on anything
+  #    outside Docker's small default allowlist, so a rule is needed as
+  #    well. "c *:* rmw" grants character devices only: serial ports and
+  #    usbfs work, while block devices (disks) stay inaccessible and the
+  #    default seccomp, AppArmor and capability restrictions remain in
+  #    place.
+  # 3. Sharing the host network namespace and bind-mounting /run/udev
+  #    read-only lets libusb receive kernel hotplug events. Without them,
+  #    a long-running libusb process never sees a device re-enumerate into
+  #    or out of DFU mode.
+  volumes:
+    - ./workspace:/workspace
+    - /dev:/dev
+    - /run/udev:/run/udev:ro
+  device_cgroup_rules:
+    - "c *:* rmw"
+  network_mode: host
+
+# The profile keeps "docker compose up" from starting every task at once;
+# "docker compose run <service>" still starts the service it names.
+x-task: &task
+  <<: *ec
+  profiles: [tools]
+
 services:
   shell:
-    build: .
-    image: ec-builder
-    pull_policy: never
-    # Hardware access is granted in three independent layers:
-    #
-    # 1. Bind-mounting /dev makes the host device nodes visible, including
-    #    any device hotplugged or re-enumerated after the container starts.
-    #    A device that resets into a bootloader and comes back as a
-    #    different ttyACM number stays usable.
-    # 2. The device cgroup controller still denies open() on anything
-    #    outside Docker's small default allowlist, so a rule is needed as
-    #    well. "c *:* rmw" grants character devices only: serial ports and
-    #    usbfs work, while block devices (disks) stay inaccessible and the
-    #    default seccomp, AppArmor and capability restrictions remain in
-    #    place.
-    # 3. Sharing the host network namespace and bind-mounting /run/udev
-    #    read-only lets libusb receive kernel hotplug events. Without them,
-    #    a long-running libusb process never sees a device re-enumerate into
-    #    or out of DFU mode.
-    volumes:
-      - ./workspace:/workspace
-      - /dev:/dev
-      - /run/udev:/run/udev:ro
-    device_cgroup_rules:
-      - "c *:* rmw"
-    network_mode: host
+    <<: *ec
+  zmake:
+    <<: *task
+    entrypoint: ["/entrypoint.sh", "zmake", "--checkout", "/workspace"]
+  twister:
+    <<: *task
+    entrypoint: ["/entrypoint.sh", "./twister"]
+  dagwood:
+    <<: *task
+    entrypoint: ["/entrypoint.sh", "./dagwood"]
+  flash-dagwood-aic:
+    <<: *task
+    entrypoint: ["/entrypoint.sh", "../dagwood/flash.py"]
+  flash-dagwood-fixture:
+    <<: *task
+    entrypoint:
+      - /entrypoint.sh
+      - ../dagwood/build_from_chroot.py
+      - --flash
+      - --flasher
+      - dfu
