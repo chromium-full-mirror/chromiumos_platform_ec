@@ -167,6 +167,9 @@ RUN git clone --depth 1 \
 
 COPY --chmod=755 vpython3 /usr/local/bin/vpython3
 
+# The entrypoint installs the monitor binaries here.
+RUN mkdir -p /usr/share/ec-devutils
+
 # The entrypoint creates the build user with the workspace owner's UID. Free
 # UID 1000, which the base image assigns to an unused "ubuntu" user.
 RUN userdel -r ubuntu
