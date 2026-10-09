@@ -156,6 +156,12 @@ SANOK = "sanok"
 JTRACE = "jtrace"
 SERVO_MICRO = "servo_micro"
 
+_DEFAULT_REMOTE_FLASH_PORT = 10001
+_REMOTE_CONNECT_TIMEOUT_SEC = 10
+_REMOTE_FLASH_TIMEOUT_SEC = 300
+_REMOTE_FLASH_CHUNK_SIZE = 4096
+_REMOTE_FLASH_SUCCESS_MSG = b"REMOTE_FLASH_OK"
+
 GCC = "gcc"
 CLANG = "clang"
 
@@ -434,6 +440,32 @@ class Hardware(Platform):
             if remote_ip:
                 cmd.extend(["--remote", remote_ip + ":" + str(remote_port)])
         elif flasher == SERVO_MICRO:
+            if remote_ip:
+                flash_port = remote_port or _DEFAULT_REMOTE_FLASH_PORT
+                logging.info(
+                    "Sending %s to remote flash_ec listener at %s:%d",
+                    image_path,
+                    remote_ip,
+                    flash_port,
+                )
+                try:
+                    with socket.create_connection(
+                        (remote_ip, flash_port),
+                        timeout=_REMOTE_CONNECT_TIMEOUT_SEC,
+                    ) as sock:
+                        sock.settimeout(_REMOTE_FLASH_TIMEOUT_SEC)
+                        with open(image_path, "rb") as img_file:
+                            sock.sendfile(img_file)
+                        sock.shutdown(socket.SHUT_WR)
+                        response = bytearray()
+                        while chunk := sock.recv(_REMOTE_FLASH_CHUNK_SIZE):
+                            sys.stdout.buffer.write(chunk)
+                            sys.stdout.buffer.flush()
+                            response.extend(chunk)
+                    return _REMOTE_FLASH_SUCCESS_MSG in response
+                except OSError as err:
+                    logging.error("Remote flash failed: %s", err)
+                    return False
             cmd.append(SERVO_MICRO_FLASH_SCRIPT)
         else:
             logging.error('Unknown flasher: "%s"', flasher)
@@ -2338,13 +2370,6 @@ def validate_args_combination(args: argparse.Namespace):
         logging.error(
             "The remote option must be specified when using the "
             "jlink_port or console_port options."
-        )
-        sys.exit(1)
-
-    if args.remote and args.flasher == SERVO_MICRO:
-        logging.error(
-            "The remote option is not supported when flashing with servo "
-            "micro. Use J-Link instead or flash with a local servo micro."
         )
         sys.exit(1)
 
