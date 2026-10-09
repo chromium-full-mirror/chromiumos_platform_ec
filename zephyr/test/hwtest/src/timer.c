@@ -31,13 +31,22 @@ ZTEST(timer, test_crec_usleep)
 	 */
 	k_thread_priority_set(current, K_HIGHEST_APPLICATION_THREAD_PRIO);
 
+#if defined(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
 	uint64_t start_time = sys_clock_cycle_get_64();
+#else
+	uint32_t start_time = sys_clock_cycle_get_32();
+#endif
 	/* This test is trying to test the functionality of crec_usleep, so we
 	 * allow the usage even though it's in Zephyr code.
 	 */
 	crec_usleep(expected_duration); /* NOLINT_EC_SYMBOL */
+#if defined(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+	uint64_t now = sys_clock_cycle_get_64();
+#else
+	uint32_t now = sys_clock_cycle_get_32();
+#endif
 	uint64_t sleep_duration =
-		((sys_clock_cycle_get_64() - start_time) * USEC_PER_SEC) /
+		((uint64_t)(now - start_time) * USEC_PER_SEC) /
 		sys_clock_hw_cycles_per_sec();
 
 	k_thread_priority_set(current, orig_prio);
