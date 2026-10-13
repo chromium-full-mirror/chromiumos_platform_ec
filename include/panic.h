@@ -312,6 +312,18 @@ int command_crash_nested_handler(void);
 int test_command_crash(int argc, const char **argv);
 
 /**
+ * Cancel the pending deferred crash timer (if any) and execute the pending
+ * EC_CMD_CRASH handler synchronously on the caller's thread for unit tests.
+ */
+void test_run_deferred_crash(void);
+
+/**
+ * Clear any pending EC_CMD_CRASH state and cancel the deferred crash timer
+ * for unit test cleanup.
+ */
+void test_cancel_deferred_crash(void);
+
+/**
  * Return size of panic data if valid, or 0 if no valid panic data.
  *
  * Checks magic, minimum size, maximum size, and 4-byte alignment.

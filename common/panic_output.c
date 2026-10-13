@@ -20,9 +20,13 @@
 #include "uart.h"
 #include "usb_console.h"
 #include "util.h"
+#ifdef CONFIG_PLATFORM_EC_HOSTCMD_CRASH
+#include "write_protect.h"
+#endif
 
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/minmax.h>
 
 #include <stdalign.h>
 
@@ -340,7 +344,7 @@ init_pdata:
 	return pdata_ptr;
 }
 
-#ifdef CONFIG_CMD_CRASH
+#if defined(CONFIG_CMD_CRASH) || defined(CONFIG_PLATFORM_EC_HOSTCMD_CRASH)
 /*
  * Disable infinite recursion warning, since we're intentionally doing that
  * here.
@@ -372,91 +376,51 @@ ENABLE_CLANG_WARNING("-Winfinite-recursion")
 ENABLE_GCC_WARNING("-Winfinite-recursion")
 #endif
 
-#ifdef CONFIG_CMD_CRASH_NESTED
-static bool command_crash_nested_enabled;
-static int command_crash_nested_argc;
-static const char **command_crash_nested_argv;
-test_mockable_static void command_crash_nested_enable(int argc,
-						      const char **argv)
+static int trigger_crash(enum ec_crash_type type)
 {
-	command_crash_nested_argc = argc;
-	command_crash_nested_argv = argv;
-	command_crash_nested_enabled = true;
-}
-test_mockable_static void command_crash_nested_disable(void)
-{
-	command_crash_nested_enabled = false;
-}
-/* Forward declare command_crash so it can be referenced in
- * command_crash_nested_handler.
- */
-static int command_crash(const struct shell *sh, size_t argc,
-			 const char **argv);
-/*
- * Called from the panic handler.
- * Triggers a nested crash when enabled.
- */
-int command_crash_nested_handler(void)
-{
-	if (!command_crash_nested_enabled)
-		return 0;
-	/* Must be re-enabled after each run */
-	command_crash_nested_enabled = false;
-	/* Decrement argc and shift argv */
-	return command_crash(NULL, command_crash_nested_argc - 1,
-			     command_crash_nested_argv + 1);
-}
-#endif /* CONFIG_CMD_CRASH_NESTED */
-
-/*****************************************************************************/
-/* Console commands */
-static int command_crash(const struct shell *sh, size_t argc, const char **argv)
-{
-	ARG_UNUSED(sh);
-
-	if (argc < 2)
-		return -EINVAL;
-
-	if (argc > 2) {
-		if (IS_ENABLED(CONFIG_CMD_CRASH_NESTED)) {
-			command_crash_nested_enable(argc, argv);
-		} else {
-			return -EINVAL;
-		}
-	}
-
-	if (!strcasecmp(argv[1], "assert")) {
+	switch (type) {
+	case EC_CRASH_ASSERT:
 		if (!IS_ENABLED(CONFIG_ASSERT)) {
 			panic_printf("Asserts are disabled\n");
 			return -EINVAL;
 		}
 		ASSERT(0);
-	} else if (!strcasecmp(argv[1], "divzero")) {
+		break;
+	case EC_CRASH_DIVZERO: {
 		volatile int one = 1;
 		volatile int zero = 0;
 
 		cflush();
 		panic_printf("%08x", one / zero);
-	} else if (!strcasecmp(argv[1], "udivzero")) {
+		break;
+	}
+	case EC_CRASH_UDIVZERO: {
 		volatile unsigned int one = 1;
 		volatile int zero = 0;
 
 		cflush();
 		panic_printf("%08x", one / zero);
-	} else if (!strcasecmp(argv[1], "stack")) {
+		break;
+	}
+	case EC_CRASH_STACK:
 		stack_overflow_recurse(1);
-	} else if (!strcasecmp(argv[1], "unaligned")) {
+		break;
+	case EC_CRASH_UNALIGNED: {
 		volatile intptr_t unaligned_ptr = 0xcdef;
+
 		cflush();
 		panic_printf("%08x", *(volatile int *)unaligned_ptr);
-	} else if (!strcasecmp(argv[1], "watchdog")) {
+		break;
+	}
+	case EC_CRASH_WATCHDOG:
 		while (1) {
 /* Yield on native posix to avoid locking up the simulated sys clock */
 #ifdef CONFIG_ARCH_POSIX
 			k_cpu_idle();
 #endif
 		}
-	} else if (!strcasecmp(argv[1], "hang")) {
+		break;
+	case EC_CRASH_HANG: {
 		uint32_t lock_key = irq_lock();
 
 		while (1) {
@@ -468,25 +432,129 @@ static int command_crash(const struct shell *sh, size_t argc, const char **argv)
 
 		/* Unreachable, but included for consistency */
 		irq_unlock(lock_key);
-	} else if (!strcasecmp(argv[1], "null")) {
+		break;
+	}
+	case EC_CRASH_NULL: {
 		volatile uintptr_t null_ptr = 0x0;
+
 		cflush();
 		panic_printf("%08x\n", *(volatile unsigned int *)null_ptr);
-	} else if (!strcasecmp(argv[1], "oops")) {
+		break;
+	}
+	case EC_CRASH_OOPS:
 		k_oops();
-	} else {
-		/* Disable nested crash on error */
-		if (IS_ENABLED(CONFIG_CMD_CRASH_NESTED))
-			command_crash_nested_disable();
+		break;
+	default:
 		return -EINVAL;
 	}
 
-	/* Disable nested crash on error */
-	if (IS_ENABLED(CONFIG_CMD_CRASH_NESTED))
-		command_crash_nested_disable();
-
 	/* Everything crashes, so shouldn't get back here */
 	return -EFAULT;
+}
+
+#ifdef CONFIG_CMD_CRASH_NESTED
+static bool command_crash_nested_enabled;
+static size_t command_crash_nested_count;
+static size_t command_crash_nested_index;
+static enum ec_crash_type command_crash_nested_queue[EC_CRASH_MAX_NESTED];
+
+test_mockable_static void
+command_crash_nested_enable(const enum ec_crash_type *types, size_t count)
+{
+	size_t n = min(count, ARRAY_SIZE(command_crash_nested_queue));
+
+	memcpy(command_crash_nested_queue, types,
+	       n * sizeof(command_crash_nested_queue[0]));
+	command_crash_nested_count = n;
+	command_crash_nested_index = 0;
+	command_crash_nested_enabled = (n > 0);
+}
+
+test_mockable_static void command_crash_nested_disable(void)
+{
+	command_crash_nested_enabled = false;
+	command_crash_nested_count = 0;
+	command_crash_nested_index = 0;
+}
+
+/*
+ * Called from the panic handler.
+ * Triggers a nested crash when enabled.
+ */
+int command_crash_nested_handler(void)
+{
+	enum ec_crash_type type;
+
+	if (!command_crash_nested_enabled ||
+	    command_crash_nested_index >= command_crash_nested_count)
+		return 0;
+
+	type = command_crash_nested_queue[command_crash_nested_index++];
+	if (command_crash_nested_index >= command_crash_nested_count)
+		command_crash_nested_enabled = false;
+
+	return trigger_crash(type);
+}
+#endif /* CONFIG_CMD_CRASH_NESTED */
+
+#ifdef CONFIG_CMD_CRASH
+static const char *const crash_type_names[] = {
+	[EC_CRASH_ASSERT] = "assert",	    [EC_CRASH_DIVZERO] = "divzero",
+	[EC_CRASH_UDIVZERO] = "udivzero",   [EC_CRASH_STACK] = "stack",
+	[EC_CRASH_UNALIGNED] = "unaligned", [EC_CRASH_WATCHDOG] = "watchdog",
+	[EC_CRASH_HANG] = "hang",	    [EC_CRASH_NULL] = "null",
+	[EC_CRASH_OOPS] = "oops",
+};
+BUILD_ASSERT(ARRAY_SIZE(crash_type_names) == EC_CRASH_COUNT);
+
+static enum ec_crash_type parse_crash_type(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(crash_type_names); i++) {
+		if (!strcasecmp(name, crash_type_names[i]))
+			return (enum ec_crash_type)i;
+	}
+
+	return EC_CRASH_COUNT;
+}
+
+/*****************************************************************************/
+/* Console commands */
+static int command_crash(const struct shell *sh, size_t argc, const char **argv)
+{
+	enum ec_crash_type primary;
+	int rv;
+
+	ARG_UNUSED(sh);
+
+	if (argc < 2)
+		return -EINVAL;
+
+	if (argc > 2) {
+#ifdef CONFIG_CMD_CRASH_NESTED
+		enum ec_crash_type nested[EC_CRASH_MAX_NESTED];
+		size_t nested_count = argc - 2;
+
+		if (nested_count > EC_CRASH_MAX_NESTED)
+			return -EINVAL;
+
+		for (size_t i = 0; i < nested_count; i++)
+			nested[i] = parse_crash_type(argv[i + 2]);
+
+		command_crash_nested_enable(nested, nested_count);
+#else
+		return -EINVAL;
+#endif
+	}
+
+	primary = parse_crash_type(argv[1]);
+	rv = trigger_crash(primary);
+
+	/* Disable nested crash on error */
+#ifdef CONFIG_CMD_CRASH_NESTED
+	command_crash_nested_disable();
+#endif
+
+	return rv;
 }
 
 SHELL_CMD_ARG_REGISTER(crash, NULL,
@@ -495,8 +563,8 @@ SHELL_CMD_ARG_REGISTER(crash, NULL,
 		       " Repeat argument for nested crashes."
 #endif /* CONFIG_CMD_CRASH_NESTED */
 		       "\nUsage: crash [assert | divzero | udivzero | stack"
-		       " | unaligned | watchdog | hang | null]",
-		       command_crash, 1, 10);
+		       " | unaligned | watchdog | hang | null | oops]",
+		       command_crash, 1, 1 + EC_CRASH_MAX_NESTED);
 
 #ifdef TEST_BUILD
 int test_command_crash(int argc, const char **argv)
@@ -505,6 +573,125 @@ int test_command_crash(int argc, const char **argv)
 }
 #endif /* TEST_BUILD*/
 #endif /* CONFIG_CMD_CRASH */
+
+#ifdef CONFIG_PLATFORM_EC_HOSTCMD_CRASH
+static enum ec_crash_type pending_crashes[1 + EC_CRASH_MAX_NESTED];
+static size_t pending_crash_count;
+
+static void deferred_crash(void)
+{
+	enum ec_crash_type crashes[1 + EC_CRASH_MAX_NESTED];
+	size_t count;
+	unsigned int key;
+
+	key = irq_lock();
+	count = pending_crash_count;
+	if (count > 0) {
+		memcpy(crashes, pending_crashes, count * sizeof(crashes[0]));
+		pending_crash_count = 0;
+	}
+	irq_unlock(key);
+
+	if (count == 0)
+		return;
+
+#ifdef CONFIG_CMD_CRASH_NESTED
+	if (count > 1)
+		command_crash_nested_enable(&crashes[1], count - 1);
+#endif
+
+	trigger_crash(crashes[0]);
+
+#ifdef CONFIG_CMD_CRASH_NESTED
+	command_crash_nested_disable();
+#endif
+}
+DECLARE_DEFERRED(deferred_crash);
+
+#ifdef TEST_BUILD
+void test_run_deferred_crash(void)
+{
+	hook_call_deferred(&deferred_crash_data, -1);
+	deferred_crash();
+}
+
+void test_cancel_deferred_crash(void)
+{
+	unsigned int key = irq_lock();
+
+	pending_crash_count = 0;
+	irq_unlock(key);
+	hook_call_deferred(&deferred_crash_data, -1);
+}
+#endif /* TEST_BUILD */
+
+static bool crash_type_is_valid(uint8_t type)
+{
+	if (type >= EC_CRASH_COUNT)
+		return false;
+
+	if (type == EC_CRASH_ASSERT && !IS_ENABLED(CONFIG_ASSERT))
+		return false;
+
+	return true;
+}
+
+static enum ec_host_cmd_status
+host_command_crash(struct ec_host_cmd_handler_args *args)
+{
+	const struct ec_params_crash *p = args->input_buf;
+	size_t nested_count;
+	unsigned int key;
+
+	if (write_protect_is_asserted())
+		return EC_HOST_CMD_ACCESS_DENIED;
+
+	/*
+	 * CONFIG_EC_HOST_CMD enforces min_rqt_size = sizeof(*p) via
+	 * EC_HOST_CMD_HANDLER_REQ_ONLY, but the legacy hostcmd shim does not.
+	 */
+	if (args->input_buf_size < sizeof(*p))
+		return EC_HOST_CMD_REQUEST_TRUNCATED;
+
+	nested_count = args->input_buf_size - sizeof(*p);
+
+	if (nested_count > 0 && !IS_ENABLED(CONFIG_CMD_CRASH_NESTED))
+		return EC_HOST_CMD_INVALID_PARAM;
+
+	if (nested_count > EC_CRASH_MAX_NESTED)
+		return EC_HOST_CMD_INVALID_PARAM;
+
+	if (!crash_type_is_valid(p->type))
+		return EC_HOST_CMD_INVALID_PARAM;
+
+	for (size_t i = 0; i < nested_count; i++) {
+		if (!crash_type_is_valid(p->nested_types[i]))
+			return EC_HOST_CMD_INVALID_PARAM;
+	}
+
+	key = irq_lock();
+	if (pending_crash_count != 0) {
+		irq_unlock(key);
+		return EC_HOST_CMD_BUSY;
+	}
+	pending_crashes[0] = (enum ec_crash_type)p->type;
+	for (size_t i = 0; i < nested_count; i++)
+		pending_crashes[1 + i] = (enum ec_crash_type)p->nested_types[i];
+	pending_crash_count = 1 + nested_count;
+	irq_unlock(key);
+
+	/*
+	 * Delay the crash slightly to allow the EC to finish transmitting the
+	 * host command response before the system goes down.
+	 */
+	hook_call_deferred(&deferred_crash_data, 50 * MSEC);
+
+	return EC_HOST_CMD_SUCCESS;
+}
+EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_CRASH, host_command_crash, EC_VER_MASK(0),
+			     struct ec_params_crash);
+#endif /* CONFIG_PLATFORM_EC_HOSTCMD_CRASH */
+#endif /* CONFIG_CMD_CRASH || CONFIG_PLATFORM_EC_HOSTCMD_CRASH */
 
 static int command_panicinfo(const struct shell *sh, size_t argc,
 			     const char **argv)

@@ -547,6 +547,7 @@ tests:
     - CONFIG_LINK_TEST_SUITE_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y
+    - CONFIG_PLATFORM_EC_HOSTCMD_CRASH=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -558,6 +559,7 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
+    - CONFIG_PLATFORM_EC_HOSTCMD_CRASH=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf

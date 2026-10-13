@@ -6471,10 +6471,14 @@
 #endif
 
 /**
- * CONFIG_CMD_CRASH_NESTED depends on CONFIG_CMD_CRASH
+ * CONFIG_CMD_CRASH_NESTED depends on CONFIG_CMD_CRASH or
+ * CONFIG_PLATFORM_EC_HOSTCMD_CRASH
  */
-#if !defined(CONFIG_CMD_CRASH) && defined(CONFIG_CMD_CRASH_NESTED)
-#error "CONFIG_CMD_CRASH_NESTED depends on CONFIG_CMD_CRASH"
+#if !defined(CONFIG_CMD_CRASH) &&                     \
+	!defined(CONFIG_PLATFORM_EC_HOSTCMD_CRASH) && \
+	defined(CONFIG_CMD_CRASH_NESTED)
+#error "CONFIG_CMD_CRASH_NESTED depends on CONFIG_CMD_CRASH or " \
+	"CONFIG_PLATFORM_EC_HOSTCMD_CRASH"
 #endif
 
 /*****************************************************************************/

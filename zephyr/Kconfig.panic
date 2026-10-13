@@ -36,14 +36,26 @@ config PLATFORM_EC_CONSOLE_CMD_CRASH
 	     watchdog            - watchdog timer fired
 	     hang                - infinite loop in the EC code
 
-config PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED
-	bool "Enable nesting for the crash console command"
-	default y
-	depends on PLATFORM_EC_CONSOLE_CMD_CRASH
+config PLATFORM_EC_HOSTCMD_CRASH
+	bool "Host command: EC_CMD_CRASH"
+	default y if SOC_FAMILY_INTEL_ISH
+	depends on HAS_HOSTCMD
 	help
-	  Enables nesting for the crash console command.
-	  Calling the crash console command with multiple crash arguments
-	  will result in nested crashes in the order specified.
+	  Enable the EC_CMD_CRASH host command to trigger controlled crashes
+	  over the host command interface for fault-injection testing.
+	  Enabled by default only on ISH builds where there is no accessible
+	  UART console for the 'crash' shell command. The host command is
+	  rejected at runtime with ACCESS_DENIED whenever write protect is
+	  asserted.
+
+config PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED
+	bool "Enable nesting for the crash command"
+	default y
+	depends on PLATFORM_EC_CONSOLE_CMD_CRASH || PLATFORM_EC_HOSTCMD_CRASH
+	help
+	  Enables nesting for the crash console and host commands.
+	  Calling the crash command with multiple crash arguments will result
+	  in nested crashes in the order specified.
 
 config PLATFORM_EC_PANIC_STRIP_GPR
 	bool "Strip general purpose registers"
