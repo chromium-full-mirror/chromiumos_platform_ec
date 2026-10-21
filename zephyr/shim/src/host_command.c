@@ -12,6 +12,13 @@
 #include <zephyr/mgmt/ec_host_cmd/ec_host_cmd.h>
 #include <zephyr/sys/iterable_sections.h>
 
+#define HOST_CMD_MIN_REST_TICKS \
+	k_us_to_ticks_ceil32(CONFIG_HOSTCMD_RATE_LIMITING_MIN_REST)
+#define HOST_CMD_RATE_LIMIT_PERIOD_TICKS \
+	k_us_to_ticks_ceil32(CONFIG_HOSTCMD_RATE_LIMITING_PERIOD)
+#define HOST_CMD_RECESS_TICKS \
+	k_us_to_ticks_ceil32(CONFIG_HOSTCMD_RATE_LIMITING_RECESS)
+
 #ifndef CONFIG_ZTEST
 #ifdef CONFIG_EC_HOST_CMD_DEDICATED_THREAD
 #error "The upstream Host Command subsystem is supported only with reusing " \
@@ -81,11 +88,33 @@ BUILD_ASSERT(offsetof(struct ec_host_response, data_len) ==
 BUILD_ASSERT(offsetof(struct ec_host_response, reserved) ==
 	     offsetof(struct ec_host_cmd_response_header, reserved));
 
+static struct {
+	uint32_t t_last;
+	uint32_t t_recess;
+	struct k_timer timer;
+} hc_rate_limit;
+
+static void host_cmd_recess_expiry(struct k_timer *timer)
+{
+	const struct ec_host_cmd *hc = ec_host_cmd_get_hc();
+
+	ARG_UNUSED(timer);
+
+	if (hc->thread) {
+		k_thread_resume(hc->thread);
+	}
+}
+
 static void ec_host_cmd_user_cb(const struct ec_host_cmd_rx_ctx *rx_ctx,
 				void *user_data)
 {
 	const struct ec_host_cmd_request_header *const rx_header =
 		(void *)rx_ctx->buf;
+	uint32_t t_now;
+	unsigned int key;
+	bool need_recess;
+
+	ARG_UNUSED(user_data);
 
 	/*
 	 * If this is the reboot command, reboot immediately. This gives the
@@ -94,6 +123,39 @@ static void ec_host_cmd_user_cb(const struct ec_host_cmd_rx_ctx *rx_ctx,
 	 */
 	if (rx_header->cmd_id == EC_CMD_REBOOT) {
 		system_reset(SYSTEM_RESET_HARD);
+	}
+
+	/*
+	 * Rate limiting: pause the host command thread when back-to-back
+	 * commands arrive without rest for longer than the rate-limit period
+	 * so lower-priority threads (such as sysworkq watchdog petting) can
+	 * run. Backends invoke ec_host_cmd_rx_notify from ISR or RX callback
+	 * context rather than hc->thread, so suspend hc->thread and arm a
+	 * one-shot timer to resume it after the recess.
+	 */
+	t_now = (uint32_t)k_uptime_ticks();
+	key = irq_lock();
+	if (t_now - hc_rate_limit.t_last > HOST_CMD_MIN_REST_TICKS) {
+		hc_rate_limit.t_recess = t_now;
+	}
+	need_recess = (t_now - hc_rate_limit.t_recess >
+		       HOST_CMD_RATE_LIMIT_PERIOD_TICKS);
+	if (need_recess) {
+		t_now += HOST_CMD_RECESS_TICKS;
+		hc_rate_limit.t_recess = t_now;
+	}
+	hc_rate_limit.t_last = t_now;
+	irq_unlock(key);
+
+	if (need_recess) {
+		const struct ec_host_cmd *hc = ec_host_cmd_get_hc();
+
+		if (hc->thread) {
+			k_thread_suspend(hc->thread);
+			k_timer_start(&hc_rate_limit.timer,
+				      K_TICKS(HOST_CMD_RECESS_TICKS),
+				      K_NO_WAIT);
+		}
 	}
 }
 
@@ -116,6 +178,8 @@ int host_command_upstream_init(void)
 		ec_host_cmd_add_suppressed(hc_suppressed_cmd[i]);
 	}
 #endif
+
+	k_timer_init(&hc_rate_limit.timer, host_cmd_recess_expiry, NULL);
 
 	/* Set the user callback for custom EC procedures */
 	ec_host_cmd_set_user_cb(ec_host_cmd_user_cb, NULL);
