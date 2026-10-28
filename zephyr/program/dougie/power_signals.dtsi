@@ -1,0 +1,47 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <zephyr/dt-bindings/adc/adc.h>
+
+/ {
+	vph_pwr_comp: vph-pwr-comp {
+		compatible = "adc-comparator";
+		io-channels = <&adc0 7>;
+		/*
+		 * 2000 mV VPH_PWR threshold scaled by R8288 (100 kOhm) /
+		 * R8287 (470 kOhm) divider on EC_VPH_PWR_DET (1649 mV).
+		 */
+		threshold-mv = <(2000 * 470 / (100 + 470))>;
+	};
+
+	switchcap: switchcap {
+		compatible = "cros-ec,switchcap-comparator";
+		enable-gpios = <&gpiob 6 GPIO_ACTIVE_HIGH>;
+		power-good-comp = <&vph_pwr_comp>;
+	};
+
+	qcom_ap_pwrseq: qcom-ap-pwrseq {
+		compatible = "cros-ec,qcom-ap-pwrseq";
+		switchcap = <&switchcap>;
+		ap-rst-gpios = <&gpioh 3 (GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
+		ap-suspend-gpios = <&gpiof 1 (GPIO_ACTIVE_HIGH | GPIO_VOLTAGE_1P8)>;
+		power-good-gpios = <&gpiof 2 (GPIO_ACTIVE_HIGH | GPIO_VOLTAGE_1P8)>;
+		pmic-kpd-pwr-gpios = <&gpioj 0 GPIO_ACTIVE_HIGH>;
+		pmic-resin-gpios = <&gpioj 1 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&adc0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@7 {
+		reg = <7>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <10>;
+	};
+};
