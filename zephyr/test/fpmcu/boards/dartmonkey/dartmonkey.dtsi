@@ -8,6 +8,10 @@
 #include "../native_sim.overlay"
 
 / {
+	chosen {
+		zephyr,system-timer = &lptim1;
+	};
+
 	soc {
 		#address-cells = <1>;
 		#size-cells = <1>;
