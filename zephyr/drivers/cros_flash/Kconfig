@@ -125,14 +125,14 @@ config CROS_FLASH_READOUT_PROTECTION
 config CROS_FLASH_CUSTOM_JUMP_STRUCTURE
 	bool "Use custom functions to encode/decode flash jump data"
 	help
-	  If enabled, the driver will call decode_wp_from_sysjump() and
+	  If enabled, the driver will call decode_wp_after_sysjump() and
 	  prepare_wp_jump() to decode/encode flash jump data.
 
 # Backend-specific configs
 
 config CROS_FLASH_STM32_EC_JUMP_STRUCTURE
 	bool "Enable backward compatibility with EC flash jump structure"
-	depends on CROS_FLASH_BACKEND_STM32 && SOC_SERIES_STM32F4X
+	depends on CROS_FLASH_BACKEND_STM32 && (SOC_SERIES_STM32F4X || SOC_SERIES_STM32H7X)
 	default n
 	select CROS_FLASH_CUSTOM_JUMP_STRUCTURE
 	help

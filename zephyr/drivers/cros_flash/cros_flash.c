@@ -420,17 +420,19 @@ static int cros_flash_restore_state(const struct device *dev,
 				    uint32_t prot_flags)
 {
 	struct cros_flash_data *const data = DRV_DATA(dev);
-	int version, size;
 	const void *prev;
+	int version = 0;
+	int size = 0;
 
 	prev = system_get_jump_tag(FLASH_SYSJUMP_TAG, &version, &size);
+
+#ifdef CONFIG_CROS_FLASH_CUSTOM_JUMP_STRUCTURE
+	return decode_wp_after_sysjump(&data->protection, prot_flags, prev,
+				       size, version);
+#else
 	if (!prev)
 		return -ENODATA;
 
-#ifdef CONFIG_CROS_FLASH_CUSTOM_JUMP_STRUCTURE
-	return decode_wp_from_sysjump(&data->protection, prot_flags, prev, size,
-				      version);
-#else
 	if (version != CROS_FLASH_PROT_VERSION ||
 	    size != sizeof(struct cros_flash_protection)) {
 		return -ENOENT;
