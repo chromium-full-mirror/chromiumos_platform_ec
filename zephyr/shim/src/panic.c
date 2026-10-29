@@ -118,6 +118,38 @@ LOG_MODULE_REGISTER(panic, LOG_LEVEL_INF);
 #define PANIC_REG_INFO(pdata) ((pdata)->riscv.regs[10])
 #define PANIC_ARCH_POST_COPY(pdata)
 #elif defined(CONFIG_X86)
+/*
+ * On IA-32 with CONFIG_X86_ENABLE_TSS, double faults enter via the dedicated
+ * TSS task gate (df_handler_bottom() -> z_x86_fatal_error()) without calling
+ * z_x86_unhandled_cpu_exception() or z_x86_page_fault_handler(). Default to
+ * X86_VEC_DOUBLE_FAULT so double faults record vector 8 instead of 0
+ * (Divide By Zero), while all other CPU exceptions and page faults overwrite
+ * this value in their wrappers below.
+ *
+ * TODO(b/439591195): Expose the x86 exception vector upstream in Zephyr (e.g.
+ * via struct arch_esf or a public getter) and remove these --wrap=z_x86_*
+ * linker wrappers.
+ */
+static uint32_t x86_exception_vector = X86_VEC_DOUBLE_FAULT;
+
+FUNC_NORETURN void
+__real_z_x86_unhandled_cpu_exception(uintptr_t vector,
+				     const struct arch_esf *esf);
+FUNC_NORETURN void
+__wrap_z_x86_unhandled_cpu_exception(uintptr_t vector,
+				     const struct arch_esf *esf)
+{
+	x86_exception_vector = vector;
+	__real_z_x86_unhandled_cpu_exception(vector, esf);
+}
+
+void __real_z_x86_page_fault_handler(struct arch_esf *esf);
+void __wrap_z_x86_page_fault_handler(struct arch_esf *esf)
+{
+	x86_exception_vector = X86_VEC_PAGE_FAULT;
+	__real_z_x86_page_fault_handler(esf);
+}
+
 #define PANIC_ARCH PANIC_ARCH_X86
 #define PANIC_REG_LIST(M, M_GPR)      \
 	M_GPR(eax, x86.eax, eax)      \
@@ -133,8 +165,11 @@ LOG_MODULE_REGISTER(panic, LOG_LEVEL_INF);
 #define PANIC_REG_EXCEPTION(pdata) (pdata->x86.eflags)
 #define PANIC_REG_REASON(pdata) (pdata->x86.vector)
 #define PANIC_REG_INFO(pdata) (pdata->x86.error_code)
-#define PANIC_ARCH_POST_COPY(pdata) \
-	((pdata)->x86.task_id = (uint8_t)(uintptr_t)k_current_get())
+#define PANIC_ARCH_POST_COPY(pdata)                                         \
+	do {                                                                \
+		(pdata)->x86.vector = x86_exception_vector;                 \
+		(pdata)->x86.task_id = (uint8_t)(uintptr_t)k_current_get(); \
+	} while (0)
 #elif defined(CONFIG_ARCH_POSIX)
 #define PANIC_ARCH PANIC_ARCH_POSIX
 #define PANIC_REG_LIST(M, M_GPR) \
@@ -300,9 +335,21 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 	}
 
 	if ((PANIC_ARCH != PANIC_ARCH_UNSUPPORTED) && esf) {
+		struct panic_data *pdata;
+
 		panic_data_write_esf(esf);
+		pdata = panic_get_data();
+
+		if (reason == K_ERR_STACK_CHK_FAIL) {
+			panic_set_reason_reg(pdata, PANIC_SW_STACK_OVERFLOW);
+			panic_data_finalize(pdata);
+		} else if (reason != K_ERR_CPU_EXCEPTION) {
+			panic_set_reason_reg(pdata, PANIC_ZEPHYR_FATAL_ERROR);
+			panic_set_info_reg(pdata, reason);
+			panic_data_finalize(pdata);
+		}
 		if (!IS_ENABLED(CONFIG_LOG)) {
-			panic_data_print(panic_get_data());
+			panic_data_print(pdata);
 		}
 	} else {
 		/* If an esf structure is empty, store just the reason provided
