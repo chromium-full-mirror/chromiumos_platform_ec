@@ -30,3 +30,14 @@ tests:
       - CONFIG_PLATFORM_EC_TEMP_SENSOR=y
       - CONFIG_ADC=y
       - CONFIG_ADC_EMUL=y
+
+  # Moonstone project tests
+  fatcat.moonstone.touch_panel:
+    extra_dtc_overlay_files:
+      - boards/moonstone/touch_panel.dtsi
+    extra_configs:
+      - CONFIG_TEST_PROJECT_MOONSTONE=y
+      - CONFIG_TEST_PROJECT_TOUCH_PANEL=y
+      - CONFIG_PLATFORM_EC_HOOKS=y
+      - CONFIG_PLATFORM_EC_LID_SWITCH=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=10000
