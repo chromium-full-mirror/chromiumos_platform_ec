@@ -86,3 +86,19 @@ ZTEST(shell, test_rx_bypass)
 	 */
 	zassert_equal(-1, uart_getc());
 }
+
+extern int irq_count[];
+void sys_trace_isr_enter_user(void);
+
+uint32_t __get_IPSR(void)
+{
+	return 16;
+}
+
+ZTEST(shell, test_irq_command)
+{
+	sys_trace_isr_enter_user();
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "irq"));
+	irq_count[0] = 0;
+}
+
