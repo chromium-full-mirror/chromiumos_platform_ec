@@ -19,6 +19,7 @@
 #include "util.h"
 
 #include <zephyr/mgmt/ec_host_cmd/backend.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 
 #define CPUTS(outstr) cputs(CC_SYSTEM, outstr)
@@ -626,14 +627,15 @@ EC_HOST_CMD_HANDLER(EC_CMD_MKBP_WAKE_MASK, hc_mkbp_wake_mask, EC_VER_MASK(0),
 		    struct ec_params_mkbp_event_wake_mask,
 		    struct ec_response_mkbp_event_wake_mask);
 
-static int command_mkbp_wake_mask(int argc, const char **argv)
+static int command_mkbp_wake_mask(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	if (argc == 3) {
 		char *e;
 		uint32_t new_mask = strtoull(argv[2], &e, 0);
 
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
 		if (strncmp(argv[1], "event", 5) == 0)
@@ -645,21 +647,22 @@ static int command_mkbp_wake_mask(int argc, const char **argv)
 			mkbp_host_event_wake_mask = new_mask;
 #endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
 	} else if (argc != 1) {
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 	}
 
 #ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
-	ccprintf("MKBP host event wake mask: 0x%08x\n",
-		 mkbp_host_event_wake_mask);
+	shell_print(sh, "MKBP host event wake mask: 0x%08x",
+		    mkbp_host_event_wake_mask);
 #endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
-	ccprintf("MKBP event wake mask: 0x%08x\n", mkbp_event_wake_mask);
+	shell_print(sh, "MKBP event wake mask: 0x%08x", mkbp_event_wake_mask);
 #endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(mkbpwakemask, command_mkbp_wake_mask,
-			"[event | hostevent] [new_mask]",
-			"Show or set MKBP event/hostevent wake mask");
+SHELL_CMD_ARG_REGISTER(mkbpwakemask, NULL,
+		       "Show or set MKBP event/hostevent wake mask\n"
+		       "Usage: mkbpwakemask [event | hostevent] [new_mask]",
+		       command_mkbp_wake_mask, 1, 2);
 #endif /* CONFIG_MKBP_(HOST)?EVENT_WAKEUP_MASK */
 
 #ifdef TEST_BUILD

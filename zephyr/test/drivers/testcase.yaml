@@ -531,6 +531,7 @@ tests:
     - host_cmd
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE=y
+    - CONFIG_PLATFORM_EC_KEYBOARD=n
   drivers.console.ec_host_cmd:
     tags:
     - host_cmd

@@ -134,10 +134,13 @@ ZTEST(mkbp_event, test_console_command_wake_mask_event)
 	check_console_cmd("mkbpwakemask hostevent 7934",
 			  "MKBP host event wake mask: 0x00001efe", 0, __FILE__,
 			  __LINE__);
-	check_console_cmd("mkbpwakemask event f", NULL, EC_ERROR_PARAM2,
-			  __FILE__, __LINE__);
-	check_console_cmd("mkbpwakemask event", NULL, EC_ERROR_PARAM_COUNT,
-			  __FILE__, __LINE__);
+	check_console_cmd("mkbpwakemask",
+			  "MKBP host event wake mask: 0x00001efe", 0, __FILE__,
+			  __LINE__);
+	check_console_cmd("mkbpwakemask event f", NULL, -EINVAL, __FILE__,
+			  __LINE__);
+	check_console_cmd("mkbpwakemask event", NULL, -EINVAL, __FILE__,
+			  __LINE__);
 }
 
 ZTEST(mkbp_event, test_host_command_get_events__get_event)

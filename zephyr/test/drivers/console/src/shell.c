@@ -102,3 +102,17 @@ ZTEST(shell, test_irq_command)
 	irq_count[0] = 0;
 }
 
+ZTEST(shell, test_mkbp_kbpress_command)
+{
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress 1 2 1"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress clear"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress 1 2"));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress -1 0"),
+		      -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress 0 -1"),
+		      -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress 0 0 2"),
+		      -EINVAL);
+}
