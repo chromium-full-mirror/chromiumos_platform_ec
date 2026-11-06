@@ -14,6 +14,8 @@
 
 #include <stdarg.h>
 
+#include <zephyr/shell/shell.h>
+
 /* Default to all channels active */
 #ifndef CC_DEFAULT
 #define CC_DEFAULT CC_ALL
@@ -83,7 +85,7 @@ void cflush(void)
 /* Console commands */
 
 /* Set active channels */
-static int command_ch(int argc, const char **argv)
+static int command_ch(const struct shell *sh, size_t argc, char **argv)
 {
 	int i;
 	char *e;
@@ -92,10 +94,10 @@ static int command_ch(int argc, const char **argv)
 	if (argc == 2) {
 		if (strcasecmp(argv[1], "save") == 0) {
 			channel_mask_saved = channel_mask;
-			return EC_SUCCESS;
+			return 0;
 		} else if (strcasecmp(argv[1], "restore") == 0) {
 			channel_mask = channel_mask_saved;
-			return EC_SUCCESS;
+			return 0;
 
 		} else {
 			/* Set the mask */
@@ -104,37 +106,41 @@ static int command_ch(int argc, const char **argv)
 			if (index >= 0) {
 				if (console_channel_is_disabled(index)) {
 					console_channel_enable(argv[1]);
-					ccprintf("chan %s enabled\n", argv[1]);
+					shell_print(sh, "chan %s enabled",
+						    argv[1]);
 				} else {
 					console_channel_disable(argv[1]);
-					ccprintf("chan %s disabled\n", argv[1]);
+					shell_print(sh, "chan %s disabled",
+						    argv[1]);
 				}
 			} else {
 				int m = strtoi(argv[1], &e, 0);
 				if (*e) {
-					return EC_ERROR_PARAM1;
+					return -EINVAL;
 				}
 				/* No disabling the command output channel */
 				channel_mask = m | CC_MASK(CC_COMMAND);
 			}
 
-			return EC_SUCCESS;
+			return 0;
 		}
 	}
 
 	/* Print the list of channels */
-	ccputs(" # Mask     E Channel\n");
+	shell_print(sh, " # Mask     E Channel");
 	for (i = 0; i < CC_CHANNEL_COUNT; i++) {
-		ccprintf("%2d %08x %c %s\n", i, CC_MASK(i),
-			 (channel_mask & CC_MASK(i)) ? '*' : ' ',
-			 channel_names[i]);
+		shell_print(sh, "%2d %08x %c %s", i, CC_MASK(i),
+			    (channel_mask & CC_MASK(i)) ? '*' : ' ',
+			    channel_names[i]);
 		cflush();
 	}
-	return EC_SUCCESS;
-};
-DECLARE_SAFE_CONSOLE_COMMAND(chan, command_ch,
-			     "[ save | restore | <mask> | <name> ]",
-			     "Save, restore, get or set console channel mask");
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(
+	chan, NULL,
+	SHELL_HELP("Save, restore, get or set console channel mask",
+		   "[ save | restore | <mask> | <name> ]"),
+	command_ch, 1, 1);
 
 #ifdef CONFIG_HOSTCMD_CONSOLE_PRINT
 static enum ec_host_cmd_status

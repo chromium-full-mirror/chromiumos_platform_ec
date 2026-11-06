@@ -124,6 +124,13 @@ static const char *cputs_system_message = "cputs(CC_SYSTEM) test output";
 static const char *shell_invalid_param = "Parameter 1 invalid";
 static const char *shell_help_output = "Usage:";
 
+static int command_test_legacy(int argc, const char **argv)
+{
+	return EC_ERROR_PARAM1;
+}
+DECLARE_CONSOLE_COMMAND(test_legacy, command_test_legacy, "[arg]",
+			"Legacy command for testing");
+
 /* Verify that filtering Zephyr log messages still allows legacy
  * EC output through.
  */
@@ -155,7 +162,7 @@ ZTEST_F(console_output, test_legacy_output_with_log_filtered)
 	memset(tx_content, 0, sizeof(tx_content));
 
 	zassert_equal(shell_execute_cmd(get_ec_shell(),
-					"chan not_a_valid_name"),
+					"test_legacy not_a_valid_name"),
 		      EC_ERROR_PARAM1);
 	k_sleep(K_MSEC(1));
 
@@ -167,7 +174,7 @@ ZTEST_F(console_output, test_legacy_output_with_log_filtered)
 	/* Running help on a legacy shell command should generate output. */
 	uart_emul_flush_tx_data(fixture->dev);
 	memset(tx_content, 0, sizeof(tx_content));
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan help"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "test_legacy help"));
 	k_sleep(K_MSEC(1));
 	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
 					 sizeof(tx_content));

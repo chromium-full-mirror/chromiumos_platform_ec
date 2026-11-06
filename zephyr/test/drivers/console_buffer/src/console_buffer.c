@@ -646,7 +646,7 @@ ZTEST_USER(console, test_cprint_too_big)
 
 ZTEST_USER(console, test_cmd_chan_invalid_mask)
 {
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "chan foobar"));
 }
 
