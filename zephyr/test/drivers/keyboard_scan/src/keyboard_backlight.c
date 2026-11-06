@@ -120,12 +120,12 @@ ZTEST(keyboard_backlight, test_console_command__set_off)
 
 ZTEST(keyboard_backlight, test_console_command__bad_params)
 {
-	zassert_equal(EC_ERROR_PARAM1,
-		      shell_execute_cmd(get_ec_shell(), "kblight NaN"), NULL);
-	zassert_equal(EC_ERROR_PARAM1,
-		      shell_execute_cmd(get_ec_shell(), "kblight -1"), NULL);
-	zassert_equal(EC_ERROR_PARAM1,
-		      shell_execute_cmd(get_ec_shell(), "kblight 101"), NULL);
+	zassert_equal(-EINVAL, shell_execute_cmd(get_ec_shell(), "kblight NaN"),
+		      NULL);
+	zassert_equal(-EINVAL, shell_execute_cmd(get_ec_shell(), "kblight -1"),
+		      NULL);
+	zassert_equal(-EINVAL, shell_execute_cmd(get_ec_shell(), "kblight 101"),
+		      NULL);
 }
 
 ZTEST(keyboard_backlight, test_set_backlight__device_not_ready)
