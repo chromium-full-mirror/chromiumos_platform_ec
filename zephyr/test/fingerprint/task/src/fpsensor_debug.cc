@@ -2,6 +2,16 @@
  * Use of this source code is governed by a BSD-style license that can be
  * found in the LICENSE file.
  */
+/*
+ * Included in extern "C" before other headers because
+ * <fpsensor/fpsensor_state.h> transitively includes ARM CMSIS headers that
+ * conflict with C++ linkage on ARM hwtest builds unless linker-defs.h is
+ * included first.
+ */
+extern "C" {
+#include <zephyr/linker/linker-defs.h>
+}
+
 #include "common.h"
 #include "console.h"
 #include "system.h"
@@ -16,6 +26,7 @@
 #include <array>
 #include <ec_commands.h>
 #include <fingerprint/v4l2_types.h>
+#include <fpsensor/fpsensor_state.h>
 #include <fpsensor/fpsensor_state_driver.h>
 #include <fpsensor/fpsensor_utils.h>
 #include <fpsensor_driver.h>
@@ -41,7 +52,16 @@ int system_is_locked(void)
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
-ZTEST_SUITE(fpsensor_debug, NULL, NULL, NULL, NULL, NULL);
+static void fpsensor_debug_reset(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	is_locked = 0;
+	global_context.sensor_mode = 0;
+	global_context.current_capture_type = FP_CAPTURE_SIMPLE_IMAGE;
+}
+
+ZTEST_SUITE(fpsensor_debug, NULL, NULL, fpsensor_debug_reset,
+	    fpsensor_debug_reset, NULL);
 
 ZTEST(fpsensor_debug, test_console_fpinfo)
 {
@@ -50,7 +70,7 @@ ZTEST(fpsensor_debug, test_console_fpinfo)
 
 	char console_input[] = "fpinfo";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_SUCCESS);
+	zassert_ok(rv);
 }
 
 /* TODO(b/371647536): Add other tests of commands in fpsensor_debug to verify
@@ -63,7 +83,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_success)
 
 	char console_input[] = "fpupload 52 image";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_SUCCESS);
+	zassert_ok(rv);
 }
 
 ZTEST(fpsensor_debug, test_command_fpupload_system_is_locked)
@@ -74,7 +94,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_system_is_locked)
 	/* Test for the case when access is denied. */
 	char console_input[] = "fpupload 52 image";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_ACCESS_DENIED);
+	zassert_equal(rv, -EACCES);
 }
 
 ZTEST(fpsensor_debug, test_command_fpupload_one_argument)
@@ -84,7 +104,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_one_argument)
 
 	char console_input[] = "fpupload 52";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT);
+	zassert_equal(rv, -EINVAL);
 }
 
 ZTEST(fpsensor_debug, test_command_fpupload_three_arguments)
@@ -94,7 +114,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_three_arguments)
 
 	char console_input[] = "fpupload 52 image 78";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT);
+	zassert_equal(rv, -EINVAL);
 }
 
 ZTEST(fpsensor_debug, test_command_fpupload_negative_offset)
@@ -104,7 +124,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_negative_offset)
 
 	char console_input[] = "fpupload -1 image";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM1);
+	zassert_equal(rv, -EINVAL);
 }
 
 ZTEST(fpsensor_debug,
@@ -119,7 +139,7 @@ ZTEST(fpsensor_debug,
 		 "fpupload %" PRIu32 " image",
 		 FP_SENSOR_IMAGE_SIZE - FP_SENSOR_IMAGE_OFFSET);
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM1);
+	zassert_equal(rv, -EINVAL);
 }
 
 ZTEST(fpsensor_debug, test_command_fpupload_correct_uploaded_values)
@@ -130,7 +150,7 @@ ZTEST(fpsensor_debug, test_command_fpupload_correct_uploaded_values)
 	std::ranges::fill(fp_buffer, fp_buffer + FP_SENSOR_IMAGE_SIZE, 0);
 	char console_input[] = "fpupload 0 f16e38";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_SUCCESS);
+	zassert_ok(rv);
 	zassert_equal(fp_buffer[FP_SENSOR_IMAGE_OFFSET], 241);
 	zassert_equal(fp_buffer[FP_SENSOR_IMAGE_OFFSET + 1], 110);
 	zassert_equal(fp_buffer[FP_SENSOR_IMAGE_OFFSET + 2], 56);
@@ -146,7 +166,7 @@ ZTEST(fpsensor_debug, test_command_fpcapture_system_is_locked)
 
 	char console_input[] = "fpcapture";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_ACCESS_DENIED);
+	zassert_equal(rv, -EACCES);
 }
 
 ZTEST(fpsensor_debug, test_command_fpcapture_mode_is_negative)
@@ -156,7 +176,7 @@ ZTEST(fpsensor_debug, test_command_fpcapture_mode_is_negative)
 
 	char console_input[] = "fpcapture -1";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM1);
+	zassert_equal(rv, -EINVAL);
 }
 
 ZTEST(fpsensor_debug, test_command_fpcapture_mode_is_too_large)
@@ -168,7 +188,27 @@ ZTEST(fpsensor_debug, test_command_fpcapture_mode_is_too_large)
 	snprintf(console_input, sizeof(console_input), "fpcapture %d",
 		 FP_CAPTURE_TYPE_MAX);
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_PARAM1);
+	zassert_equal(rv, -EINVAL);
+}
+
+ZTEST(fpsensor_debug, test_command_fpcapture_busy)
+{
+	is_locked = 0;
+	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpcapture"), -EIO);
+}
+
+ZTEST(fpsensor_debug, test_command_fpdownload_system_is_locked)
+{
+	is_locked = 1;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpdownload"), -EACCES);
+}
+
+ZTEST(fpsensor_debug, test_command_fpdownload_invalid_capture_type)
+{
+	is_locked = 0;
+	global_context.current_capture_type = FP_CAPTURE_TYPE_MAX;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpdownload"), -EINVAL);
 }
 
 /* TODO(b/371647536): Add other tests of commands in fpsensor_debug to verify
@@ -181,7 +221,49 @@ ZTEST(fpsensor_debug, test_command_fpenroll)
 
 	char console_input[] = "fpenroll";
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
-	zassert_equal(rv, EC_ERROR_ACCESS_DENIED);
+	zassert_equal(rv, -EACCES);
+}
+
+ZTEST(fpsensor_debug, test_command_fpenroll_busy)
+{
+	is_locked = 0;
+	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpenroll"), -EIO);
+	/*
+	 * command_fpenroll() posts TASK_EVENT_UPDATE_CONFIG to fp_task before
+	 * returning; yield so fp_task drains the event on hwtest builds before
+	 * the next test runs.
+	 */
+	if (IS_ENABLED(CONFIG_HW_TEST_FPSENSOR_DEBUG)) {
+		k_msleep(1);
+	}
+}
+
+ZTEST(fpsensor_debug, test_command_fpmatch_system_is_locked)
+{
+	is_locked = 1;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpmatch"), -EACCES);
+}
+
+ZTEST(fpsensor_debug, test_command_fpmatch_busy)
+{
+	is_locked = 0;
+	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpmatch"), -EIO);
+}
+
+ZTEST(fpsensor_debug, test_command_fpclear_busy)
+{
+	is_locked = 0;
+	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpclear"), -EIO);
+}
+
+ZTEST(fpsensor_debug, test_command_fpmaintenance_busy)
+{
+	is_locked = 0;
+	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpmaintenance"), -EIO);
 }
 
 enum ec_error_list

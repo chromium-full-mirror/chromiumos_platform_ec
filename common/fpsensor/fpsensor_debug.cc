@@ -156,6 +156,281 @@ get_image_frame_params(struct fp_image_frame_params_v2 &image_frame_params,
 #endif
 }
 
+#ifdef CONFIG_ZEPHYR
+static int command_fpcapture(const struct shell *sh, size_t argc, char **argv)
+{
+	if (system_is_locked())
+		return -EACCES;
+
+	int capture_type = FP_CAPTURE_SIMPLE_IMAGE;
+
+	if (argc >= 2) {
+		char *e;
+
+		capture_type = strtoi(argv[1], &e, 0);
+		if (*e || capture_type < 0 ||
+		    capture_type >= FP_CAPTURE_TYPE_MAX)
+			return -EINVAL;
+	}
+	const uint32_t mode = FP_MODE_CAPTURE |
+			      ((capture_type << FP_MODE_CAPTURE_TYPE_SHIFT) &
+			       FP_MODE_CAPTURE_TYPE_MASK);
+
+	const enum ec_error_list rc = fp_console_action(mode);
+	if (rc == EC_SUCCESS) {
+		struct fp_image_frame_params_v2 image_frame_params{};
+		int ret = get_image_frame_params(
+			image_frame_params,
+			global_context.current_capture_type);
+		if (ret != EC_RES_SUCCESS) {
+			CPRINTF("Failed to get image frame params, error: %d\n",
+				ret);
+			return ec_error_to_errno(ret);
+		}
+		return ec_error_to_errno(
+			upload_pgm_image(fp_buffer + FP_SENSOR_IMAGE_OFFSET,
+					 image_frame_params));
+	}
+
+	return ec_error_to_errno(rc);
+}
+SHELL_CMD_ARG_REGISTER(fpcapture, NULL, "Capture fingerprint in PGM format",
+		       command_fpcapture, 1, 1);
+
+/* Transfer a chunk of the image from the host to the FPMCU
+ *
+ * Command format:
+ *  fpupload <offset> <hex encoded pixel string>
+ *
+ * To limit the size of the commands, only a chunk of the image is sent for
+ * each command invocation.
+ */
+static int command_fpupload(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(sh);
+	ARG_UNUSED(argc);
+	if (system_is_locked())
+		return -EACCES;
+	int offset = atoi(argv[1]);
+	if (offset < 0)
+		return -EINVAL;
+	uint8_t *dest = fp_buffer + FP_SENSOR_IMAGE_OFFSET + offset;
+
+	const char *pixels_str = argv[2];
+	while (*pixels_str) {
+		if (dest >= fp_buffer + FP_SENSOR_IMAGE_SIZE)
+			return -EINVAL;
+		const char hex_str[] = { pixels_str[0], pixels_str[1], '\0' };
+		*dest = static_cast<uint8_t>(strtol(hex_str, nullptr, 16));
+		pixels_str += 2;
+		++dest;
+	}
+
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(fpupload, NULL,
+		       "Copy fp image onto fpmcu fpsensor buffer",
+		       command_fpupload, 3, 0);
+
+/* Transfer an image from the FPMCU to the host
+ *
+ * Command format:
+ *  fpdownload
+ *
+ * This is useful to verify the data was transferred correctly. Note that it
+ * requires the terminal to be configured as explained in the comment above
+ * upload_pgm_image().
+ */
+static int command_fpdownload(const struct shell *sh, size_t argc, char **argv)
+{
+	if (system_is_locked())
+		return -EACCES;
+
+	struct fp_image_frame_params_v2 image_frame_params{};
+	int ret = get_image_frame_params(image_frame_params,
+					 global_context.current_capture_type);
+	if (ret != EC_RES_SUCCESS) {
+		CPRINTF("Failed to get image frame params, error: %d\n", ret);
+		return ec_error_to_errno(ret);
+	}
+	return ec_error_to_errno(upload_pgm_image(
+		fp_buffer + FP_SENSOR_IMAGE_OFFSET, image_frame_params));
+}
+SHELL_CMD_REGISTER(fpdownload, NULL, "Copy fp image from fpmcu fpsensor buffer",
+		   command_fpdownload);
+
+static int command_fpenroll(const struct shell *sh, size_t argc, char **argv)
+{
+	enum ec_error_list rc;
+	int percent = 0;
+	static const char *const enroll_str[] = { "OK", "Low Quality",
+						  "Immobile", "Low Coverage" };
+
+	if (system_is_locked())
+		return -EACCES;
+
+	while (1) {
+		int tries = 1000;
+
+		rc = fp_console_action(FP_MODE_ENROLL_SESSION |
+				       FP_MODE_ENROLL_IMAGE);
+		if (rc != EC_SUCCESS)
+			break;
+		const uint32_t event = atomic_clear(&global_context.fp_events);
+		percent = EC_MKBP_FP_ENROLL_PROGRESS(event);
+		CPRINTS("Enroll capture: %s (%d%%)",
+			enroll_str[EC_MKBP_FP_ERRCODE(event) & 3], percent);
+		if (percent == 100) {
+			break;
+		}
+		/* wait for finger release between captures */
+		global_context.sensor_mode = FP_MODE_ENROLL_SESSION |
+					     FP_MODE_FINGER_UP;
+		task_set_event(TASK_ID_FPSENSOR, TASK_EVENT_UPDATE_CONFIG);
+		while (tries-- &&
+		       global_context.sensor_mode & FP_MODE_FINGER_UP)
+			crec_usleep(20 * MSEC);
+	}
+	global_context.sensor_mode = 0; /* reset FP_MODE_ENROLL_SESSION */
+	task_set_event(TASK_ID_FPSENSOR, TASK_EVENT_UPDATE_CONFIG);
+
+	return ec_error_to_errno(rc);
+}
+SHELL_CMD_REGISTER(fpenroll, NULL, "Enroll a new fingerprint",
+		   command_fpenroll);
+
+static int command_fpinfo(const struct shell *sh, size_t argc, char **argv)
+{
+#if defined(HAVE_FP_PRIVATE_DRIVER) || defined(BOARD_HOST)
+	size_t fp_sensor_get_info_v2_size =
+		sizeof(struct ec_response_fp_info_v3) +
+		sizeof(struct fp_image_frame_params_v2) * FP_MAX_CAPTURE_TYPES;
+	std::vector<uint8_t> buffer(fp_sensor_get_info_v2_size);
+	auto *info = reinterpret_cast<ec_response_fp_info_v3 *>(buffer.data());
+
+	if (fp_sensor_get_info(info, buffer.size()) < 0) {
+		shell_error(sh, "Failed to get fp_info_v2");
+		return -EIO;
+	}
+
+	constexpr int align = 15;
+
+	shell_print(sh, "%*s: 0x%X (%s)", align, "Vendor ID",
+		    info->sensor_info.vendor_id,
+		    fourcc_to_string(info->sensor_info.vendor_id).c_str());
+	shell_print(sh, "%*s: 0x%X", align, "Product ID",
+		    info->sensor_info.product_id);
+	shell_print(sh, "%*s: 0x%X", align, "Model ID",
+		    info->sensor_info.model_id);
+	shell_print(sh, "%*s: 0x%X", align, "Version",
+		    info->sensor_info.version);
+
+	shell_print(sh, "%*s: 0x%X", align, "Error State",
+		    info->sensor_info.errors);
+
+	shell_print(sh, "%*s: %s", align, "Sensor Strap",
+		    fp_sensor_type_to_str(fpsensor_detect_get_type()));
+
+	for (uint16_t i = 0; i < info->sensor_info.num_capture_types; ++i) {
+		shell_print(sh, "FP Capture Type: %d",
+			    info->image_frame_params[i].fp_capture_type);
+		shell_print(sh, "  %*s: %u x %u %ubpp", align, "Sensor (w x h)",
+			    info->image_frame_params[i].width,
+			    info->image_frame_params[i].height,
+			    info->image_frame_params[i].bpp);
+		shell_print(sh, "  %*s: %u", align, "Frame Size",
+			    info->image_frame_params[i].frame_size);
+		shell_print(
+			sh, "  %*s: %u", align, "Image Data Offset (bytes)",
+			info->image_frame_params[i].image_data_offset_bytes);
+		shell_print(sh, "  %*s: 0x%X (%s)", align, "Pixel Format",
+			    info->image_frame_params[i].pixel_format,
+			    fourcc_to_string(
+				    info->image_frame_params[i].pixel_format)
+				    .c_str());
+	}
+
+	return 0;
+#else
+	shell_error(sh, "fpinfo command not supported on this firmware.");
+	return -EIO;
+#endif
+}
+SHELL_CMD_REGISTER(fpinfo, NULL, "Print fingerprint system info",
+		   command_fpinfo);
+
+static int command_fpmatch(const struct shell *sh, size_t argc, char **argv)
+{
+	if (system_is_locked())
+		return -EACCES;
+
+	const enum ec_error_list rc = fp_console_action(FP_MODE_MATCH);
+	const uint32_t event = atomic_clear(&global_context.fp_events);
+
+	if (rc == EC_SUCCESS && event & EC_MKBP_FP_MATCH) {
+		const uint32_t match_errcode = EC_MKBP_FP_ERRCODE(event);
+
+		CPRINTS("Match: %s (%d)",
+			fp_match_success(match_errcode) ? "YES" : "NO",
+			match_errcode);
+	}
+
+	return ec_error_to_errno(rc);
+}
+SHELL_CMD_REGISTER(fpmatch, NULL, "Run match algorithm against finger",
+		   command_fpmatch);
+
+static int command_fpclear(const struct shell *sh, size_t argc, char **argv)
+{
+	/*
+	 * We intentionally run this on the fp_task so that we use the
+	 * same code path as host commands.
+	 */
+	const enum ec_error_list rc = fp_console_action(FP_MODE_RESET_SENSOR);
+
+	if (rc != EC_SUCCESS)
+		CPRINTS("Failed to clear fingerprint context: %d", rc);
+
+	atomic_clear(&global_context.fp_events);
+
+	return ec_error_to_errno(rc);
+}
+SHELL_CMD_REGISTER(fpclear, NULL, "Clear fingerprint sensor context",
+		   command_fpclear);
+
+static int command_fpmaintenance(const struct shell *sh, size_t argc,
+				 char **argv)
+{
+#ifdef HAVE_FP_PRIVATE_DRIVER
+	uint32_t mode_output = 0;
+	const int rc = fp_set_sensor_mode(FP_MODE_SENSOR_MAINTENANCE,
+					  &mode_output, std::nullopt);
+
+	if (rc != EC_RES_SUCCESS) {
+		/*
+		 * EC host command errors do not directly map to console command
+		 * errors.
+		 */
+		return -EIO;
+	}
+
+	/* Block console until maintenance is finished. */
+	while (global_context.sensor_mode & FP_MODE_SENSOR_MAINTENANCE) {
+		crec_usleep(100 * MSEC);
+	}
+#endif /* #ifdef HAVE_FP_PRIVATE_DRIVER */
+
+	return 0;
+}
+SHELL_CMD_REGISTER(fpmaintenance, NULL, "Run fingerprint sensor maintenance",
+		   command_fpmaintenance);
+
+#else /* !CONFIG_ZEPHYR */
+
+/*
+ * TODO(b/316859625): Remove !CONFIG_ZEPHYR block after migration to Zephyr is
+ * completed.
+ */
 static int command_fpcapture(int argc, const char **argv)
 {
 	if (system_is_locked())
@@ -416,5 +691,7 @@ static int command_fpmaintenance(int argc, const char **argv)
 }
 DECLARE_CONSOLE_COMMAND(fpmaintenance, command_fpmaintenance, nullptr,
 			"Run fingerprint sensor maintenance");
+
+#endif /* CONFIG_ZEPHYR */
 
 #endif /* CONFIG_CMD_FPSENSOR_DEBUG */
