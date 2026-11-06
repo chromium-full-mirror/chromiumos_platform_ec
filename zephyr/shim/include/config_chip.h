@@ -1063,6 +1063,8 @@ extern char mock_end_of_ram_data[CONFIG_PRESERVED_END_OF_RAM_SIZE];
 #undef CONFIG_LED_PWM_COUNT
 #if DT_HAS_COMPAT_STATUS_OKAY(cros_ec_pwm_leds)
 #define CONFIG_LED_PWM_COUNT DT_PROP_LEN(DT_INST(0, cros_ec_pwm_leds), leds)
+#elif defined(CONFIG_PLATFORM_EC_CONSOLE_CMD_LEDTEST) && defined(CONFIG_ZTEST)
+#define CONFIG_LED_PWM_COUNT 1
 #endif
 
 #ifdef CONFIG_PLATFORM_EC_LED_PWM_CHARGE_COLOR
