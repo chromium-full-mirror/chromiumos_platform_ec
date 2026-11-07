@@ -41,10 +41,20 @@ void default_handler(void)
 extern void stack_end(void); /* not technically correct, it's just a pointer */
 extern void reset(void);
 
+#ifdef __clang__
+#if __has_warning("-Wattribute-alias")
+DISABLE_CLANG_WARNING("-Wattribute-alias")
+#endif
+#endif
 DISABLE_GCC_WARNING("-Wattribute-alias")
 /* Call default_handler if svc_handler is not found (task.c is not built) */
 void weak_with_default svc_handler(int desched, task_id_t resched);
 ENABLE_GCC_WARNING("-Wattribute-alias")
+#ifdef __clang__
+#if __has_warning("-Wattribute-alias")
+ENABLE_CLANG_WARNING("-Wattribute-alias")
+#endif
+#endif
 
 /*
  * SVC handler helper
