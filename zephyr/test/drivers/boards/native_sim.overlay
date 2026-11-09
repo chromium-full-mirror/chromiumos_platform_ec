@@ -326,6 +326,14 @@
 		gpio_soc_edp_bl_en: soc_edp_bl_en {
 			gpios = <&gpio1 22 (GPIO_INPUT | GPIO_PULL_UP)>;
 		};
+		gpio_wlc_nrst_conn: wlc_nrst_conn {
+			gpios = <&gpio1 23 GPIO_OUTPUT_LOW>;
+			enum-name = "GPIO_WLC_NRST_CONN";
+		};
+		gpio_wpc_irq: wpc_irq {
+			gpios = <&gpio1 24 GPIO_INPUT>;
+			enum-name = "GPIO_WPC_IRQ";
+		};
 	};
 
 	power-button-keyboard {
@@ -343,7 +351,7 @@
 		low-level;
 		gpio-controller;
 		#gpio-cells = <2>;
-		ngpios = <23>;
+		ngpios = <25>;
 	};
 
 	gpio-interrupts {
@@ -1266,6 +1274,13 @@
 		status = "okay";
 		reg = <0x9>;
 		battery = <&battery>;
+	};
+
+	ctn730_emul: ctn730@28 {
+		compatible = "nxp,ctn730", "cros,i2c-mock";
+		status = "okay";
+		reg = <0x28>;
+		irq-gpios = <&gpio1 24 GPIO_ACTIVE_HIGH>;
 	};
 };
 
