@@ -16,6 +16,8 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 static void update_mapped_memory(void)
 {
 	int i, t;
@@ -83,57 +85,66 @@ static void temp_sensor_init(void)
 }
 DECLARE_HOOK(HOOK_INIT, temp_sensor_init, HOOK_PRIO_DEFAULT);
 
-int print_temps(void)
+static int print_temps_sh(const struct shell *sh)
 {
 	int t, i;
 	int rv, rv1 = EC_SUCCESS;
 
 	for (i = 0; i < TEMP_SENSOR_COUNT; ++i) {
-		ccprintf("  %-20s  ", temp_sensors[i].name);
+		shell_fprintf(sh, SHELL_NORMAL, "  %-20s  ",
+			      temp_sensors[i].name);
 		rv = temp_sensor_read(i, &t);
 		if (rv)
 			rv1 = rv;
 
 		switch (rv) {
 		case EC_SUCCESS:
-			ccprintf("%d K (= %d C)", t, K_TO_C(t));
+			shell_fprintf(sh, SHELL_NORMAL, "%d K (= %d C)", t,
+				      K_TO_C(t));
 #ifdef CONFIG_THROTTLE_AP
 			if (thermal_params[i].temp_fan_off &&
 			    thermal_params[i].temp_fan_max)
-				ccprintf("  %11d%% (%d K and %d K)",
-					 thermal_fan_percent(
-						 thermal_params[i].temp_fan_off,
-						 thermal_params[i].temp_fan_max,
-						 t),
-					 thermal_params[i].temp_fan_off,
-					 thermal_params[i].temp_fan_max);
+				shell_fprintf(
+					sh, SHELL_NORMAL,
+					"  %11d%% (%d K and %d K)",
+					thermal_fan_percent(
+						thermal_params[i].temp_fan_off,
+						thermal_params[i].temp_fan_max,
+						t),
+					thermal_params[i].temp_fan_off,
+					thermal_params[i].temp_fan_max);
 #endif
-			ccprintf("\n");
+			shell_fprintf(sh, SHELL_NORMAL, "\n");
 			break;
 		case EC_ERROR_NOT_POWERED:
-			ccprintf("Not powered\n");
+			shell_print(sh, "Not powered");
 			break;
 		case EC_ERROR_NOT_CALIBRATED:
-			ccprintf("Not calibrated\n");
+			shell_print(sh, "Not calibrated");
 			break;
 		default:
-			ccprintf("Error %d\n", rv);
+			shell_print(sh, "Error %d", rv);
 		}
 	}
 
 	return rv1;
 }
 
+int print_temps(void)
+{
+	return print_temps_sh(get_ec_shell());
+}
+
 /*****************************************************************************/
 /* Console commands */
 
 #ifdef CONFIG_CMD_TEMP_SENSOR
-static int command_temps(int argc, const char **argv)
+static int command_temps(const struct shell *sh, size_t argc, const char **argv)
 {
-	return print_temps();
+	return ec_error_to_errno(print_temps_sh(sh));
 }
-DECLARE_CONSOLE_COMMAND(temps, command_temps, NULL,
-			"Print temp sensors and temp ratio.");
+SHELL_CMD_ARG_REGISTER(temps, NULL, "Print temp sensors and temp ratio.",
+		       command_temps, 1, 0);
 #endif
 
 /*****************************************************************************/

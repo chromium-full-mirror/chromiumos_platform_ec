@@ -14,9 +14,7 @@
 #include "temp_sensor/temp_sensor.h"
 #include "util.h"
 
-#define F75303_RESOLUTION 11
-#define F75303_SHIFT1 (16 - F75303_RESOLUTION)
-#define F75303_SHIFT2 (F75303_RESOLUTION - 8)
+#include <zephyr/shell/shell.h>
 
 static int temps[F75303_IDX_COUNT];
 static int8_t fake_temp[F75303_IDX_COUNT];
@@ -55,15 +53,6 @@ int f75303_get_val(int idx, int *temp)
 
 	*temp = temps[idx];
 	return EC_SUCCESS;
-}
-
-static inline int f75303_reg_to_mk(int16_t reg)
-{
-	int temp_mc;
-
-	temp_mc = (((reg >> F75303_SHIFT1) * 1000) >> F75303_SHIFT2);
-
-	return MILLI_CELSIUS_TO_MILLI_KELVIN(temp_mc);
 }
 
 int f75303_get_val_k(int idx, int *temp_k_ptr)
@@ -111,37 +100,40 @@ void f75303_update_temperature(int idx)
 	}
 }
 
-static int f75303_set_fake_temp(int argc, const char **argv)
+static int f75303_set_fake_temp(const struct shell *sh, size_t argc,
+				const char **argv)
 {
 	int index;
 	int value;
 	char *e;
 
-	if (argc != 3)
-		return EC_ERROR_PARAM_COUNT;
+	ARG_UNUSED(argc);
 
 	index = strtoi(argv[1], &e, 0);
 	if ((*e) || (index < 0) || (index >= F75303_IDX_COUNT))
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (!strcasecmp(argv[2], "off")) {
 		fake_temp[index] = -1;
-		ccprintf("Turn off fake temp mode for sensor %u.\n", index);
-		return EC_SUCCESS;
+		shell_print(sh, "Turn off fake temp mode for sensor %u.",
+			    index);
+		return 0;
 	}
 
 	value = strtoi(argv[2], &e, 0);
 
 	if ((*e) || (value < 0) || (value > 100))
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	fake_temp[index] = value;
-	ccprintf("Force sensor %u = %uC.\n", index, value);
+	shell_print(sh, "Force sensor %u = %uC.", index, value);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(f75303, f75303_set_fake_temp, "<index> <value>|off",
-			"Set fake temperature of sensor f75303.");
+SHELL_CMD_ARG_REGISTER(f75303, NULL,
+		       "Set fake temperature of sensor f75303.\n"
+		       "Usage: f75303 <index> <value>|off",
+		       f75303_set_fake_temp, 3, 0);
 
 static void f75303_init(void)
 {

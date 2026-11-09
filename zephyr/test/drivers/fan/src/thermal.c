@@ -295,6 +295,7 @@ ZTEST(thermal, test_thermal_control_release_hysteresis)
 ZTEST(thermal, test_console_thermalget)
 {
 	CHECK_CONSOLE_CMD("thermalget", "sensor", EC_SUCCESS);
+	CHECK_CONSOLE_CMD("temps", "K (= ", EC_SUCCESS);
 }
 
 ZTEST(thermal, test_console_thermalset)
