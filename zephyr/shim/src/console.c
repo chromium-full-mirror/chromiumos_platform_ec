@@ -245,61 +245,6 @@ void uart_shell_start(void)
 	shell_stopped = false;
 }
 
-#ifdef CONFIG_SHELL_HELP
-static void print_console_help(const char *name,
-			       const struct zephyr_console_command *command)
-{
-	if (command->help) {
-		shell_print(shell_zephyr, "%s", command->help);
-	}
-	if (command->argdesc) {
-		shell_print(shell_zephyr, "Usage: %s %s", name,
-			    command->argdesc);
-	}
-}
-#endif
-
-int zshim_run_ec_console_command(const struct zephyr_console_command *command,
-				 size_t argc, const char **argv)
-{
-	int ret;
-
-	/*
-	 * The Zephyr shell only displays the help string and not
-	 * the argument descriptor when passing "-h" or "--help".  Mimic the
-	 * cros-ec behavior by displaying both the user types "<command> help",
-	 */
-#ifdef CONFIG_SHELL_HELP
-	for (int i = 1; i < argc; i++) {
-		if (!command->help && !command->argdesc)
-			break;
-		if (!strcmp(argv[i], "help")) {
-			print_console_help(argv[0], command);
-			return 0;
-		}
-	}
-#endif
-
-	ret = command->handler(argc, argv);
-	if (ret == EC_SUCCESS)
-		return ret;
-
-	/* Print common parameter error conditions and help on error */
-	if (ret >= EC_ERROR_PARAM1 && ret < EC_ERROR_PARAM_COUNT) {
-		shell_print(shell_zephyr, "Parameter %d invalid",
-			    ret - EC_ERROR_PARAM1 + 1);
-	} else if (ret == EC_ERROR_PARAM_COUNT) {
-		shell_print(shell_zephyr, "Wrong number of parameters");
-	} else {
-		shell_print(shell_zephyr, "Command returned error: %d", ret);
-	}
-
-#ifdef CONFIG_SHELL_HELP
-	print_console_help(argv[0], command);
-#endif
-	return ret;
-}
-
 #if defined(CONFIG_LOG_MODE_MINIMAL) && \
 	!defined(CONFIG_PIGWEED_LOG_TOKENIZED_LIB)
 /* Tokenized logging backend handles updating the AP console buffer
