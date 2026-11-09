@@ -12,6 +12,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
 
 #include <drivers/cros_system.h>
 
@@ -197,20 +198,21 @@ test_mockable void system_hibernate(uint32_t seconds, uint32_t microseconds)
 /**
  * Print low power idle statistics
  */
-static int command_idle_stats(int argc, const char **argv)
+static int command_idle_stats(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	timestamp_t ts = get_time();
 	uint64_t deep_sleep_ticks = cros_system_deep_sleep_ticks();
 	uint64_t deep_sleep_us = k_ticks_to_us_near64(deep_sleep_ticks);
 
-	ccprintf("Time spent in deep-sleep:            %lld.%06llds\n",
-		 deep_sleep_us / USEC_PER_SEC, deep_sleep_us % USEC_PER_SEC);
-	ccprintf("Total time on:                       %lld.%06llds\n",
-		 ts.val / USEC_PER_SEC, ts.val % USEC_PER_SEC);
-	return EC_SUCCESS;
+	shell_print(sh, "Time spent in deep-sleep:            %lld.%06llds",
+		    deep_sleep_us / USEC_PER_SEC, deep_sleep_us % USEC_PER_SEC);
+	shell_print(sh, "Total time on:                       %lld.%06llds",
+		    ts.val / USEC_PER_SEC, ts.val % USEC_PER_SEC);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(idlestats, command_idle_stats, "",
-			"Print last idle stats");
+SHELL_CMD_ARG_REGISTER(idlestats, NULL, "Print last idle stats",
+		       command_idle_stats, 1, 0);
 #endif
 
 const char *system_get_chip_vendor(void)

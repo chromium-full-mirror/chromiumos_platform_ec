@@ -431,8 +431,7 @@ ZTEST(rwsig, test_rwsig_console_command_jump_rw)
 
 	RESET_FAKE(system_run_image_copy)
 	system_is_locked_fake.return_val = 1;
-	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump RW"),
-		      EC_ERROR_ACCESS_DENIED);
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump RW"), -EACCES);
 }
 
 int system_run_image_copy_with_flags(enum ec_image copy,
