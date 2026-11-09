@@ -66,6 +66,12 @@ config BOARD_OCICAT
 	  Build Google Matsu reference board.
 	  This board uses an Intel WCL SoC and ITE EC.
 
+config BOARD_BIANCO
+	bool "Google Ocelot with ITE (it82002) EC"
+	help
+	  Build Google Bianco reference board.
+	  This board uses an Intel WCL SoC and ITE EC.
+
 config BOARD_HEKLA
 	bool "Google Ocelot with Realtek (rtk5915) EC"
 	help

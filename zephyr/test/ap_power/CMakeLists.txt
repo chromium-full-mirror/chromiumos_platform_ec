@@ -43,3 +43,7 @@ target_sources_ifdef(CONFIG_TEST_AP_POWER_ATRIARVP app PRIVATE
 target_sources_ifdef(CONFIG_TEST_AP_POWER_OCELOTRVP app PRIVATE
   ${PLATFORM_EC_PROGRAM_DIR}/ocelot/src/rvp_board_power.c
   src/boards/ocelotrvp.c)
+
+target_sources_ifdef(CONFIG_TEST_AP_POWER_BIANCO app PRIVATE
+  ${PLATFORM_EC_PROGRAM_DIR}/ocelot/bianco/src/board_power.c
+  src/boards/bianco.c)

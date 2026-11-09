@@ -1,0 +1,56 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/* ocelot program common DTS includes */
+
+#include <cros/integrated_fwid.dtsi>
+
+/* bianco project DTS includes */
+
+#include "binman.dtsi"
+#include "gpios.dtsi"
+#include "power_signals.dtsi"
+
+/*
+ * Map I2C buses to common names
+ */
+
+i2c_port_pd1: &i2c1 {};
+i2c_port_ish: &i2c3 {};
+i2c_port_charger: &i2c4 {};
+i2c_port_imvp: &i2c5 {};
+
+
+#include "adc.dtsi"
+#include "battery.dtsi"
+#include "fan.dtsi"
+#include "i2c.dtsi"
+#include "interrupts.dtsi"
+#include "keyboard.dtsi"
+#include "led_pins.dtsi"
+#include "led_policy.dtsi"
+#include "temp_sensors.dtsi"
+#include "uart.dtsi"
+#include "usba.dtsi"
+#include "usbc.dtsi"
+
+#include "../ite_hibernate.dtsi"
+
+/ {
+	cse_early_recovery: cse-early-recovery {
+		compatible = "cros-ec,cse-early-rec";
+		cse-early-rec-gpios = <&gpioj 3 (GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH | GPIO_VOLTAGE_1P8)>;
+	};
+};
+
+/* bianco overrides follow... */
+
+&espi0 {
+	status = "okay";
+};
+
+&sha0 {
+	status = "okay";
+};

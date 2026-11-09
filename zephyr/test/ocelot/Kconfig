@@ -20,4 +20,22 @@ config TEST_DISABLE_INLINE_CHIPSET_IN_STATE
 	  This is used to not define chipset_in_state method as inline
 	  function.
 
+config TEST_OCELOT_BIANCO_KEYBOARD
+	bool "Ocelot bianco keyboard customization tests"
+	help
+	  Enable tests for the keycap label table in
+	  program/ocelot/bianco/src/keyboard_customization.c.
+
+config TEST_OCELOT_BIANCO_SUSPEND_RESUME
+	bool "Ocelot bianco suspend/resume tests"
+	help
+	  Enable tests for the AMP_MUTE_ODL handling in
+	  program/ocelot/bianco/src/suspend_resume.c.
+
+config PLATFORM_EC_KEYBOARD_CUSTOMIZATION
+	bool "Support keyboard customization"
+
+config PLATFORM_EC_KEYBOARD_DEBUG
+	bool "Enable keyboard debug prints"
+
 source "Kconfig.zephyr"

@@ -247,6 +247,11 @@ register_rtk59_project(
     ],
 )
 
+register_it8xxx2_project(
+    project_name="bianco",
+    chip="it8xxx2/it82002bw",
+)
+
 matsu = register_it8xxx2_project(
     project_name="matsu",
 )
@@ -365,6 +370,7 @@ register_ish_project(
 
 # Note for reviews, do not let anyone edit these assertions, the addresses
 # must not change after the first RO release.
+assert_rw_fwid_DO_NOT_EDIT(project_name="bianco", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="blanc", addr=0x80144)
 assert_rw_fwid_DO_NOT_EDIT(project_name="hekla", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="heklas", addr=0x80404)
