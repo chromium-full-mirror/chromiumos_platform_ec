@@ -23,6 +23,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_VBOOT, outstr)
 #define CPRINTS(format, args...) cprints(CC_VBOOT, format, ##args)
@@ -360,75 +362,81 @@ static int get_offset(int offset)
 /****************************************************************************/
 /* Console commands */
 #ifdef CONFIG_CMD_HASH
-static int command_hash(int argc, const char **argv)
+static int command_hash(const struct shell *sh, size_t argc, char **argv)
 {
 	uint32_t offset =
 		CONFIG_EC_WRITABLE_STORAGE_OFF + CONFIG_RW_STORAGE_OFF;
 	uint32_t size = CONFIG_RW_SIZE;
 	char *e;
+	int rv;
 
 	if (argc == 1) {
-		ccprintf("Offset: 0x%08x\n", data_offset);
-		ccprintf("Size:   0x%08x (%d)\n", data_size, data_size);
-		ccprintf("Digest: ");
+		shell_print(sh, "Offset: 0x%08x", data_offset);
+		shell_print(sh, "Size:   0x%08x (%d)", data_size, data_size);
+		shell_fprintf(sh, SHELL_NORMAL, "Digest: ");
 		if (want_abort)
-			ccprintf("(aborting)\n");
+			shell_print(sh, "(aborting)");
 		else if (in_progress)
-			ccprintf("(in progress)\n");
+			shell_print(sh, "(in progress)");
 		else if (hash) {
 			char str_buf[hex_str_buf_size(SHA256_DIGEST_SIZE)];
 
 			snprintf_hex_buffer(str_buf, sizeof(str_buf),
 					    HEX_BUF(hash, SHA256_DIGEST_SIZE));
-			ccprintf("%s\n", str_buf);
+			shell_print(sh, "%s", str_buf);
 		} else
-			ccprintf("(invalid)\n");
+			shell_print(sh, "(invalid)");
 
-		return EC_SUCCESS;
+		return 0;
 	}
 
 	if (argc == 2) {
 		if (!strcasecmp(argv[1], "abort")) {
 			vboot_hash_abort();
-			return EC_SUCCESS;
+			return 0;
 		} else if (!strcasecmp(argv[1], "rw")) {
-			return vboot_hash_start(
+			rv = vboot_hash_start(
 				get_offset(EC_VBOOT_HASH_OFFSET_ACTIVE),
 				get_rw_size(), NULL, 0, VBOOT_HASH_DEFERRED);
+			return rv ? -EINVAL : 0;
 		} else if (!strcasecmp(argv[1], "ro")) {
-			return vboot_hash_start(
+			rv = vboot_hash_start(
 				CONFIG_EC_PROTECTED_STORAGE_OFF +
 					CONFIG_RO_STORAGE_OFF,
 				system_get_image_used(EC_IMAGE_RO), NULL, 0,
 				VBOOT_HASH_DEFERRED);
+			return rv ? -EINVAL : 0;
 		}
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 	}
 
 	if (argc >= 3) {
 		offset = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		size = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 	}
 
 	if (argc == 4) {
 		int nonce = strtoi(argv[3], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 
-		return vboot_hash_start(offset, size, (const uint8_t *)&nonce,
-					sizeof(nonce), VBOOT_HASH_DEFERRED);
+		rv = vboot_hash_start(offset, size, (const uint8_t *)&nonce,
+				      sizeof(nonce), VBOOT_HASH_DEFERRED);
 	} else
-		return vboot_hash_start(offset, size, NULL, 0,
-					VBOOT_HASH_DEFERRED);
+		rv = vboot_hash_start(offset, size, NULL, 0,
+				      VBOOT_HASH_DEFERRED);
+	return rv ? -EINVAL : 0;
 }
-DECLARE_CONSOLE_COMMAND(hash, command_hash,
-			"[abort | ro | rw] | [<offset> <size> [<nonce>]]",
-			"Request hash recomputation");
+SHELL_CMD_ARG_REGISTER(
+	hash, NULL,
+	"Request hash recomputation\n"
+	"Usage: hash [abort | ro | rw] | [<offset> <size> [<nonce>]]",
+	command_hash, 1, 3);
 #endif /* CONFIG_CMD_HASH */
 /****************************************************************************/
 /* Host commands */
