@@ -22,6 +22,7 @@
 #include "util.h"
 
 #include <zephyr/logging/log_ctrl.h>
+#include <zephyr/shell/shell.h>
 
 #include <stdalign.h>
 
@@ -389,7 +390,8 @@ test_mockable_static void command_crash_nested_disable(void)
 /* Forward declare command_crash so it can be referenced in
  * command_crash_nested_handler.
  */
-static int command_crash(int argc, const char **argv);
+static int command_crash(const struct shell *sh, size_t argc,
+			 const char **argv);
 /*
  * Called from the panic handler.
  * Triggers a nested crash when enabled.
@@ -397,34 +399,36 @@ static int command_crash(int argc, const char **argv);
 int command_crash_nested_handler(void)
 {
 	if (!command_crash_nested_enabled)
-		return EC_SUCCESS;
+		return 0;
 	/* Must be re-enabled after each run */
 	command_crash_nested_enabled = false;
 	/* Decrement argc and shift argv */
-	return command_crash(command_crash_nested_argc - 1,
+	return command_crash(NULL, command_crash_nested_argc - 1,
 			     command_crash_nested_argv + 1);
 }
 #endif /* CONFIG_CMD_CRASH_NESTED */
 
 /*****************************************************************************/
 /* Console commands */
-static int command_crash(int argc, const char **argv)
+static int command_crash(const struct shell *sh, size_t argc, const char **argv)
 {
+	ARG_UNUSED(sh);
+
 	if (argc < 2)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (argc > 2) {
 		if (IS_ENABLED(CONFIG_CMD_CRASH_NESTED)) {
 			command_crash_nested_enable(argc, argv);
 		} else {
-			return EC_ERROR_PARAM_COUNT;
+			return -EINVAL;
 		}
 	}
 
 	if (!strcasecmp(argv[1], "assert")) {
 		if (!IS_ENABLED(CONFIG_ASSERT)) {
-			ccprintf("Asserts are disabled\n");
-			return EC_ERROR_PARAM1;
+			panic_printf("Asserts are disabled\n");
+			return -EINVAL;
 		}
 		ASSERT(0);
 	} else if (!strcasecmp(argv[1], "divzero")) {
@@ -432,19 +436,19 @@ static int command_crash(int argc, const char **argv)
 		volatile int zero = 0;
 
 		cflush();
-		ccprintf("%08x", one / zero);
+		panic_printf("%08x", one / zero);
 	} else if (!strcasecmp(argv[1], "udivzero")) {
 		volatile unsigned int one = 1;
 		volatile int zero = 0;
 
 		cflush();
-		ccprintf("%08x", one / zero);
+		panic_printf("%08x", one / zero);
 	} else if (!strcasecmp(argv[1], "stack")) {
 		stack_overflow_recurse(1);
 	} else if (!strcasecmp(argv[1], "unaligned")) {
 		volatile intptr_t unaligned_ptr = 0xcdef;
 		cflush();
-		ccprintf("%08x", *(volatile int *)unaligned_ptr);
+		panic_printf("%08x", *(volatile int *)unaligned_ptr);
 	} else if (!strcasecmp(argv[1], "watchdog")) {
 		while (1) {
 /* Yield on native posix to avoid locking up the simulated sys clock */
@@ -467,14 +471,14 @@ static int command_crash(int argc, const char **argv)
 	} else if (!strcasecmp(argv[1], "null")) {
 		volatile uintptr_t null_ptr = 0x0;
 		cflush();
-		ccprintf("%08x\n", *(volatile unsigned int *)null_ptr);
+		panic_printf("%08x\n", *(volatile unsigned int *)null_ptr);
 	} else if (!strcasecmp(argv[1], "oops")) {
 		k_oops();
 	} else {
 		/* Disable nested crash on error */
 		if (IS_ENABLED(CONFIG_CMD_CRASH_NESTED))
 			command_crash_nested_disable();
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	}
 
 	/* Disable nested crash on error */
@@ -482,28 +486,28 @@ static int command_crash(int argc, const char **argv)
 		command_crash_nested_disable();
 
 	/* Everything crashes, so shouldn't get back here */
-	return EC_ERROR_UNKNOWN;
+	return -EFAULT;
 }
 
-DECLARE_CONSOLE_COMMAND(crash, command_crash,
-			"[assert | divzero | udivzero | stack"
-			" | unaligned"
-			" | watchdog | hang | null]",
-			"Crash the system (for testing)."
-#ifndef CONFIG_CMD_CRASH_NESTED
-			" Repeat argument for nested crashes."
+SHELL_CMD_ARG_REGISTER(crash, NULL,
+		       "Crash the system (for testing)."
+#ifdef CONFIG_CMD_CRASH_NESTED
+		       " Repeat argument for nested crashes."
 #endif /* CONFIG_CMD_CRASH_NESTED */
-);
+		       "\nUsage: crash [assert | divzero | udivzero | stack"
+		       " | unaligned | watchdog | hang | null]",
+		       command_crash, 1, 10);
 
 #ifdef TEST_BUILD
 int test_command_crash(int argc, const char **argv)
 {
-	return command_crash(argc, argv);
+	return command_crash(get_ec_shell(), argc, argv);
 }
 #endif /* TEST_BUILD*/
 #endif /* CONFIG_CMD_CRASH */
 
-static int command_panicinfo(int argc, const char **argv)
+static int command_panicinfo(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
 	struct panic_data *const pdata_ptr = panic_get_data();
 
@@ -511,32 +515,33 @@ static int command_panicinfo(int argc, const char **argv)
 		if (!strcasecmp(argv[1], "clear")) {
 			memset(get_panic_data_write(), 0,
 			       CONFIG_PANIC_DATA_SIZE);
-			ccprintf("Panic info cleared\n");
-			return EC_SUCCESS;
+			shell_print(sh, "Panic info cleared");
+			return 0;
 		} else {
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		}
-	} else if (argc != 1)
-		return EC_ERROR_PARAM_COUNT;
+	}
 
 	if (pdata_ptr) {
-		ccprintf("Saved panic data: 0x%02X %s\n", pdata_ptr->flags,
-			 (pdata_ptr->flags & PANIC_DATA_FLAG_OLD_CONSOLE ?
-				  "" :
-				  "(NEW)"));
+		shell_print(sh, "Saved panic data: 0x%02X %s", pdata_ptr->flags,
+			    (pdata_ptr->flags & PANIC_DATA_FLAG_OLD_CONSOLE ?
+				     "" :
+				     "(NEW)"));
 
 		panic_data_print(pdata_ptr);
 
 		/* Data has now been printed */
 		pdata_ptr->flags |= PANIC_DATA_FLAG_OLD_CONSOLE;
 	} else {
-		ccprintf("No saved panic data available "
-			 "or panic data can't be safely interpreted.\n");
+		shell_print(sh, "No saved panic data available "
+				"or panic data can't be safely interpreted.");
 	}
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(panicinfo, command_panicinfo, "[clear]",
-			"Print info from a previous panic");
+SHELL_CMD_ARG_REGISTER(panicinfo, NULL,
+		       "Print info from a previous panic\n"
+		       "Usage: panicinfo [clear]",
+		       command_panicinfo, 1, 1);
 
 /*****************************************************************************/
 /* Host commands */
