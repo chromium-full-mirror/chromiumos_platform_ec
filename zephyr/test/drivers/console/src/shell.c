@@ -71,8 +71,9 @@ ZTEST(shell, test_shell_stop_read_raw_data)
 
 ZTEST(shell, test_help_command)
 {
-	/* Verify that the `help` subcommand works for a random command */
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "accelinfo help"));
+	/* Verify that the `--help` option works for a random command */
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "accelinfo --help"),
+		      SHELL_CMD_HELP_PRINTED);
 }
 
 ZTEST(shell, test_rx_bypass)

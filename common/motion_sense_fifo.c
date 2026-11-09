@@ -14,6 +14,8 @@
 #include "task.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 #define CPRINTS(format, args...) cprints(CC_MOTION_SENSE, format, ##args)
 
 /**
@@ -722,13 +724,14 @@ void motion_sense_set_data_period(int sensor_num, uint32_t data_period)
 }
 
 #ifdef CONFIG_CMD_ACCEL_FIFO
-static int motion_sense_read_fifo(int argc, char **argv)
+static int motion_sense_read_fifo(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	int count, i;
 	struct ec_response_motion_sensor_data v;
 
 	if (argc < 1)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* Limit the amount of data to avoid saturating the UART buffer */
 	count = min(queue_count(&fifo), 16);
@@ -739,18 +742,21 @@ static int motion_sense_read_fifo(int argc, char **argv)
 			uint64_t timestamp;
 
 			memcpy(&timestamp, v.data, sizeof(v.data));
-			ccprintf("Timestamp: 0x%016llx%s\n", timestamp,
-				 (v.flags & MOTIONSENSE_SENSOR_FLAG_FLUSH ?
-					  " - Flush" :
-					  ""));
+			shell_print(sh, "Timestamp: 0x%016llx%s", timestamp,
+				    (v.flags & MOTIONSENSE_SENSOR_FLAG_FLUSH ?
+					     " - Flush" :
+					     ""));
 		} else {
-			ccprintf("%d %d: %-5d %-5d %-5d\n", i, v.sensor_num,
-				 v.data[X], v.data[Y], v.data[Z]);
+			shell_print(sh, "%d %d: %-5d %-5d %-5d", i,
+				    v.sensor_num, v.data[X], v.data[Y],
+				    v.data[Z]);
 		}
 	}
-	return EC_SUCCESS;
+	return 0;
 }
 
-DECLARE_CONSOLE_COMMAND(fiforead, motion_sense_read_fifo, "id",
-			"Read Fifo sensor");
+SHELL_CMD_ARG_REGISTER(fiforead, NULL,
+		       "Read Fifo sensor\n"
+		       "Usage: fiforead id",
+		       motion_sense_read_fifo, 1, 1);
 #endif /* defined(CONFIG_CMD_ACCEL_FIFO) */
