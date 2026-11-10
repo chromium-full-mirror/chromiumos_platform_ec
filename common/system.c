@@ -1455,31 +1455,29 @@ SHELL_CMD_ARG_REGISTER(hibernate, NULL,
  */
 static void print_build_string(const struct shell *sh)
 {
-	const char *full_build_string;
-	const char *p;
-	size_t next_token_len;
-	size_t line_len = 0;
+	const char *p = system_get_build_info();
 	const size_t max_line_len = 50;
-
-	shell_fprintf(sh, SHELL_NORMAL, "Build:\t");
-	full_build_string = system_get_build_info();
-	p = full_build_string;
+	bool first = true;
 
 	while (*p) {
-		/* Print first token */
-		if (*p == ' ') {
-			next_token_len = strcspn(p + 1, " \0");
-			if (next_token_len + line_len > max_line_len) {
-				line_len = 0;
-				p++;
-				shell_fprintf(sh, SHELL_NORMAL, "\n\t\t");
-				continue;
-			}
+		size_t line_len = strcspn(p, " ");
+
+		while (p[line_len] == ' ') {
+			size_t next_token_len = strcspn(p + line_len + 1, " ");
+
+			if (next_token_len + line_len > max_line_len)
+				break;
+
+			line_len += 1 + next_token_len;
 		}
-		shell_fprintf(sh, SHELL_NORMAL, "%c", *p++);
-		line_len++;
+
+		shell_print(sh, "%s%.*s", first ? "Build:\t" : "\t\t",
+			    (int)line_len, p);
+		first = false;
+		p += line_len;
+		if (*p == ' ')
+			p++;
 	}
-	shell_fprintf(sh, SHELL_NORMAL, "\n");
 }
 
 static int command_version(const struct shell *sh, size_t argc,

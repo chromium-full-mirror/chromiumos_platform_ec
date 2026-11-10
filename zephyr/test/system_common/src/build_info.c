@@ -3,11 +3,13 @@
  * found in the LICENSE file.
  */
 
+#include "console.h"
 #include "host_command.h"
 #include "system.h"
 
 #include <zephyr/device.h>
 #include <zephyr/fff.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/ztest_assert.h>
 #include <zephyr/ztest_test.h>
 
@@ -35,6 +37,11 @@ ZTEST(host_cmd_get_build_info, test_get_build_info)
 	zassert_equal(system_get_build_info_fake.call_count, 1,
 		      "Unexpected call count: %d",
 		      system_get_build_info_fake.call_count);
+
+	system_get_build_info_fake.return_val =
+		"cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe "
+		"tpm2:v0.0.259-2b123456 2026-11-11 10:00:00 user@buildhost";
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "version"));
 }
 
 ZTEST(host_cmd_get_build_info, test_get_build_info_truncated)
@@ -56,4 +63,9 @@ ZTEST(host_cmd_get_build_info, test_get_build_info_truncated)
 	zassert_equal(system_get_build_info_fake.call_count, 1,
 		      "Unexpected call count: %d",
 		      system_get_build_info_fake.call_count);
+
+	system_get_build_info_fake.return_val =
+		"cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe "
+		"tpm2:v0.0.259-2b123456 2026-11-11 10:00:00 user@buildhost";
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "version"));
 }
