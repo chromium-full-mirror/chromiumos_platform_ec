@@ -79,5 +79,7 @@ class BaseEcFlasher(abc.ABC):
                 logger.error("Error during flasher cleanup: %s", err)
 
             if self.servo:
-                self._try_apshutdown()
-                self.servo.restore_state()
+                try:
+                    self._try_apshutdown()
+                finally:
+                    self.servo.restore_state()

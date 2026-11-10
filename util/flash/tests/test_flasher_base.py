@@ -105,6 +105,27 @@ class TestBaseEcFlasher(unittest.TestCase):
         )
         self.servo.restore_state.assert_called_once()
 
+    @patch("time.sleep")
+    def test_run_restores_state_if_apshutdown_fails(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Verify restore_state runs even if _try_apshutdown raises in finally."""
+        self.args.try_apshutdown = True
+        self.args.try_apshutdown_count = 1
+
+        # First _try_apshutdown() sets ec_uart_regexp and sends 1 apshutdown;
+        # second _try_apshutdown() in finally raises a non-ServoError.
+        self.servo.set.side_effect = [
+            None,
+            None,
+            RuntimeError("Unexpected error"),
+        ]
+
+        with self.assertRaises(RuntimeError):
+            self.flasher.run()
+
+        self.servo.restore_state.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
