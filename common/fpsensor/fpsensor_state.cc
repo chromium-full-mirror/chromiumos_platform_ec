@@ -377,6 +377,26 @@ static enum ec_status fp_command_context(struct host_cmd_handler_args *args)
 		if (global_context.sensor_mode & FP_MODE_RESET_SENSOR)
 			return EC_RES_BUSY;
 
+		static_assert(sizeof(global_context.user_id) ==
+			      sizeof(p->userid));
+
+		/* Allow idempotent retries if user ID matches. */
+		if (safe_memcmp(global_context.user_id.data(), p->userid,
+				global_context.user_id.size()) == 0) {
+			return EC_RES_SUCCESS;
+		}
+
+		/*
+		 * Once a user ID has been set, mutating the session context
+		 * identifier out-of-band is prohibited. This enforces the
+		 * security invariant that the active user ID remains strictly
+		 * bound to the currently loaded template set.
+		 */
+		if (global_context.fp_encryption_status &
+		    FP_CONTEXT_USER_ID_SET) {
+			return EC_RES_ACCESS_DENIED;
+		}
+
 		memcpy(global_context.user_id.data(), p->userid,
 		       sizeof(global_context.user_id));
 
