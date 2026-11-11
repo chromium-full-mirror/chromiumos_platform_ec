@@ -330,8 +330,8 @@ struct pdc_data_t {
 	struct k_event pdc_event;
 	/* Events to be processed */
 	uint32_t events;
-	/* Deferred handler to trigger event to check if data is ready */
-	struct k_work_delayable data_ready;
+	/* Timer to trigger event to check if data is ready */
+	struct k_timer data_ready;
 	/* Deferred handler to trigger event when new contract has been stable
 	 * long enough that PDC should accept SRDY.
 	 */
@@ -2525,11 +2525,17 @@ static void st_task_wait_entry(void *o)
 	print_current_state(data);
 }
 
-static void tps_check_data_ready(struct k_work *work)
+static void st_task_wait_exit(void *o)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct pdc_data_t *data = (struct pdc_data_t *)o;
+
+	k_timer_stop(&data->data_ready);
+}
+
+static void tps_check_data_ready(struct k_timer *timer)
+{
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, data_ready);
+		CONTAINER_OF(timer, struct pdc_data_t, data_ready);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -2562,8 +2568,8 @@ static enum smf_state_result st_task_wait_run(void *o)
 		LOG_INF("TI%d: Data not ready, check again in %d ms (0x%08x)",
 			cfg->connector_number, PDC_TI_DATA_READY_TIME_MS,
 			cmd.command);
-		k_work_reschedule(&data->data_ready,
-				  K_MSEC(PDC_TI_DATA_READY_TIME_MS));
+		k_timer_start(&data->data_ready,
+			      K_MSEC(PDC_TI_DATA_READY_TIME_MS), K_NO_WAIT);
 		return SMF_EVENT_HANDLED;
 	}
 
@@ -2751,7 +2757,7 @@ static const struct smf_state states[] = {
 					       st_error_recovery_run, NULL,
 					       NULL, NULL),
 	[ST_TASK_WAIT] = SMF_CREATE_STATE(st_task_wait_entry, st_task_wait_run,
-					  NULL, NULL, NULL),
+					  st_task_wait_exit, NULL, NULL),
 	[ST_SUSPENDED] = SMF_CREATE_STATE(st_suspended_entry, st_suspended_run,
 					  NULL, NULL, NULL),
 	[ST_DISABLE] = SMF_CREATE_STATE(st_disable_entry, st_disable_run, NULL,
@@ -3564,7 +3570,7 @@ static int pdc_init(const struct device *dev)
 
 	k_event_init(&data->pdc_event);
 	k_mutex_init(&data->mtx);
-	k_work_init_delayable(&data->data_ready, tps_check_data_ready);
+	k_timer_init(&data->data_ready, tps_check_data_ready, NULL);
 	k_work_init_delayable(&data->new_power_contract,
 			      tps_notify_new_power_contract);
 	k_work_init_delayable(&data->delayed_post, tps_delayed_post);
