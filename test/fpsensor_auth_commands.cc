@@ -718,9 +718,26 @@ test_static enum ec_error_list test_fp_command_establish_session_load_pk(void)
 	return EC_SUCCESS;
 }
 
+static enum ec_error_list set_tpm_seed_without_session(
+	const std::array<uint8_t, FP_CONTEXT_TPM_BYTES> &tpm_seed)
+{
+	global_context.fp_encryption_status &= ~FP_ENC_STATUS_SEED_SET;
+
+	struct ec_params_fp_seed seed_params = {
+		.struct_version = FP_TEMPLATE_FORMAT_VERSION,
+		.reserved = 0,
+	};
+	std::ranges::copy(tpm_seed, seed_params.seed);
+
+	TEST_EQ(test_send_host_command(EC_CMD_FP_SEED, 0, &seed_params,
+				       sizeof(seed_params), NULL, 0),
+		EC_RES_SUCCESS, "%d");
+
+	return EC_SUCCESS;
+}
+
 test_static enum ec_error_list test_fp_command_template_decrypted(void)
 {
-	std::array<uint8_t, FP_PAIRING_KEY_LEN> pairing_key;
 	std::array<uint8_t, FP_CONTEXT_TPM_BYTES> tpm_seed = {
 		1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5,
 		6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1,
@@ -730,24 +747,9 @@ test_static enum ec_error_list test_fp_command_template_decrypted(void)
 	reset_session();
 	global_context.sensor_mode = 0;
 
-	TEST_EQ(initialize_pairing_key(pairing_key), EC_SUCCESS, "%d");
+	TEST_EQ(set_tpm_seed_without_session(tpm_seed), EC_SUCCESS, "%d");
 
 	struct ec_response_fp_generate_nonce nonce_response;
-	struct ec_params_fp_establish_session session_params = {};
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_GENERATE_NONCE, 0, NULL, 0,
-				       &nonce_response, sizeof(nonce_response)),
-		EC_RES_SUCCESS, "%d");
-
-	TEST_EQ(generate_valid_establish_session_request(
-			pairing_key, nonce_response.nonce, tpm_seed,
-			&session_params),
-		EC_SUCCESS, "%d");
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_ESTABLISH_SESSION, 0,
-				       &session_params, sizeof(session_params),
-				       NULL, 0),
-		EC_RES_SUCCESS, "%d");
 
 	constexpr size_t head_size = offsetof(ec_params_fp_template, data);
 	constexpr size_t metadata_size =
@@ -817,7 +819,6 @@ test_static enum ec_error_list test_fp_command_template_decrypted(void)
 // Test that legacy format (v3) isn't accepted by commit function.
 test_static enum ec_error_list test_fp_command_commit_v3(void)
 {
-	std::array<uint8_t, FP_PAIRING_KEY_LEN> pairing_key;
 	std::array<uint8_t, FP_CONTEXT_TPM_BYTES> tpm_seed = {
 		1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5,
 		6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1,
@@ -827,24 +828,7 @@ test_static enum ec_error_list test_fp_command_commit_v3(void)
 	reset_session();
 	global_context.sensor_mode = 0;
 
-	TEST_EQ(initialize_pairing_key(pairing_key), EC_SUCCESS, "%d");
-
-	struct ec_response_fp_generate_nonce nonce_response;
-	struct ec_params_fp_establish_session session_params = {};
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_GENERATE_NONCE, 0, NULL, 0,
-				       &nonce_response, sizeof(nonce_response)),
-		EC_RES_SUCCESS, "%d");
-
-	TEST_EQ(generate_valid_establish_session_request(
-			pairing_key, nonce_response.nonce, tpm_seed,
-			&session_params),
-		EC_SUCCESS, "%d");
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_ESTABLISH_SESSION, 0,
-				       &session_params, sizeof(session_params),
-				       NULL, 0),
-		EC_RES_SUCCESS, "%d");
+	TEST_EQ(set_tpm_seed_without_session(tpm_seed), EC_SUCCESS, "%d");
 
 	constexpr size_t head_size = offsetof(ec_params_fp_template, data);
 	constexpr size_t metadata_size =
@@ -899,7 +883,6 @@ test_static enum ec_error_list test_fp_command_commit_v3(void)
 // Test that trivial positive match salt will be detected into an error.
 test_static enum ec_error_list test_fp_command_commit_trivial_salt(void)
 {
-	std::array<uint8_t, FP_PAIRING_KEY_LEN> pairing_key;
 	std::array<uint8_t, FP_CONTEXT_TPM_BYTES> tpm_seed = {
 		1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5,
 		6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1,
@@ -909,24 +892,7 @@ test_static enum ec_error_list test_fp_command_commit_trivial_salt(void)
 	reset_session();
 	global_context.sensor_mode = 0;
 
-	TEST_EQ(initialize_pairing_key(pairing_key), EC_SUCCESS, "%d");
-
-	struct ec_response_fp_generate_nonce nonce_response;
-	struct ec_params_fp_establish_session session_params = {};
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_GENERATE_NONCE, 0, NULL, 0,
-				       &nonce_response, sizeof(nonce_response)),
-		EC_RES_SUCCESS, "%d");
-
-	TEST_EQ(generate_valid_establish_session_request(
-			pairing_key, nonce_response.nonce, tpm_seed,
-			&session_params),
-		EC_SUCCESS, "%d");
-
-	TEST_EQ(test_send_host_command(EC_CMD_FP_ESTABLISH_SESSION, 0,
-				       &session_params, sizeof(session_params),
-				       NULL, 0),
-		EC_RES_SUCCESS, "%d");
+	TEST_EQ(set_tpm_seed_without_session(tpm_seed), EC_SUCCESS, "%d");
 
 	// Templates will only be decrypted in active context.
 	struct ec_params_fp_context_v1 ctx_params = {
@@ -2187,6 +2153,27 @@ test_static enum ec_error_list test_fp_command_establish_session_busy(void)
 	return EC_SUCCESS;
 }
 
+test_static enum ec_error_list
+test_fp_command_template_v0_disabled_under_auth(void)
+{
+	std::array<uint8_t, SHA256_DIGEST_LENGTH> session_key{};
+
+	fp_reset_and_clear_context();
+	reset_session();
+	global_context.sensor_mode = 0;
+
+	TEST_EQ(establish_session(session_key), EC_SUCCESS, "%d");
+
+	struct ec_params_fp_template params = {};
+
+	TEST_EQ(test_send_host_command(EC_CMD_FP_TEMPLATE, 0, &params,
+				       sizeof(params), NULL, 0),
+		EC_RES_ACCESS_DENIED, "%d");
+	TEST_EQ(global_context.templ_valid, 0, "%d");
+
+	return EC_SUCCESS;
+}
+
 } // namespace
 
 void run_test(int argc, const char **argv)
@@ -2222,6 +2209,7 @@ void run_test(int argc, const char **argv)
 	RUN_TEST(test_fp_command_template_decrypted);
 	RUN_TEST(test_fp_command_commit_v3);
 	RUN_TEST(test_fp_command_commit_trivial_salt);
+	RUN_TEST(test_fp_command_template_v0_disabled_under_auth);
 	RUN_TEST(test_fp_command_generate_challenge);
 	RUN_TEST(test_fp_command_generate_challenge_fail_no_session);
 	RUN_TEST(test_fp_validate_request);
