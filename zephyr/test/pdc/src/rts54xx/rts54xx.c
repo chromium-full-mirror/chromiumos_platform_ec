@@ -768,3 +768,43 @@ ZTEST_USER(rts54xx, test_st_disable_on_i2c_failure)
 	zassert_ok(emul_pdc_idle_wait(emul));
 	zassert_equal(PDC_DRIVER_INIT_STATE_SUCCESS, pdc_is_init_done(dev));
 }
+
+#define RTK_FWVER(major, minor, patch)        \
+	((((uint32_t)(major) & 0xFF) << 16) | \
+	 (((uint32_t)(minor) & 0xFF) << 8) | ((uint32_t)(patch) & 0xFF))
+
+ZTEST_USER(rts54xx, test_fw_series)
+{
+	const struct {
+		uint32_t fw_version;
+		enum pdc_fw_series_t expected;
+	} cases[] = {
+		{ RTK_FWVER(0, 1, 2), PDC_FW_SERIES_RTK_BRINGUP },
+		{ RTK_FWVER(1, 2, 3), PDC_FW_SERIES_RTK_TEST },
+		{ RTK_FWVER(2, 3, 4), PDC_FW_SERIES_RTK_BRINGUP },
+		{ RTK_FWVER(3, 4, 5), PDC_FW_SERIES_INVALID },
+		{ RTK_FWVER(15, 0, 0), PDC_FW_SERIES_INVALID },
+		{ RTK_FWVER(16, 0, 0), PDC_FW_SERIES_RTK_RELEASE },
+		{ RTK_FWVER(255, 1, 2), PDC_FW_SERIES_RTK_RELEASE },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct pdc_info_t info_in = {
+			.fw_version = cases[i].fw_version,
+		};
+		struct pdc_info_t info_out = { 0 };
+
+		zassert_ok(emul_pdc_set_info(emul, &info_in));
+		zassert_ok(pdc_get_info(dev, &info_out, true));
+		zassert_ok(emul_pdc_idle_wait(emul));
+
+		zassert_equal(
+			info_out.fw_version, cases[i].fw_version,
+			"FW version mismatch: got 0x%08x, expected 0x%08x",
+			info_out.fw_version, cases[i].fw_version);
+		zassert_equal(info_out.fw_series, cases[i].expected,
+			      "FW version 0x%08x: got series %d, expected %d",
+			      cases[i].fw_version, info_out.fw_series,
+			      cases[i].expected);
+	}
+}
