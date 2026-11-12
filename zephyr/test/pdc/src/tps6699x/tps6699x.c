@@ -1337,3 +1337,45 @@ ZTEST_USER(tps6699x, test_deferred_irq_skipped_when_comms_suspended)
 	k_sleep(K_MSEC(SLEEP_MS));
 	zassert_ok(emul_pdc_idle_wait(emul));
 }
+
+#define TI_FWVER(series, major, minor, patch)  \
+	((((uint32_t)(series) & 0xFF) << 24) | \
+	 (((uint32_t)(major) & 0xFF) << 16) |  \
+	 (((uint32_t)(minor) & 0xFF) << 8) | ((uint32_t)(patch) & 0xFF))
+
+ZTEST_USER(tps6699x, test_fw_series)
+{
+	const struct {
+		uint32_t fw_version;
+		enum pdc_fw_series_t expected;
+	} cases[] = {
+		{ TI_FWVER(0x00, 1, 2, 3), PDC_FW_SERIES_TI_PROD },
+		{ TI_FWVER(0xF2, 1, 2, 3), PDC_FW_SERIES_TI_PROD },
+		{ TI_FWVER(0xC0, 1, 2, 3), PDC_FW_SERIES_TI_RC },
+		{ TI_FWVER(0xC2, 1, 2, 3), PDC_FW_SERIES_TI_RC },
+		{ TI_FWVER(0xE0, 1, 2, 3), PDC_FW_SERIES_TI_ENG },
+		{ TI_FWVER(0xE2, 1, 2, 3), PDC_FW_SERIES_TI_ENG },
+		{ TI_FWVER(0x01, 1, 2, 3), PDC_FW_SERIES_INVALID },
+		{ TI_FWVER(0xFF, 1, 2, 3), PDC_FW_SERIES_INVALID },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct pdc_info_t info_in = {
+			.fw_version = cases[i].fw_version,
+		};
+		struct pdc_info_t info_out = { 0 };
+
+		zassert_ok(emul_pdc_set_info(emul, &info_in));
+		zassert_ok(pdc_get_info(dev, &info_out, true));
+		zassert_ok(emul_pdc_idle_wait(emul));
+
+		zassert_equal(
+			info_out.fw_version, cases[i].fw_version,
+			"FW version mismatch: got 0x%08x, expected 0x%08x",
+			info_out.fw_version, cases[i].fw_version);
+		zassert_equal(info_out.fw_series, cases[i].expected,
+			      "FW version 0x%08x: got series %d, expected %d",
+			      cases[i].fw_version, info_out.fw_series,
+			      cases[i].expected);
+	}
+}

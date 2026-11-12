@@ -1842,6 +1842,24 @@ static int cmd_get_ic_status_sync_internal(const struct pdc_config_t *cfg,
 	/* TI FW main version */
 	info->fw_version = version.version;
 
+	switch (PDC_FWVER_GET_SERIES(info->fw_version)) {
+	case 0x00:
+	case 0xF2:
+		info->fw_series = PDC_FW_SERIES_TI_PROD;
+		break;
+	case 0xC0:
+	case 0xC2:
+		info->fw_series = PDC_FW_SERIES_TI_RC;
+		break;
+	case 0xE0:
+	case 0xE2:
+		info->fw_series = PDC_FW_SERIES_TI_ENG;
+		break;
+	default:
+		info->fw_series = PDC_FW_SERIES_INVALID;
+		break;
+	}
+
 	/* TI VID (little-endian) */
 	info->vid = *(uint16_t *)tx_identity.vendor_id;
 
