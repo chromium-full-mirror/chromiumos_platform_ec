@@ -80,6 +80,16 @@
 	pinctrl-0 = <&i2c3_clk_gph1_default
 		&i2c3_data_gph2_default>;
 	pinctrl-names = "default";
+	target-enable;
+
+	dsp_service: dsp-service@29 {
+		compatible = "cros,dsp-service";
+		reg = <0x29>;
+		/* EC_ISH_INT_ODL */
+		int-gpios = <&gpioh 6 (GPIO_ACTIVE_LOW |
+				GPIO_VOLTAGE_1P8 |
+				GPIO_OPEN_DRAIN)>;
+	};
 };
 &i2c4 {
 	status = "okay";

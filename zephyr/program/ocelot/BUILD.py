@@ -250,6 +250,9 @@ register_rtk59_project(
 register_it8xxx2_project(
     project_name="bianco",
     chip="it8xxx2/it82002bw",
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
 )
 
 matsu = register_it8xxx2_project(
@@ -294,6 +297,21 @@ register_ish_project(
     kconfig_files=[
         here / "pelion-ish" / "prj.conf",
         here / "pelion-ish" / "motionsense.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
+)
+
+register_ish_project(
+    project_name="bianco-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "bianco-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "bianco-ish" / "prj.conf",
+        here / "bianco-ish" / "motionsense.conf",
+        here / "dsp_comms.conf",
         here / ".." / ".." / "ish.conf",
     ],
 )

@@ -1,0 +1,25 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+#include <dt-bindings/gpio_defines.h>
+
+/ {
+	named-gpios {
+		compatible = "named-gpios";
+
+		/* GPP_F10 / ISH_GP6A: on board accel interrupt */
+		gpio_ish_accel_mb_int_l: ish_accel_mb_int_l {
+			gpios = <&gpio0 6 GPIO_INPUT>;
+		};
+
+		/* GPP_B22 / ISH_GP5: off board accel interrupt */
+		gpio_ish_accel_db_int_l: ish_accel_db_int_l {
+			gpios = <&gpio0 5 GPIO_INPUT>;
+		};
+
+		ec_entering_rw {
+			enum-name = "GPIO_ENTERING_RW";
+		};
+	};
+};
