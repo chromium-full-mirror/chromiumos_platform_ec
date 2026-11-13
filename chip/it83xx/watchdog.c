@@ -42,6 +42,33 @@ static void watchdog_set_warning_timer(int32_t ms, int init)
 
 void watchdog_warning_irq(void)
 {
+#if defined(CONFIG_IT83XX_LOCKED_WATCHDOG_EXTENSION)
+	/*
+	 * On the first invocation set in_watchdog_extension_period=1, reload
+	 * the watchdog and return to effectively extend the watchdog timeout.
+	 * This will not work if there is a hard hang in the handler context
+	 * while interrupts are disabled. In this case the warning timer does
+	 * not have a chance to run and call this function.
+	 */
+
+	if (!atomic_add(&in_watchdog_extension_period, 1)) {
+		/* Restart the watchdog timer. */
+		IT83XX_ETWD_EWDKEYR = ITE83XX_WATCHDOG_MAGIC_WORD;
+
+		/*
+		 * Restart warning timer to allow more time for the watchdog,
+		 * Effectively increasing watchdog timeout by
+		 * CONFIG_AUX_TIMER_PERIOD_MS (CONFIG_AUX_TIMER_PERIOD_MS)
+		 */
+		watchdog_set_warning_timer(ITE83XX_WATCHDOG_WARNING_MS, 0);
+
+		panic_printf(
+			"Locked watchdog workaround: Skip to extend WDT by %d ms\n",
+			ITE83XX_WATCHDOG_WARNING_MS);
+		return;
+	}
+#endif
+
 	/*
 	 * Why we fill ipc/mepc here in the watchdog bark/warning interrupt:
 	 *
@@ -85,33 +112,6 @@ void watchdog_warning_irq(void)
 #elif defined(CHIP_CORE_RISCV)
 	panic_printf("Pre-WDT warning! MEPC:%08x RA:%08x TASK_ID:%d\n",
 		     get_mepc(), ira, task_get_current());
-#endif
-
-#if defined(CONFIG_IT83XX_LOCKED_WATCHDOG_EXTENSION)
-	/*
-	 * On the first invocation set in_watchdog_extension_period=1, reload
-	 * the watchdog and return to effectively extend the watchdog timeout.
-	 * This will not work if there is a hard hang in the handler context
-	 * while interrupts are disabled. In this case the warning timer does
-	 * not have a chance to run and call this function.
-	 */
-
-	if (!atomic_add(&in_watchdog_extension_period, 1)) {
-		/* Restart the watchdog timer. */
-		IT83XX_ETWD_EWDKEYR = ITE83XX_WATCHDOG_MAGIC_WORD;
-
-		/*
-		 * Restart warning timer to allow more time for the watchdog,
-		 * Effectively increasing watchdog timeout by
-		 * CONFIG_AUX_TIMER_PERIOD_MS (CONFIG_AUX_TIMER_PERIOD_MS)
-		 */
-		watchdog_set_warning_timer(ITE83XX_WATCHDOG_WARNING_MS, 0);
-
-		panic_printf(
-			"Locked watchdog workaround: Skip to extend WDT by %d ms\n",
-			ITE83XX_WATCHDOG_WARNING_MS);
-		return;
-	}
 #endif
 
 	if (!atomic_add(&wdt_warning_fired, 1)) {
