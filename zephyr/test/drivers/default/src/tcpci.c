@@ -7,6 +7,8 @@
 #include "ec_tasks.h"
 #include "emul/emul_common_i2c.h"
 #include "emul/tcpc/emul_tcpci.h"
+#include "emul/tcpc/emul_tcpci_partner_common.h"
+#include "emul/tcpc/emul_tcpci_partner_src.h"
 #include "hooks.h"
 #include "i2c.h"
 #include "tcpm/tcpci.h"
@@ -559,6 +561,46 @@ ZTEST(tcpci, test_usb_mux_read_write)
 	validate_mux_read_write16(tcpci_usb_mux);
 
 	tcpci_usb_mux->flags = flags_restore;
+}
+
+ZTEST(tcpci, test_tcpci_partner_timeout_cancel)
+{
+	const struct emul *emul = EMUL_DT_GET(TCPCI_EMUL_NODE);
+	struct i2c_common_emul_data *common_data =
+		emul_tcpci_generic_get_i2c_common_data(emul);
+	struct tcpci_partner_data partner = { 0 };
+	struct tcpci_src_emul_data src_ext = { 0 };
+
+	tcpci_partner_init(&partner, PD_REV20);
+	partner.extensions = tcpci_src_emul_init(&src_ext, &partner, NULL);
+
+	/*
+	 * Stop sender_response_timeout while sysworkq is blocked on data_mtx,
+	 * then unlock and confirm the cancelled work does not run.
+	 */
+	zassert_ok(tcpci_partner_connect_to_tcpci(&partner, emul));
+	zassert_ok(i2c_common_emul_lock_data(common_data, K_FOREVER));
+	k_work_schedule(&partner.sender_response_timeout, K_MSEC(1));
+	k_msleep(5);
+	tcpci_partner_stop_sender_response_timer(&partner);
+	zassert_ok(i2c_common_emul_unlock_data(common_data));
+	k_msleep(5);
+	zassert_equal(partner.tcpm_timeouts, 0);
+
+	/*
+	 * Disconnect while source_capability_timeout is blocked on data_mtx,
+	 * then unlock and confirm the cancelled work does not send Source_Cap
+	 * or arm sender_response_timeout.
+	 */
+	zassert_ok(i2c_common_emul_lock_data(common_data, K_FOREVER));
+	k_work_reschedule(&src_ext.source_capability_timeout, K_MSEC(1));
+	k_msleep(5);
+	zassert_ok(tcpci_emul_disconnect_partner(emul));
+	zassert_ok(i2c_common_emul_unlock_data(common_data));
+	k_msleep(5);
+	zassert_equal(partner.sop_msg_id, 0);
+	zassert_false(
+		k_work_delayable_is_pending(&partner.sender_response_timeout));
 }
 
 static void *tcpci_setup(void)

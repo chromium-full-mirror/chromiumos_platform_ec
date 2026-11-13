@@ -641,11 +641,13 @@ int tcpci_emul_disconnect_partner(const struct emul *emul)
 	uint16_t term;
 	int rc;
 
+	i2c_common_emul_lock_data(&ctx->common, K_FOREVER);
 	tcpci_emul_disable_pd_msg_delivery(emul);
 	if (ctx->partner && ctx->partner->disconnect) {
 		ctx->partner->disconnect(emul, ctx->partner);
 	}
 	ctx->partner = NULL;
+	i2c_common_emul_unlock_data(&ctx->common);
 
 	/* Set both CC lines to open to indicate disconnect. */
 	rc = get_reg(emul, TCPC_REG_CC_STATUS, &val);
