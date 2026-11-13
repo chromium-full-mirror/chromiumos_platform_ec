@@ -143,3 +143,22 @@ ZTEST(pchg, test_ctn730_console_cmd)
 	/* Restore i2c_mock */
 	i2c_mock_reset(ctn_emul);
 }
+
+ZTEST(pchg, test_pchg_console_cmd)
+{
+	pchg_startup();
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg -1"), -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg 99"), -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg bad"), -EINVAL);
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0 reset"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0 reset download"));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg 0 reset invalid"),
+		      -EINVAL);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0 enable"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0 disable"));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg 0 invalid"),
+		      -EINVAL);
+}
