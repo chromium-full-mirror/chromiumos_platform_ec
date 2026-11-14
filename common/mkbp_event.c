@@ -213,7 +213,41 @@ static inline int host_is_sleeping(void)
 #endif
 	return is_sleeping;
 }
-#endif /* CONFIG_MKBP_(HOST_EVENT_)?WAKEUP_MASK */
+
+/*
+ * Get the MKBP event types that may signal the AP right now: every event type
+ * while the AP is awake, and only the wake events while it is sleeping.
+ */
+static uint32_t mkbp_get_allowed_events(void)
+{
+	uint32_t allowed = UINT32_MAX;
+
+	if (!host_is_sleeping())
+		return allowed;
+
+#ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
+	/* A key press may always wake the AP, in the wake mask or not. */
+	allowed &= mkbp_event_wake_mask | BIT(EC_MKBP_EVENT_KEY_MATRIX);
+#endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
+
+#ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
+	/*
+	 * Host events only wake the AP when at least one pending host event is
+	 * in the host event wake mask.
+	 */
+	if (!(host_get_events() & mkbp_host_event_wake_mask))
+		allowed &= ~(BIT(EC_MKBP_EVENT_HOST_EVENT) |
+			     BIT(EC_MKBP_EVENT_HOST_EVENT64));
+#endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
+
+	return allowed;
+}
+#else
+static inline uint32_t mkbp_get_allowed_events(void)
+{
+	return UINT32_MAX;
+}
+#endif /* CONFIG_MKBP_(HOST_)?EVENT_WAKEUP_MASK */
 
 /*
  * This is the deferred function that ensures that we attempt to set the MKBP
@@ -226,38 +260,31 @@ DECLARE_DEFERRED(force_mkbp_if_events);
 test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 {
 	int interrupt_id = -1;
-	int skip_interrupt = 0;
 	int rv, schedule_deferred = 0;
-
-#ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
+	uint32_t events_to_check;
 	/*
-	 * Check to see if this host event should wake the system.
-	 * Use == instead of & here since we don't want to apply the host event
-	 * skipping logic if we are adding a host event and something else.
+	 * Read the power state and the host events before taking state.lock,
+	 * so that chipset_in_state(), which may take the AP power sequence
+	 * lock, is not called with state.lock held.
 	 */
-	if (events_to_add == BIT(EC_MKBP_EVENT_HOST_EVENT) ||
-	    events_to_add == BIT(EC_MKBP_EVENT_HOST_EVENT64))
-		skip_interrupt =
-			host_is_sleeping() &&
-			!(host_get_events() & mkbp_host_event_wake_mask);
-#endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
-
-#ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
-	/* Check to see if this MKBP event should wake the system. */
-	if (!skip_interrupt)
-		skip_interrupt = host_is_sleeping() &&
-				 !(events_to_add & mkbp_event_wake_mask);
-#endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
+	const uint32_t allowed_events = mkbp_get_allowed_events();
 
 	k_mutex_lock(&state.lock, K_FOREVER);
 	state.events |= events_to_add;
 
-	/* To skip the interrupt, we cannot have the EC_MKBP_EVENT_KEY_MATRIX */
-	skip_interrupt = skip_interrupt &&
-			 !(state.events & BIT(EC_MKBP_EVENT_KEY_MATRIX));
+	/*
+	 * A new event is judged on its own, so that a non-wake event does not
+	 * wake the AP on behalf of older events. force_mkbp_if_events() retries
+	 * with events_to_add == 0; judge every pending event in that case.
+	 */
+	events_to_check = events_to_add ? events_to_add : state.events;
 
-	if (state.events && state.interrupt == INTERRUPT_INACTIVE &&
-	    !skip_interrupt) {
+	/* An unread key press lets any new event signal the AP as well. */
+	if (state.events & BIT(EC_MKBP_EVENT_KEY_MATRIX))
+		events_to_check = state.events;
+
+	if ((events_to_check & allowed_events) &&
+	    state.interrupt == INTERRUPT_INACTIVE) {
 		state.interrupt = INTERRUPT_INACTIVE_TO_ACTIVE;
 		interrupt_id = ++state.interrupt_id;
 	}

@@ -5,9 +5,12 @@
 
 #include "chipset.h"
 #include "console.h"
+#include "hooks.h"
 #include "host_command.h"
+#include "lpc.h"
 #include "mkbp_event.h"
 #include "mkbp_fifo.h"
+#include "power.h"
 #include "test/drivers/test_mocks.h"
 #include "test/drivers/test_state.h"
 #include "test/drivers/utils.h"
@@ -309,6 +312,288 @@ ZTEST(mkbp_event, test_clear_all_resets_retries)
 	zassert_equal(3, count, "Expected 3 attempts, got %d", count);
 }
 
+/*
+ * Set the wake masks for the sleep tests: SWITCH, HOST_EVENT and HOST_EVENT64
+ * are the only MKBP events in the wake mask, and AC_CONNECTED is the only host
+ * event in the host event wake mask. A key press may always wake the AP.
+ */
+static void set_wake_masks(void)
+{
+	struct ec_response_mkbp_event_wake_mask resp = { 0 };
+	struct ec_params_mkbp_event_wake_mask params = {
+		.action = SET_WAKE_MASK,
+		.mask_type = EC_MKBP_EVENT_WAKE_MASK,
+		.new_wake_mask = BIT(EC_MKBP_EVENT_SWITCH) |
+				 BIT(EC_MKBP_EVENT_HOST_EVENT) |
+				 BIT(EC_MKBP_EVENT_HOST_EVENT64),
+	};
+
+	zassert_ok(ec_cmd_mkbp_wake_mask(NULL, &params, &resp));
+	params.mask_type = EC_MKBP_HOST_EVENT_WAKE_MASK;
+	params.new_wake_mask = EC_HOST_EVENT_MASK(EC_HOST_EVENT_AC_CONNECTED);
+	zassert_ok(ec_cmd_mkbp_wake_mask(NULL, &params, &resp));
+}
+
+/*
+ * Suspend the AP at once. test_set_chipset_to_power_level() takes longer than
+ * the retry period, so enter S3 the way that helper does, without its delays.
+ */
+static void suspend_now(void)
+{
+	power_set_state(POWER_S3);
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+	zassert_false(chipset_in_state(CHIPSET_STATE_ON));
+	host_clear_events(~0ULL);
+	RESET_FAKE(interrupt_gpio_monitor);
+}
+
+/* Suspend the AP with no MKBP event and no host event pending. */
+static void suspend_with_no_events(void)
+{
+	set_wake_masks();
+	suspend_now();
+}
+
+/*
+ * Raise an MKBP event in S0, leave it unread and suspend the AP before the
+ * 1-second retry fires, so that the retry cycle started in S0 runs while the
+ * AP is sleeping.
+ */
+static void suspend_with_unread_event(uint8_t event_type)
+{
+	set_wake_masks();
+
+	/* S0: the AP is signaled once but does not read the event. */
+	zassert_true(chipset_in_state(CHIPSET_STATE_ON));
+	activate_mkbp_with_events(BIT(event_type));
+	zassert_equal(1, interrupt_gpio_monitor_fake.call_count);
+
+	k_sleep(K_MSEC(100));
+	suspend_now();
+}
+
+/*
+ * Let the retry cycle run out while the AP sleeps. Returns how many times the
+ * AP was signaled.
+ */
+static int sleep_through_retries(void)
+{
+	k_sleep(K_SECONDS(5));
+	zassert_false(chipset_in_state(CHIPSET_STATE_ON));
+
+	return interrupt_gpio_monitor_fake.call_count;
+}
+
+/*
+ * A wake event raised while the AP sleeps gets all 3 attempts, even though
+ * force_mkbp_if_events() retries with events_to_add == 0. Left unread, it must
+ * not let a non-wake event wake the AP afterwards.
+ */
+static void check_sleep_wake_event(uint8_t event_type)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	activate_mkbp_with_events(BIT(event_type));
+	count = sleep_through_retries();
+	zassert_equal(3, count, "Expected 3 wake attempts, got %d", count);
+
+	/* SENSOR_FIFO is not in the MKBP event wake mask. */
+	RESET_FAKE(interrupt_gpio_monitor);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	count = sleep_through_retries();
+	zassert_equal(0, count, "Non-wake event signaled the AP %d time(s)",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_non_wake_event)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	/* SENSOR_FIFO is not in the MKBP event wake mask. */
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	count = sleep_through_retries();
+	zassert_equal(0, count, "Non-wake event signaled the AP %d time(s)",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_wake_event)
+{
+	/* SWITCH is in the MKBP event wake mask. */
+	check_sleep_wake_event(EC_MKBP_EVENT_SWITCH);
+}
+
+ZTEST(mkbp_event, test_sleep_key_matrix)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	/* KEY_MATRIX is not in the MKBP event wake mask, but always wakes. */
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_KEY_MATRIX));
+	count = sleep_through_retries();
+	zassert_equal(3, count, "Expected 3 wake attempts, got %d", count);
+
+	/* While it is unread, a non-wake event signals the AP as well. */
+	RESET_FAKE(interrupt_gpio_monitor);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	count = sleep_through_retries();
+	zassert_equal(3, count, "Expected 3 attempts for SENSOR_FIFO, got %d",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_masked_host_event)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	/* PANIC is not in the host event wake mask. */
+	host_set_single_event(EC_HOST_EVENT_PANIC);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
+	count = sleep_through_retries();
+	zassert_equal(0, count, "Masked host event signaled the AP %d time(s)",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_wake_host_event)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	/* AC_CONNECTED is in the host event wake mask. */
+	host_set_single_event(EC_HOST_EVENT_AC_CONNECTED);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
+	count = sleep_through_retries();
+	zassert_equal(3, count,
+		      "Expected 3 wake attempts for the host event, got %d",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_host_event64)
+{
+	int count;
+
+	suspend_with_no_events();
+
+	/*
+	 * BODY_DETECT_CHANGE (> 32) cannot be in the 32-bit host event wake
+	 * mask, so EC_MKBP_EVENT_HOST_EVENT64 must not wake the AP on its own.
+	 */
+#ifdef CONFIG_HOSTCMD_X86
+	lpc_set_host_event_mask(
+		LPC_HOST_EVENT_SCI,
+		EC_HOST_EVENT_MASK(EC_HOST_EVENT_BODY_DETECT_CHANGE));
+#endif
+	host_set_single_event(EC_HOST_EVENT_BODY_DETECT_CHANGE);
+	zassert_true((host_get_events() &
+		      EC_HOST_EVENT_MASK(EC_HOST_EVENT_BODY_DETECT_CHANGE)) !=
+		     0);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT64));
+	count = sleep_through_retries();
+	zassert_equal(0, count, "Masked 64-bit host event signaled %d time(s)",
+		      count);
+
+	/* When AC_CONNECTED is also pending, HOST_EVENT64 gets 3 attempts. */
+	host_set_single_event(EC_HOST_EVENT_AC_CONNECTED);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT64));
+	count = sleep_through_retries();
+	zassert_equal(3, count,
+		      "Expected 3 wake attempts for HOST_EVENT64, got %d",
+		      count);
+}
+
+ZTEST(mkbp_event, test_s0ix_host_sleep_state)
+{
+	int count;
+
+	set_wake_masks();
+	host_clear_events(~0ULL);
+	RESET_FAKE(interrupt_gpio_monitor);
+
+	/*
+	 * In S0ix the chipset remains in POWER_S0 while the self-reported host
+	 * sleep state marks the AP as sleeping.
+	 */
+	zassert_true(chipset_in_state(CHIPSET_STATE_ON));
+	power_set_host_sleep_state(HOST_SLEEP_EVENT_S0IX_SUSPEND);
+
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	k_sleep(K_SECONDS(5));
+	count = interrupt_gpio_monitor_fake.call_count;
+	zassert_equal(0, count, "Non-wake event signaled in S0ix %d time(s)",
+		      count);
+
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SWITCH));
+	k_sleep(K_SECONDS(5));
+	count = interrupt_gpio_monitor_fake.call_count;
+	zassert_equal(3, count, "Expected 3 wake attempts in S0ix, got %d",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_retry_only_non_wake_events_pending)
+{
+	int count;
+
+	/* SENSOR_FIFO is not in the MKBP event wake mask. */
+	suspend_with_unread_event(EC_MKBP_EVENT_SENSOR_FIFO);
+
+	/* PANIC is not in the host event wake mask. */
+	host_set_single_event(EC_HOST_EVENT_PANIC);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
+	zassert_equal(0, interrupt_gpio_monitor_fake.call_count);
+
+	/* Nothing that is pending may wake the AP, so no retry may either. */
+	count = sleep_through_retries();
+	zassert_equal(0, count,
+		      "Sleeping AP signaled %d time(s) for non-wake events",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_retry_wake_host_event_pending)
+{
+	int count;
+
+	/* SENSOR_FIFO is not in the MKBP event wake mask. */
+	suspend_with_unread_event(EC_MKBP_EVENT_SENSOR_FIFO);
+
+	/*
+	 * AC_CONNECTED is in the host event wake mask. The interrupt sent in
+	 * S0 is still outstanding, so the event is not signaled on its own.
+	 */
+	host_set_single_event(EC_HOST_EVENT_AC_CONNECTED);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
+	zassert_equal(0, interrupt_gpio_monitor_fake.call_count);
+
+	/* The two attempts left in the retry cycle have to carry it. */
+	count = sleep_through_retries();
+	zassert_equal(2, count,
+		      "Expected 2 wake attempts for the host event, got %d",
+		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_retry_wake_event_and_masked_host_event)
+{
+	int count;
+
+	/* SWITCH is in the MKBP event wake mask. */
+	suspend_with_unread_event(EC_MKBP_EVENT_SWITCH);
+
+	/* PANIC is not in the host event wake mask. */
+	host_set_single_event(EC_HOST_EVENT_PANIC);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
+	zassert_equal(0, interrupt_gpio_monitor_fake.call_count);
+
+	/* The masked host event must not stop the retries for SWITCH. */
+	count = sleep_through_retries();
+	zassert_equal(2, count, "Expected 2 wake attempts for SWITCH, got %d",
+		      count);
+}
+
 /* Set up a mock for mkbp_send_event(). This function is called by the MKBP
  * event sources to signal that a new event is available for servicing. Since we
  * are unit testing just event handling code, we do not want the various event
@@ -354,18 +639,30 @@ static void teardown(void *data)
 
 static void reset_events(void *data)
 {
+	/*
+	 * Bring the chipset back to S0 and clear any self-reported sleep state
+	 * before clearing events and mocks, so resume hooks cannot leave side
+	 * effects behind.
+	 */
+	test_set_chipset_to_power_level(POWER_S0);
+#ifdef CONFIG_POWER_TRACK_HOST_SLEEP_STATE
+	power_set_host_sleep_state(HOST_SLEEP_EVENT_DEFAULT_RESET);
+#endif
+
 	/* Clear any keyboard scan events (type EC_MKBP_EVENT_KEY_MATRIX) */
 	mkbp_clear_fifo();
 
 	/* Clear pending events */
+#ifdef CONFIG_HOSTCMD_X86
+	lpc_set_host_event_mask(LPC_HOST_EVENT_SCI, 0);
+#endif
+	host_clear_events(~0ULL);
 	mkbp_event_clear_all();
 
 	/* Mock reset */
 	RESET_FAKE(interrupt_gpio_monitor);
 	RESET_FAKE(mkbp_send_event);
 	mkbp_send_event_fake.return_val = 1;
-
-	test_set_chipset_to_s0();
 }
 
 ZTEST_SUITE(mkbp_event, drivers_predicate_post_main, setup, reset_events,
