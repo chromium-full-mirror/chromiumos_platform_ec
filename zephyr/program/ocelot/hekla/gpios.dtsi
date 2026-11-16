@@ -141,7 +141,7 @@
 		};
 		/* EC_B1 EC_EN_EDP_BL*/
 		gpio_ec_edp_bl: ec_edp_bl {
-			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_LOW)>;
 		};
 		/* EC_PD0_INT */
 		gpio_ec_pd0_int: ec_pd0_int {
