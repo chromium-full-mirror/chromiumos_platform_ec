@@ -19,6 +19,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
+#include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
 
 #include <emul/emul_kb_raw.h>
@@ -592,6 +593,53 @@ ZTEST(mkbp_event, test_sleep_retry_wake_event_and_masked_host_event)
 	count = sleep_through_retries();
 	zassert_equal(2, count, "Expected 2 wake attempts for SWITCH, got %d",
 		      count);
+}
+
+ZTEST(mkbp_event, test_sleep_retry_skipped_resets_attempts)
+{
+	const struct shell *sh = get_ec_shell();
+	const char *log;
+	size_t log_size;
+	int count;
+
+	set_wake_masks();
+
+	/*
+	 * SENSOR_FIFO is not in the MKBP event wake mask. The AP does not read
+	 * it in S0, so it is signaled again 1 second later, which uses up one
+	 * attempt and is logged.
+	 */
+	shell_backend_dummy_clear_output(sh);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	k_sleep(K_MSEC(1500));
+	zassert_equal(2, interrupt_gpio_monitor_fake.call_count);
+	log = shell_backend_dummy_get_output(sh, &log_size);
+	zassert_true(log_size < CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE - 1);
+	zassert_not_null(strstr(log, "MKBP not cleared"), "Log: %s", log);
+
+	/* The AP suspends, so the next retry is skipped and not logged. */
+	suspend_now();
+	shell_backend_dummy_clear_output(sh);
+	k_sleep(K_SECONDS(1));
+	zassert_equal(0, interrupt_gpio_monitor_fake.call_count);
+	log = shell_backend_dummy_get_output(sh, &log_size);
+	zassert_true(log_size < CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE - 1);
+	zassert_is_null(strstr(log, "MKBP"), "Log: %s", log);
+
+	/*
+	 * A wake event raised afterwards must still get all 3 attempts, and
+	 * its first retry must reach failure count 2 (showing the skipped
+	 * retry was not counted in ap_comm_failure_count either).
+	 */
+	shell_backend_dummy_clear_output(sh);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SWITCH));
+	count = sleep_through_retries();
+	zassert_equal(3, count, "Expected 3 wake attempts for SWITCH, got %d",
+		      count);
+	log = shell_backend_dummy_get_output(sh, &log_size);
+	zassert_true(log_size < CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE - 1);
+	zassert_not_null(strstr(log, "The AP is failing to respond"), "Log: %s",
+			 log);
 }
 
 /* Set up a mock for mkbp_send_event(). This function is called by the MKBP
