@@ -4,6 +4,7 @@
  */
 
 #include "bbram.h"
+#include "cpu.h"
 #include "gpio/gpio_int.h"
 #include "system.h"
 #include "system_chip.h"
@@ -575,10 +576,7 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 	 * Set PRIMASK = 1 so on wake the CPU will not vector to any ISR.
 	 * Set BASEPRI = 0 to allow any priority to wake.
 	 */
-	__disable_irq();
-	__set_BASEPRI(0);
-	__DSB();
-	__ISB();
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 	/* triggers sleep hardware */
 	__WFI();
 	__NOP();
