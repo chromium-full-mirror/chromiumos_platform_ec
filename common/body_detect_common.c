@@ -12,10 +12,9 @@
 #include "timer.h"
 
 /* Support V1 algorithm */
-#ifndef CONFIG_BODY_DETECTION_ALOGIRTHM_V1
-static
+#ifdef CONFIG_BODY_DETECTION_ALOGIRTHM_V1
+int onbody_stationary_timeframe;
 #endif
-	int onbody_stationary_timeframe;
 
 bool spoof_enable;
 
@@ -59,10 +58,12 @@ void body_detect_change_state(enum body_detect_states state, bool spoof)
 	}
 	body_detect_send_host_event(state);
 
+#ifdef CONFIG_BODY_DETECTION_ALOGIRTHM_V1
 	if (state == BODY_DETECTION_ON_BODY) {
 		/* reset time counting of stationary */
 		onbody_stationary_timeframe = 0;
 	}
+#endif
 
 	body_detect_change_state_extern(state);
 }
