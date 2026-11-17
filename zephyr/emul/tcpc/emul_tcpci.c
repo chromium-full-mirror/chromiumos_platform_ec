@@ -150,7 +150,9 @@ static int set_reg(const struct emul *emul, int reg, uint16_t val)
 	}
 
 	if (update_alert != 0) {
-		__ASSERT_NO_MSG(tcpci_emul_alert_changed(emul) == 0);
+		int rv = tcpci_emul_alert_changed(emul);
+
+		__ASSERT_NO_MSG(rv == 0);
 	}
 
 	return 0;
