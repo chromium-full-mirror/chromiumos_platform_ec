@@ -23,6 +23,8 @@
 #include <zephyr/smf.h>
 LOG_MODULE_REGISTER(tps6699x, CONFIG_USBC_LOG_LEVEL);
 #include "builtin/endian.h"
+#include "system.h"
+#include "task_id.h"
 #include "tps6699x_cmd.h"
 #include "tps6699x_reg.h"
 #include "usbc/pdc_utils.h"
@@ -818,6 +820,8 @@ static enum smf_state_result st_init_run(void *o)
 	 * should go into a suspended state if it can't initialize.
 	 */
 	if (!data->info.is_running_flash_code) {
+		LOG_ERR("TI%d: PDC is in bootloader mode",
+			cfg->connector_number);
 		goto error;
 	}
 
@@ -1116,20 +1120,72 @@ static enum smf_state_result st_suspended_run(void *o)
 	return SMF_EVENT_HANDLED;
 }
 
+static void tps6699x_recover_from_bootloader_mode(struct pdc_data_t *data)
+{
+	static K_MUTEX_DEFINE(recovery_mutex);
+
+	/* Not in bootloader mode. Do nothing. */
+	if (data->info.is_running_flash_code) {
+		return;
+	}
+
+	uint32_t reset_flags = system_get_reset_flags();
+
+	/* Skip if not a cold boot. */
+	if (!(reset_flags &
+	      (EC_RESET_FLAG_RESET_PIN | EC_RESET_FLAG_POWER_ON))) {
+		return;
+	}
+
+	/* Grab a mutex to prevent other drivers instances from initiating
+	 * their own recovery attempts. This is never unlocked because the
+	 * system will be rebooted.
+	 */
+	k_mutex_lock(&recovery_mutex, K_FOREVER);
+
+	LOG_INF("TI: Begin PDC recovery sequence");
+
+	for (int i = 0; i < ARRAY_SIZE(pdc_data); i++) {
+		struct pdc_config_t const *cfg = pdc_data[i]->dev->config;
+		int rv;
+
+		if (cfg->no_fw_update) {
+			/* Don't reset a chip twice */
+			continue;
+		}
+
+		/* Send GAID cold reboot command */
+		rv = write_task_cmd(cfg, COMMAND_TASK_GAID, NULL);
+
+		LOG_INF("TI%d: Sent GAID (%d)", cfg->connector_number, rv);
+	}
+
+	LOG_INF("TI: Wait for reset delay and reboot");
+	k_sleep(K_MSEC(PDC_TI_GAID_DELAY_MS));
+
+	system_reset(SYSTEM_RESET_HARD);
+}
+
 static void st_disable_entry(void *o)
 {
 	struct pdc_data_t *data = (struct pdc_data_t *)o;
 
 	print_current_state(data);
-	/* Mark init done so the upper-layer INIT_WAIT_FOR_READY state can
-	 * proceed past this port. Without this, the upper-layer state machine
-	 * would block forever waiting for a dead PDC.
-	 */
-	data->init_done = true;
-	/* Mark the port as permanently disabled so the upper-layer state
-	 * machine can react.
+	/* Mark the port as permanently disabled. The upper-layer state
+	 * machine will observe PDC_DRIVER_INIT_STATE_FAILED from
+	 * tps_is_init_done() in its INIT_WAIT_FOR_READY substate and
+	 * transition the port to the inert PDC_DISABLED state so the
+	 * upper layer stops polling GET_CONNECTOR_STATUS on this dead port.
+	 *
+	 * Do NOT set init_done=true here. Doing so would make
+	 * tps_is_init_done() report PDC_DRIVER_INIT_STATE_SUCCESS, causing
+	 * the upper layer to continue past INIT_WAIT_FOR_READY and issue
+	 * subsequent init subcommands (SET_SINK_PDOS, SET_SRC_PDOS, ...,
+	 * GET_CONNECTOR_STATUS) against a dead PDC.
 	 */
 	data->error_status.port_disabled = 1;
+
+	tps6699x_recover_from_bootloader_mode(data);
 }
 
 static enum smf_state_result st_disable_run(void *o)
@@ -3279,6 +3335,10 @@ static void tps_start_thread(const struct device *dev)
 static enum pdc_driver_init_state_t tps_is_init_done(const struct device *dev)
 {
 	struct pdc_data_t *data = dev->data;
+
+	if (get_state(data) == ST_DISABLE) {
+		return PDC_DRIVER_INIT_STATE_FAILED;
+	}
 
 	return data->init_done ? PDC_DRIVER_INIT_STATE_SUCCESS :
 				 PDC_DRIVER_INIT_STATE_WAIT;
