@@ -98,7 +98,7 @@ configdefault ASSERT
 	default y
 
 choice ASSERT_MODULE_DEFAULT_LEVEL_CHOICE
-	default ASSERT_MODULE_DEFAULT_LEVEL_TERSE if !TEST
+	default ASSERT_MODULE_DEFAULT_LEVEL_NORMAL if !TEST
 endchoice
 
 config EC_HOST_CMD
