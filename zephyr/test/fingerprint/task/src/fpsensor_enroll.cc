@@ -15,6 +15,7 @@
 #include <zephyr/ztest.h>
 #include <zephyr/ztest_assert.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <drivers/fingerprint.h>
 #include <drivers/fingerprint_sim.h>
@@ -868,6 +869,111 @@ ZTEST_USER(fpsensor_enroll,
 			      kEnrollmentStateTimeoutUs, k_msleep(1)));
 
 	assert_cancelled_and_session_refused();
+}
+
+namespace
+{
+
+void start_enroll_session()
+{
+	constexpr uint32_t kEnrollModeMask = FP_MODE_ENROLL_SESSION |
+					     FP_MODE_ENROLL_IMAGE;
+	const ec_params_fp_mode params = {
+		.mode = kEnrollModeMask,
+	};
+	ec_response_fp_mode response{};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_equal(response.mode, kEnrollModeMask);
+
+	/* Give opportunity for fpsensor task to change mode. */
+	k_msleep(1);
+}
+
+void assert_enroll_mkbp_event(uint32_t expected_err, uint32_t expected_progress)
+{
+	uint32_t fp_events = 0;
+
+	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
+	const uint32_t expected_events =
+		EC_MKBP_FP_FINGER_DOWN | EC_MKBP_FP_ENROLL | expected_err |
+		(expected_progress << EC_MKBP_FP_ENROLL_PROGRESS_OFFSET);
+	zassert_equal(fp_events, expected_events);
+}
+
+void assert_fp_mode(uint32_t expected_mode)
+{
+	const ec_params_fp_mode params = {
+		.mode = FP_MODE_DONT_CHANGE,
+	};
+	ec_response_fp_mode response{};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_equal(response.mode, expected_mode);
+}
+
+} // namespace
+
+ZTEST_USER(fpsensor_enroll,
+	   test_enroll_step_incomplete_does_not_mark_templ_dirty)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+	global_context.templ_valid = 1;
+	global_context.templ_dirty = BIT(0);
+
+	start_enroll_session();
+	trigger_enroll_step(99);
+
+	assert_enroll_mkbp_event(EC_MKBP_FP_ERR_ENROLL_OK, 99);
+	assert_fp_mode(FP_MODE_ENROLL_SESSION);
+	zassert_equal(mock_alg_enroll_finish_fake.call_count, 0);
+
+	zassert_ok(ec_cmd_fp_info_v3(nullptr, test_info_buffer,
+				     test_info_buffer_size));
+	zassert_equal(test_info_buffer->template_info.template_valid, 1);
+	zassert_equal(test_info_buffer->template_info.template_dirty, BIT(0));
+}
+
+ZTEST_USER(fpsensor_enroll,
+	   test_enroll_finish_failure_does_not_mark_templ_dirty)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+	global_context.templ_valid = 1;
+	global_context.templ_dirty = BIT(0);
+
+	start_enroll_session();
+	mock_alg_enroll_finish_fake.return_val = -EINVAL;
+	trigger_enroll_step(100);
+
+	assert_enroll_mkbp_event(EC_MKBP_FP_ERR_ENROLL_INTERNAL, 100);
+	assert_fp_mode(0);
+	zassert_equal(mock_alg_enroll_finish_fake.call_count, 1);
+
+	zassert_ok(ec_cmd_fp_info_v3(nullptr, test_info_buffer,
+				     test_info_buffer_size));
+	zassert_equal(test_info_buffer->template_info.template_valid, 1);
+	zassert_equal(test_info_buffer->template_info.template_dirty, BIT(0));
+}
+
+ZTEST_USER(fpsensor_enroll, test_enroll_finish_success_marks_nonzero_slot_dirty)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+	global_context.templ_valid = 1;
+	global_context.templ_dirty = BIT(0);
+
+	start_enroll_session();
+	trigger_enroll_step(100);
+
+	assert_enroll_mkbp_event(EC_MKBP_FP_ERR_ENROLL_OK, 100);
+	assert_fp_mode(0);
+	zassert_equal(mock_alg_enroll_finish_fake.call_count, 1);
+	zassert_equal(global_context.template_newly_enrolled, 1);
+
+	zassert_ok(ec_cmd_fp_info_v3(nullptr, test_info_buffer,
+				     test_info_buffer_size));
+	zassert_equal(test_info_buffer->template_info.template_valid, 2);
+	zassert_equal(test_info_buffer->template_info.template_dirty,
+		      BIT(0) | BIT(1));
 }
 
 static void *fpsensor_setup(void)

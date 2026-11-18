@@ -224,13 +224,14 @@ static uint32_t fp_process_enroll(void)
 	if (res < 0)
 		return EC_MKBP_FP_ENROLL |
 		       EC_MKBP_FP_ERRCODE(EC_MKBP_FP_ERR_ENROLL_INTERNAL);
-	global_context.templ_dirty |= BIT(global_context.templ_valid);
 	if (percent == 100) {
 		res = fp_enrollment_finish(
 			fp_template[global_context.templ_valid]);
 		if (res) {
 			res = EC_MKBP_FP_ERR_ENROLL_INTERNAL;
 		} else {
+			global_context.templ_dirty |=
+				BIT(global_context.templ_valid);
 			global_context.template_newly_enrolled =
 				global_context.templ_valid;
 
