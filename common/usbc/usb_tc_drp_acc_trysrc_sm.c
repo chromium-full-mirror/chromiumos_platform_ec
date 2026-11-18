@@ -3502,6 +3502,7 @@ __maybe_unused static void tc_low_power_mode_exit(const int port)
 	pd_timer_disable(port, TC_TIMER_LOW_POWER_EXIT_TIME);
 	/* Reset SW toggle counter */
 	tc[port].drp_sw_toggle_count = 0;
+	tc_start_event_loop(port);
 }
 
 /**

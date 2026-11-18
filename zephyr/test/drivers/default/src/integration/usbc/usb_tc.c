@@ -703,6 +703,56 @@ ZTEST_F(usb_tc, test_tc_error_recovery_and_suspend)
 	zassert_true(pd_is_port_enabled(TEST_PORT));
 }
 
+FAKE_VALUE_FUNC(int, mock_tcpc_enter_lpm, int);
+FAKE_VALUE_FUNC(int, mock_tcpc_set_cc, int, int);
+FAKE_VALUE_FUNC(int, mock_tcpc_set_msg_header, int, int, int);
+
+static int mock_tcpc_get_cc_open(int port, enum tcpc_cc_voltage_status *cc1,
+				 enum tcpc_cc_voltage_status *cc2)
+{
+	ARG_UNUSED(port);
+	*cc1 = TYPEC_CC_VOLT_OPEN;
+	*cc2 = TYPEC_CC_VOLT_OPEN;
+	return EC_SUCCESS;
+}
+
+ZTEST_F(usb_tc, test_tc_low_power_mode_dual_role_exit_resumes_loop)
+{
+	RESET_FAKE(mock_tcpc_enter_lpm);
+	pd_set_suspend(TEST_PORT, true);
+
+	fixture->saved_tcpm_drv = tcpc_config[TEST_PORT].drv;
+	fixture->mock_tcpm_drv = *fixture->saved_tcpm_drv;
+	fixture->mock_tcpm_drv.get_cc = mock_tcpc_get_cc_open;
+	fixture->mock_tcpm_drv.set_cc = mock_tcpc_set_cc;
+	fixture->mock_tcpm_drv.set_msg_header = mock_tcpc_set_msg_header;
+	fixture->mock_tcpm_drv.enter_low_power_mode = mock_tcpc_enter_lpm;
+	fixture->mock_tcpm_drv.wake_low_power_mode = NULL;
+	fixture->mock_tcpm_drv.drp_toggle = NULL;
+	tcpc_config[TEST_PORT].drv = &fixture->mock_tcpm_drv;
+
+	/* Enter LowPowerMode as forced source until the loop pauses. */
+	pd_set_dual_role(TEST_PORT, PD_DRP_FORCE_SOURCE);
+	pd_set_suspend(TEST_PORT, false);
+	zassert_true(WAIT_FOR(mock_tcpc_enter_lpm_fake.call_count > 0 &&
+				      tc_event_loop_is_paused(TEST_PORT),
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))));
+
+	/*
+	 * Exit LowPowerMode via a dual-role change and verify DRP toggling
+	 * resumes without any TCPC I2C wake side effect.
+	 */
+	pd_set_dual_role(TEST_PORT, PD_DRP_FORCE_SINK);
+	zassert_true(WAIT_FOR(host_cmd_typec_status(TEST_PORT).power_role ==
+				      PD_ROLE_SINK,
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))));
+
+	pd_set_dual_role(TEST_PORT, PD_DRP_TOGGLE_ON);
+	zassert_true(WAIT_FOR(host_cmd_typec_status(TEST_PORT).power_role ==
+				      PD_ROLE_SOURCE,
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))));
+}
+
 ZTEST_SUITE(usb_tc, drivers_predicate_post_main, usb_tc_setup, usb_tc_before,
 	    usb_tc_after, NULL);
 
