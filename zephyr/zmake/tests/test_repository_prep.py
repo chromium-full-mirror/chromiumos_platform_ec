@@ -662,6 +662,7 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
     boringssl.mkdir(parents=True)
     egis_fp = real_co / "src" / "platform" / "fingerprint" / "egis"
     egis_fp.mkdir(parents=True)
+    (real_co / "src" / "platform" / "dagwood").mkdir(parents=True)
     (real_co / "src" / "platform" / "fingerprint" / "google-fpalg").mkdir(
         parents=True
     )
@@ -683,6 +684,7 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
     ).stdout.strip()
     assert len(short_hash) >= 8
     assert (shadow_co / "src" / "third_party" / "boringssl").is_symlink()
+    assert (shadow_co / "src" / "platform" / "dagwood").is_symlink()
     assert (
         shadow_co / "src" / "platform" / "fingerprint" / "egis"
     ).is_symlink()
