@@ -80,9 +80,6 @@
 			gpios = <&gpiog 3 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
 			enum-name = "GPIO_EN_PP5000_A";
 		};
-		gpio_en_slp_z: en_slp_z {
-			gpios = <&gpiod 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
-		};
 		gpio_gsc_acok_od: gsc_acok_od {
 			gpios = <&gpioc 0 (GPIO_INPUT)>;
 			enum-name = "GPIO_AC_PRESENT";
