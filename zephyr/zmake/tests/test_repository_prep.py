@@ -683,6 +683,19 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
         text=True,
     ).stdout.strip()
     assert len(short_hash) >= 8
+    for cfg_key, expected in (
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("core.fsmonitor", "false"),
+    ):
+        val = subprocess.run(
+            ["git", "config", "--local", cfg_key],
+            cwd=shadow_ec,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
+        assert val == expected
     assert (shadow_co / "src" / "third_party" / "boringssl").is_symlink()
     assert (shadow_co / "src" / "platform" / "dagwood").is_symlink()
     assert (

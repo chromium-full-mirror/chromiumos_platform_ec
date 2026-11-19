@@ -47,6 +47,14 @@ _SHADOW_GIT_ENV = {
     "GIT_COMMITTER_NAME": "Shadow Builder",
     "GIT_COMMITTER_EMAIL": "shadow@builder.org",
 }
+_NO_AUTO_GC = (
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "core.fsmonitor=false",
+)
 _PrepOpts = collections.namedtuple(
     "_PrepOpts", ["dirty_files", "commit", "allow_dirty", "path_mappings"]
 )
@@ -409,13 +417,15 @@ class CodebasePreparer:
             ):
                 logger.info("Committing applied changes in %s", repo)
                 try:
-                    _git(repo, "add", "-A", text=True)
+                    _git(repo, *_NO_AUTO_GC, "add", "-A", text=True)
                     if _git(
-                        repo, "status", "--porcelain", text=True
+                        repo, *_NO_AUTO_GC, "status", "--porcelain", text=True
                     ).stdout.strip():
                         _git(
                             repo,
+                            *_NO_AUTO_GC,
                             "commit",
+                            "--no-verify",
                             "-m",
                             "applied patches and overrides",
                             text=True,
@@ -805,8 +815,11 @@ def create_shadow_checkout(
             for args in (
                 ("init",),
                 ("config", "core.abbrev", "10"),
+                ("config", "gc.auto", "0"),
+                ("config", "maintenance.auto", "false"),
+                ("config", "core.fsmonitor", "false"),
                 ("add", "-A"),
-                ("commit", "-m", "initial"),
+                ("commit", "--no-verify", "-m", "initial"),
             ):
                 _git(dst_path, *args, env=git_env)
         else:
