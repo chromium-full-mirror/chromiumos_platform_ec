@@ -824,5 +824,106 @@ ZTEST_F(usb_tc_lpm, test_tc_low_power_mode_drp_toggle_bounce)
 	zassert_equal(PD_ROLE_SINK, status.power_role);
 }
 
+ZTEST_F(usb_tc_lpm, test_tc_low_power_mode_drp_toggle_alternates_pull)
+{
+	struct ec_response_typec_status status;
+	uint16_t role_ctrl;
+	uint16_t cmd;
+	int cc_val;
+
+	disconnect_source_from_port(fixture->tcpci_emul, fixture->charger_emul);
+	zassert_ok(tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_COMMAND,
+				      &cmd));
+	zassert_equal(TCPC_REG_COMMAND_I2CIDLE, cmd);
+
+	zassert_ok(tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				      &role_ctrl));
+	zassert_true(TCPC_REG_ROLE_CTRL_DRP(role_ctrl));
+	zassert_equal(TYPEC_CC_RP, TCPC_REG_ROLE_CTRL_CC1(role_ctrl));
+	zassert_equal(TYPEC_CC_RP, TCPC_REG_ROLE_CTRL_CC2(role_ctrl));
+
+	/*
+	 * Waking from low power mode while LOOK4CONNECTION remains set should
+	 * restart DRP toggling with the opposite starting CC termination (RD)
+	 * before returning to I2CIDLE.
+	 */
+	zassert_ok(tcpc_read(TEST_PORT, TCPC_REG_CC_STATUS, &cc_val));
+	zassert_true(WAIT_FOR(
+		tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				   &role_ctrl) == 0 &&
+			TCPC_REG_ROLE_CTRL_DRP(role_ctrl) &&
+			TCPC_REG_ROLE_CTRL_CC1(role_ctrl) == TYPEC_CC_RD &&
+			TCPC_REG_ROLE_CTRL_CC2(role_ctrl) == TYPEC_CC_RD,
+		USEC_PER_SEC, k_sleep(K_MSEC(2))));
+	zassert_true(WAIT_FOR(tcpci_emul_get_reg(fixture->tcpci_emul,
+						 TCPC_REG_COMMAND, &cmd) == 0 &&
+				      cmd == TCPC_REG_COMMAND_I2CIDLE,
+			      USEC_PER_SEC, k_sleep(K_MSEC(2))));
+
+	/* A subsequent LPM wake alternates back to RP. */
+	zassert_ok(tcpc_read(TEST_PORT, TCPC_REG_CC_STATUS, &cc_val));
+	zassert_true(WAIT_FOR(
+		tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				   &role_ctrl) == 0 &&
+			TCPC_REG_ROLE_CTRL_DRP(role_ctrl) &&
+			TCPC_REG_ROLE_CTRL_CC1(role_ctrl) == TYPEC_CC_RP &&
+			TCPC_REG_ROLE_CTRL_CC2(role_ctrl) == TYPEC_CC_RP,
+		USEC_PER_SEC, k_sleep(K_MSEC(2))));
+	zassert_true(WAIT_FOR(tcpci_emul_get_reg(fixture->tcpci_emul,
+						 TCPC_REG_COMMAND, &cmd) == 0 &&
+				      cmd == TCPC_REG_COMMAND_I2CIDLE,
+			      USEC_PER_SEC, k_sleep(K_MSEC(2))));
+
+	connect_source_to_port(&fixture->src_partner, &fixture->src_ext, 0,
+			       fixture->tcpci_emul, fixture->charger_emul);
+
+	status = host_cmd_typec_status(TEST_PORT);
+	zassert_true(status.sop_connected);
+	zassert_equal(PD_ROLE_SINK, status.power_role);
+}
+
+ZTEST_F(usb_tc_lpm, test_tc_low_power_mode_drp_toggle_from_unattached_src)
+{
+	struct ec_response_typec_status status;
+	uint16_t role_ctrl;
+	uint16_t cmd;
+
+	disconnect_source_from_port(fixture->tcpci_emul, fixture->charger_emul);
+
+	/*
+	 * Force Unattached.SRC (DRP=0, CC1/CC2=Rp), then switch back to
+	 * PD_DRP_TOGGLE_ON so the TC state machine hands off from
+	 * Unattached.SRC (Rp) to TC_DRP_AUTO_TOGGLE with Rd first.
+	 */
+	pd_set_dual_role(TEST_PORT, PD_DRP_FORCE_SOURCE);
+	zassert_true(WAIT_FOR(
+		tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				   &role_ctrl) == 0 &&
+			!TCPC_REG_ROLE_CTRL_DRP(role_ctrl) &&
+			TCPC_REG_ROLE_CTRL_CC1(role_ctrl) == TYPEC_CC_RP &&
+			TCPC_REG_ROLE_CTRL_CC2(role_ctrl) == TYPEC_CC_RP,
+		USEC_PER_SEC, k_sleep(K_MSEC(2))));
+
+	pd_set_dual_role(TEST_PORT, PD_DRP_TOGGLE_ON);
+	zassert_true(WAIT_FOR(
+		tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				   &role_ctrl) == 0 &&
+			TCPC_REG_ROLE_CTRL_DRP(role_ctrl) &&
+			TCPC_REG_ROLE_CTRL_CC1(role_ctrl) == TYPEC_CC_RD &&
+			TCPC_REG_ROLE_CTRL_CC2(role_ctrl) == TYPEC_CC_RD,
+		2 * USEC_PER_SEC, k_sleep(K_MSEC(2))));
+	zassert_true(WAIT_FOR(tcpci_emul_get_reg(fixture->tcpci_emul,
+						 TCPC_REG_COMMAND, &cmd) == 0 &&
+				      cmd == TCPC_REG_COMMAND_I2CIDLE,
+			      USEC_PER_SEC, k_sleep(K_MSEC(2))));
+
+	connect_source_to_port(&fixture->src_partner, &fixture->src_ext, 0,
+			       fixture->tcpci_emul, fixture->charger_emul);
+
+	status = host_cmd_typec_status(TEST_PORT);
+	zassert_true(status.sop_connected);
+	zassert_equal(PD_ROLE_SINK, status.power_role);
+}
+
 ZTEST_SUITE(usb_tc_lpm, drivers_predicate_post_main, usb_tc_lpm_setup,
 	    usb_tc_lpm_before, usb_tc_lpm_after, NULL);
