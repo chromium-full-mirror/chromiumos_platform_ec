@@ -528,6 +528,11 @@ out:
 }
 DECLARE_DEFERRED(add_entropy_deferred);
 
+/*
+ * Do not gate this command on system_is_locked(). Production flows (such as
+ * powerwash / factory reset) rely on rotating the rollback secret on locked
+ * devices to render previously encrypted templates undecryptable.
+ */
 static enum ec_host_cmd_status
 hc_rollback_add_entropy(struct ec_host_cmd_handler_args *args)
 {
