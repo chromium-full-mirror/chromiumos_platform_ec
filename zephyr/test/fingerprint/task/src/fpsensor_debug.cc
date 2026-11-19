@@ -33,6 +33,13 @@ extern "C" {
 #include <mkbp_event.h>
 #include <rollback.h>
 
+#ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
+#include "mock_fingerprint_algorithm.h"
+
+#include <drivers/fingerprint_sim.h>
+#include <ec_tasks.h>
+#endif
+
 static const struct device *const fp_sensor_dev =
 	DEVICE_DT_GET(DT_CHOSEN(cros_fp_fingerprint_sensor));
 
@@ -52,15 +59,35 @@ int system_is_locked(void)
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
+static void *fpsensor_debug_setup(void)
+{
+#ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
+	if (get_shell_thread()) {
+		k_thread_suspend(get_shell_thread());
+	}
+	start_ec_tasks();
+	k_msleep(100);
+#endif
+	return nullptr;
+}
+
 static void fpsensor_debug_reset(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	is_locked = 0;
 	global_context.sensor_mode = 0;
 	global_context.current_capture_type = FP_CAPTURE_SIMPLE_IMAGE;
+#ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
+	struct fingerprint_sensor_state state;
+
+	fingerprint_get_state(fp_sensor_dev, &state);
+	state.finger_state = FINGERPRINT_FINGER_STATE_NONE;
+	state.get_info_result = 0;
+	fingerprint_set_state(fp_sensor_dev, &state);
+#endif
 }
 
-ZTEST_SUITE(fpsensor_debug, NULL, NULL, fpsensor_debug_reset,
+ZTEST_SUITE(fpsensor_debug, NULL, fpsensor_debug_setup, fpsensor_debug_reset,
 	    fpsensor_debug_reset, NULL);
 
 ZTEST(fpsensor_debug, test_console_fpinfo)
@@ -72,6 +99,19 @@ ZTEST(fpsensor_debug, test_console_fpinfo)
 	int rv = shell_execute_cmd(get_ec_shell(), console_input);
 	zassert_ok(rv);
 }
+
+#ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
+ZTEST(fpsensor_debug, test_console_fpinfo_error)
+{
+	struct fingerprint_sensor_state state;
+
+	fingerprint_get_state(fp_sensor_dev, &state);
+	state.get_info_result = -EIO;
+	fingerprint_set_state(fp_sensor_dev, &state);
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpinfo"), -EIO);
+}
+#endif
 
 /* TODO(b/371647536): Add other tests of commands in fpsensor_debug to verify
  * entire handlers.
@@ -265,6 +305,75 @@ ZTEST(fpsensor_debug, test_command_fpmaintenance_busy)
 	global_context.sensor_mode = FP_MODE_ENCRYPT_TEMPLATE;
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "fpmaintenance"), -EIO);
 }
+
+#ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
+static void sim_finger_touch_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	struct fingerprint_sensor_state state;
+
+	fingerprint_get_state(fp_sensor_dev, &state);
+	state.finger_state = FINGERPRINT_FINGER_STATE_PRESENT;
+	fingerprint_set_state(fp_sensor_dev, &state);
+	fingerprint_run_callback(fp_sensor_dev);
+}
+
+static K_WORK_DELAYABLE_DEFINE(sim_finger_touch_work,
+			       sim_finger_touch_work_handler);
+
+static int enroll_step_100(const struct fingerprint_algorithm *const alg,
+			   const uint8_t *const image, int *percent)
+{
+	ARG_UNUSED(alg);
+	ARG_UNUSED(image);
+	*percent = 100;
+	return 0;
+}
+
+ZTEST(fpsensor_debug, test_command_fpdownload_success)
+{
+	is_locked = 0;
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpdownload"));
+}
+
+ZTEST(fpsensor_debug, test_command_fpcapture_success)
+{
+	is_locked = 0;
+	k_work_schedule(&sim_finger_touch_work, K_MSEC(5));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpcapture"));
+}
+
+ZTEST(fpsensor_debug, test_command_fpenroll_success)
+{
+	is_locked = 0;
+	RESET_FAKE(mock_alg_enroll_step);
+	mock_alg_enroll_step_fake.custom_fake = enroll_step_100;
+	k_work_schedule(&sim_finger_touch_work, K_MSEC(5));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpenroll"));
+	RESET_FAKE(mock_alg_enroll_step);
+}
+
+ZTEST(fpsensor_debug, test_command_fpmatch_success)
+{
+	is_locked = 0;
+	global_context.templ_valid = 1;
+	k_work_schedule(&sim_finger_touch_work, K_MSEC(5));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpmatch"));
+	global_context.templ_valid = 0;
+}
+
+ZTEST(fpsensor_debug, test_command_fpclear_success)
+{
+	is_locked = 0;
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpclear"));
+}
+
+ZTEST(fpsensor_debug, test_command_fpmaintenance_success)
+{
+	is_locked = 0;
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "fpmaintenance"));
+}
+#endif /* !CONFIG_HW_TEST_FPSENSOR_DEBUG */
 
 enum ec_error_list
 upload_pgm_image(uint8_t *frame,

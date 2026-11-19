@@ -334,6 +334,10 @@
 			gpios = <&gpio1 24 GPIO_INPUT>;
 			enum-name = "GPIO_WPC_IRQ";
 		};
+		gpio_qi_reset_l: qi_reset_l {
+			gpios = <&gpio1 25 GPIO_OUTPUT_HIGH>;
+			enum-name = "GPIO_QI_RESET_L";
+		};
 	};
 
 	power-button-keyboard {
@@ -351,7 +355,7 @@
 		low-level;
 		gpio-controller;
 		#gpio-cells = <2>;
-		ngpios = <25>;
+		ngpios = <26>;
 	};
 
 	gpio-interrupts {

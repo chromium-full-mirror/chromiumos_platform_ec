@@ -710,6 +710,7 @@ tests:
     - CONFIG_LINK_TEST_SUITE_FLASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_FLASH=y
     - CONFIG_PLATFORM_EC_ROLLBACK=y
+    - CONFIG_PLATFORM_EC_FLASH_PROTECT_RW=y
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./flash/rollback.dts
@@ -2407,4 +2408,8 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_PCHG=y
     - CONFIG_PLATFORM_EC_PERIPHERAL_CHARGER=y
+    - CONFIG_PLATFORM_EC_CPS8100=y
     - CONFIG_HAS_TASK_PCHG=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./pchg/pchg.dts

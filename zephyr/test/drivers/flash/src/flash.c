@@ -71,6 +71,9 @@ ZTEST_USER(flash, test_hostcmd_flash_protect_wp_asserted)
 #ifdef CONFIG_ROLLBACK
 	expected_flags |= EC_FLASH_PROTECT_ROLLBACK_NOW;
 #endif
+#ifdef CONFIG_FLASH_PROTECT_RW
+	expected_flags |= EC_FLASH_PROTECT_RW_NOW;
+#endif
 	zassert_ok(ec_cmd_flash_protect_v1(NULL, &params, &response), NULL);
 	zassert_equal(response.flags, expected_flags, "response.flags = %d",
 		      response.flags);

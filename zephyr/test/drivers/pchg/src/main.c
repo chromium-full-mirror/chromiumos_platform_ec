@@ -5,6 +5,7 @@
 
 #include "console.h"
 #include "driver/nfc/ctn730.h"
+#include "driver/wpc/cps8100.h"
 #include "emul/emul_common_i2c.h"
 #include "emul/i2c_mock.h"
 #include "gpio.h"
@@ -144,8 +145,29 @@ ZTEST(pchg, test_ctn730_console_cmd)
 	i2c_mock_reset(ctn_emul);
 }
 
+static int cps8200_mock_read_fn(const struct emul *emul, int reg, uint8_t *val,
+				int bytes, void *data)
+{
+	ARG_UNUSED(emul);
+	ARG_UNUSED(reg);
+	ARG_UNUSED(data);
+
+	/* Return CPS8200_CHIPID (0x8200) in little-endian */
+	if (bytes == 0)
+		*val = 0x00;
+	else if (bytes == 1)
+		*val = 0x82;
+	else
+		*val = 0x01;
+	return 0;
+}
+
 ZTEST(pchg, test_pchg_console_cmd)
 {
+	const struct emul *cps_emul = EMUL_DT_GET(DT_NODELABEL(cps8200_emul));
+	struct i2c_common_emul_data *cps_common =
+		emul_i2c_mock_get_i2c_common_data(cps_emul);
+
 	pchg_startup();
 
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg -1"), -EINVAL);
@@ -161,4 +183,19 @@ ZTEST(pchg, test_pchg_console_cmd)
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "pchg 0 disable"));
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "pchg 0 invalid"),
 		      -EINVAL);
+
+	i2c_common_emul_set_write_func(cps_common, ctn730_mock_write_fn, NULL);
+	i2c_common_emul_set_read_func(cps_common, cps8200_mock_read_fn, NULL);
+	zassert_ok(cps8200_drv.get_chip_info(&pchgs[0]));
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "cps8100 -1"), -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "cps8100 99"), -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "cps8100 bad"),
+		      -EINVAL);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "cps8100 0"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "cps8100 0 reset"));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "cps8100 0 invalid"),
+		      -EINVAL);
+
+	i2c_mock_reset(cps_emul);
 }
