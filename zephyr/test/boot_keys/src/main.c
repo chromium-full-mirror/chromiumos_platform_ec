@@ -198,22 +198,40 @@ ZTEST(boot_keys, test_normal_boot)
 
 ZTEST(boot_keys, test_no_reset_pin)
 {
-	system_jumped_late_fake.return_val = 0;
-	system_get_reset_flags_fake.call_count = 0;
+	int64_t start;
 
+	system_jumped_late_fake.return_val = 0;
+	system_get_reset_flags_fake.return_val = 0;
+
+	start = k_uptime_get();
 	test_reinit();
+	zassert_true(k_uptime_delta(&start) < 50);
 
 	zassert_equal(test_dwork_pending(), false);
+
+	power_button_is_pressed_fake.return_val = 1;
+	test_power_button_change();
+	report_fake(ESC_ROW, ESC_COL, true);
+	zassert_equal(keyboard_scan_get_boot_keys(), 0);
 }
 
 ZTEST(boot_keys, test_jumped_late)
 {
+	int64_t start;
+
 	system_jumped_late_fake.return_val = 1;
 
+	start = k_uptime_get();
 	test_reinit();
+	zassert_true(k_uptime_delta(&start) < 50);
 
 	zassert_equal(system_get_reset_flags_fake.call_count, 0);
 	zassert_equal(test_dwork_pending(), false);
+
+	power_button_is_pressed_fake.return_val = 1;
+	test_power_button_change();
+	report_fake(ESC_ROW, ESC_COL, true);
+	zassert_equal(keyboard_scan_get_boot_keys(), 0);
 }
 
 static void reset(void *fixture)
