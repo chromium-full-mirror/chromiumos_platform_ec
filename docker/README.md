@@ -21,6 +21,8 @@ changes.
 *   **[`SATLAB.md`](./SATLAB.md)**: Provisioning a Satlab test station,
     deploying and persisting `ec-builder`, and automated Artifact Registry
     publishing.
+*   **[`../docs/dagwood_leasing.md`](../docs/dagwood_leasing.md)**: Leasing
+    Satlab-attached Dagwood EC devboards via `crosfleet`.
 
 ---
 
