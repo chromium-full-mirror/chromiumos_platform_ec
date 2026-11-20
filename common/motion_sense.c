@@ -599,20 +599,7 @@ static void motion_sense_suspend(void)
 	 *  will ignore work to do.
 	 */
 	motion_sense_stop_inactive_sensors();
-	/*
-	 * During shutdown sequence sensor rails can be powered down
-	 * asynchronously to the EC hence EC cannot interlock the sensor
-	 * states with the power down states. To avoid this issue, defer
-	 * switching the sensors rate with a configurable delay if in S3.
-	 * By the time deferred function is serviced, if the chipset is
-	 * in S5 we can back out from switching the sensor rate.
-	 *
-	 * TODO: This does not fix the issue completely. It is mitigating
-	 * some of the accesses when we're going from S0->S5 with a very
-	 * brief stop in S3.
-	 */
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data,
-			   CONFIG_MOTION_SENSE_SUSPEND_DELAY_US);
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
 }
 DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, motion_sense_suspend,
 	     MOTION_SENSE_HOOK_PRIO);
@@ -622,8 +609,7 @@ static void motion_sense_resume(void)
 	motion_sense_print_stats("resume");
 
 	sensor_active = SENSOR_ACTIVE_S0;
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data,
-			   CONFIG_MOTION_SENSE_RESUME_DELAY_US);
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
 }
 DECLARE_HOOK(HOOK_CHIPSET_RESUME, motion_sense_resume, MOTION_SENSE_HOOK_PRIO);
 
