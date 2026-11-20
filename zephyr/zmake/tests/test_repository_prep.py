@@ -520,20 +520,28 @@ def test_preparer_edge_cases(cros_checkout, tmp_path, setup_git_repo):
             prep.commit_changes()
 
 
-def test_copy_build_metadata_to_shadow(tmp_path, monkeypatch):
-    """Test _copy_build_metadata_to_shadow copies only Zephyr build metadata."""
-    real_co, shadow_co = tmp_path / "real", tmp_path / "shadow"
-    ec_rel = pathlib.Path("src/platform/ec")
-    real_build = tmp_path / "real_out/build/zephyr"
-    shadow_build = shadow_co / ec_rel / "build/zephyr"
-    monkeypatch.setattr(
-        util,
-        "get_default_build_dir",
-        {
-            real_co / ec_rel: real_build,
-            shadow_co / ec_rel: shadow_build,
-        }.__getitem__,
+@pytest.fixture(name="real_checkout", params=("repo", "citc"))
+def fixture_real_checkout(request, tmp_path, monkeypatch):
+    """Return (real_co, real_build) for a repo or CitC checkout."""
+    real_co = tmp_path / request.param
+    if request.param == "repo":
+        return real_co, real_co / "src/platform/ec/build/zephyr"
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    id_file = real_co / ".citc/workspace_id"
+    id_file.parent.mkdir(parents=True)
+    id_file.write_text("user/123\n", encoding="utf-8")
+    return (
+        real_co,
+        tmp_path / "xdg/cros/cog/workspaces/user/123/out/build/zephyr",
     )
+
+
+def test_copy_build_metadata_to_shadow(real_checkout, tmp_path):
+    """Test _copy_build_metadata_to_shadow copies only Zephyr build metadata."""
+    real_co, real_build = real_checkout
+    shadow_co = tmp_path / "shadow"
+    ec_rel = pathlib.Path("src/platform/ec")
+    shadow_build = shadow_co / ec_rel / "build/zephyr"
 
     _copy_build_metadata_to_shadow(real_co, shadow_co, ec_rel)
     assert not shadow_build.exists()
@@ -558,23 +566,12 @@ def test_copy_build_metadata_to_shadow(tmp_path, monkeypatch):
     assert not (shadow_build.parent / "host").exists()
 
 
-def test_copy_outputs_back_merges_and_fixes_lcov_paths(tmp_path, monkeypatch):
+def test_copy_outputs_back_merges_and_fixes_lcov_paths(real_checkout, tmp_path):
     """Test copy_outputs_back merges Zephyr outputs and fixes lcov paths."""
-    real_co, shadow_co = tmp_path / "real", tmp_path / "shadow"
+    real_co, real_build = real_checkout
+    shadow_co = tmp_path / "shadow"
     ec_rel = pathlib.Path("src/platform/ec")
     (real_co / ec_rel).mkdir(parents=True)
-
-    real_build = tmp_path / "real_out/build/zephyr"
-    shadow_build = shadow_co / ec_rel / "build/zephyr"
-    monkeypatch.setattr(
-        util,
-        "get_default_build_dir",
-        {
-            real_co / ec_rel: real_build,
-            shadow_co / ec_rel: shadow_build,
-        }.__getitem__,
-    )
-
     (real_build / "board_a").mkdir(parents=True)
     (real_build / "board_a" / "ec.bin").write_text("bin_a\n", encoding="utf-8")
     (real_build / "board_a" / "a.info").write_text(
@@ -584,6 +581,7 @@ def test_copy_outputs_back_merges_and_fixes_lcov_paths(tmp_path, monkeypatch):
     (real_build / "sym_dir").mkdir(parents=True)
     (real_build / "sym_dir" / "old.txt").write_text("old\n", encoding="utf-8")
 
+    shadow_build = shadow_co / ec_rel / "build/zephyr"
     (shadow_build / "board_b").mkdir(parents=True)
     (shadow_build / "board_b" / "ec.bin").write_text(
         "bin_b\n", encoding="utf-8"
