@@ -800,7 +800,7 @@ class TestIteUartFlasher(unittest.TestCase):
         )
 
     def test_cleanup_dut_with_ccd(self) -> None:
-        """Verify boot0/bitbang off, cold_reset pulse, and sysrst deassert on CCD."""
+        """Verify boot0/bitbang off, gsc_ec_reset pulse, and sysrst deassert on CCD."""
 
         def mock_get(key: str, default: str = "") -> str:
             if key == "servo_type":
@@ -812,13 +812,16 @@ class TestIteUartFlasher(unittest.TestCase):
         self.flasher.cleanup_dut()
         self.servo.set.assert_has_calls(
             [
-                call("cold_reset", "off"),
+                call("gsc_ec_reset", "off"),
                 call("ccd_ec_boot_mode_uut", "off"),
                 call("ccd_ec_boot_mode_bitbang", "off"),
-                call("cold_reset", "on"),
-                call("cold_reset", "off"),
+                call("gsc_ec_reset", "on"),
+                call("gsc_ec_reset", "off"),
                 call("gsc_uart_cmd", "sysrst deassert"),
             ]
+        )
+        self.assertNotIn(
+            "cold_reset", [c.args[0] for c in self.servo.set.call_args_list]
         )
 
     def test_cleanup_dut(self) -> None:
