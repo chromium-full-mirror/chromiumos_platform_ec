@@ -51,7 +51,13 @@ class TestServoDriver(unittest.TestCase):
                 ["dut-control"], 0, stdout="ccd_cr50\n", stderr=""
             ),
             subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+            subprocess.CompletedProcess(
                 ["dut-control"], 0, stdout="off\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
             ),
             subprocess.CompletedProcess(
                 ["dut-control"], 0, stdout="", stderr=""
@@ -64,6 +70,50 @@ class TestServoDriver(unittest.TestCase):
         servo.save_state("cold_reset")
         servo.save_state("ec_flash_select", override_restore_val="off")
         servo.restore_state()
+        base = ["dut-control", "--port=9998", "--host=127.0.0.1"]
+        self.assertEqual(
+            [call.args[0] for call in mock_run.call_args_list],
+            [
+                base + ["-o", "servo_type"],
+                base + ["-i", "cold_reset"],
+                base + ["-o", "cold_reset"],
+                base + ["-i", "ec_flash_select"],
+                base + ["ec_flash_select:off"],
+                base + ["cold_reset:off"],
+            ],
+        )
+        mock_run.reset_mock()
+        servo.restore_state()
+        mock_run.assert_not_called()
+
+    @patch("flash.servo_utils.subprocess.run")
+    def test_save_state_skips_missing_control(
+        self, mock_run: MagicMock
+    ) -> None:
+        """Ignore unsupported controls without querying or restoring."""
+        mock_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="ccd_cr50\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 1, stdout="", stderr="No control"
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 1, stdout="", stderr="No control"
+            ),
+        ]
+        servo = ServoDriver(host="127.0.0.1", port=9998)
+        servo.save_state("missing_ctrl")
+        servo.save_state("missing_override", override_restore_val="off")
+        base = ["dut-control", "--port=9998", "--host=127.0.0.1"]
+        self.assertEqual(
+            [call.args[0] for call in mock_run.call_args_list],
+            [
+                base + ["-o", "servo_type"],
+                base + ["-i", "missing_ctrl"],
+                base + ["-i", "missing_override"],
+            ],
+        )
         mock_run.reset_mock()
         servo.restore_state()
         mock_run.assert_not_called()

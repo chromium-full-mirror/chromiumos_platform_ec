@@ -144,6 +144,8 @@ class ServoDriver:
         self, control: str, override_restore_val: Optional[str] = None
     ) -> None:
         """Save the current value of a control to be restored on exit."""
+        if not self.has_control(control):
+            return
         if override_restore_val is not None:
             self._saved_state.insert(0, (control, override_restore_val))
         else:
