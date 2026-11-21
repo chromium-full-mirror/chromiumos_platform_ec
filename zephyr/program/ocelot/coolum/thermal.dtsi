@@ -28,7 +28,7 @@
 			enum-name = "ADC_TEMP_SENSOR_1_DDR_SOC";
 			io-channels = <&adc0 3>;
 		};
-		adc_temp_dboard: temp_dboard {
+		adc_temp_ambient: temp_ambient {
 			enum-name = "ADC_TEMP_SENSOR_5";
 			io-channels = <&adc0 6>;
 		};
@@ -54,10 +54,10 @@
 		thermistor = <&thermistor_3V3_47K_100K_4250B>;
 		adc = <&adc_temp_cpu>;
 	};
-	temp_dboard: dboard-thermistor {
+	temp_ambient: ambient-thermistor {
 		compatible = "cros-ec,temp-sensor-thermistor";
 		thermistor = <&thermistor_3V3_47K_100K_4250B>;
-		adc = <&adc_temp_dboard>;
+		adc = <&adc_temp_ambient>;
 	};
 
 	named-temp-sensors {
@@ -79,9 +79,9 @@
 			power-good-pin = <&gpio_pg_pp1250_soc_s5_od>;
 			sensor = <&temp_cpu>;
 		};
-		temp_sensor_dboard: dboard-sensor {
+		temp_sensor_ambient: ambient-sensor {
 			power-good-pin = <&gpio_pg_pp1250_soc_s5_od>;
-			sensor = <&temp_dboard>;
+			sensor = <&temp_ambient>;
 		};
 	};
 
@@ -107,6 +107,51 @@
 			pgood-gpio = <&gpio_all_sys_pwrgd>;
 		};
 
+	};
+
+	fan_steps: fan-steps {
+		compatible = "cros-ec,fan-steps";
+
+		level_0 {
+			temp-on = <0xff 0xff 47 38 0xff>;
+			temp-off = <0xff 0xff 0xff 0xff 0xff>;
+			rpm-target = <0 0>;
+		};
+		level_1 {
+			temp-on = <0xff 0xff 50 41 0xff>;
+			temp-off = <0xff 0xff 47 38 0xff>;
+			rpm-target = <3400 3150>;
+		};
+		level_2 {
+			temp-on = <0xff 0xff 53 43 0xff>;
+			temp-off = <0xff 0xff 49 40 0xff>;
+			rpm-target = <3700 3400>;
+		};
+		level_3 {
+			temp-on = <0xff 0xff 56 45 0xff>;
+			temp-off = <0xff 0xff 51 42 0xff>;
+			rpm-target = <4000 3800>;
+		};
+		level_4 {
+			temp-on = <0xff 0xff 59 47 55>;
+			temp-off = <0xff 0xff 55 44 0xff>;
+			rpm-target = <4300 4100>;
+		};
+		level_5 {
+			temp-on = <0xff 0xff 61 49 57>;
+			temp-off = <0xff 0xff 58 46 0xff>;
+			rpm-target = <4500 4350>;
+		};
+		level_6 {
+			temp-on = <0xff 0xff 63 52 59>;
+			temp-off = <0xff 0xff 60 49 52>;
+			rpm-target = <4800 4650>;
+		};
+		level_7 {
+			temp-on = <0xff 0xff 0xff 0xff 0xff>;
+			temp-off = <0xff 0xff 62 51 54>;
+			rpm-target = <5300 5000>;
+		};
 	};
 };
 
