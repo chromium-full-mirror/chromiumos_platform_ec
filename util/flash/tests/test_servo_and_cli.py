@@ -237,6 +237,28 @@ class TestFlashEcCli(unittest.TestCase):
         self.assertFalse(args.ro)
         self.assertFalse(args.rw)
 
+    def test_parse_args_stm32_flags(self) -> None:
+        """Verify default and custom --bitbang_rate and -L/--logfile flags."""
+        defaults = parse_args(["--board=kukui"])
+        self.assertEqual(defaults.bitbang_rate, 57600)
+        self.assertIsNone(defaults.logfile)
+
+        args = parse_args(
+            ["--board=kukui", "--bitbang_rate=19200", "-L", "/tmp/stm32.log"]
+        )
+        self.assertEqual(args.bitbang_rate, 19200)
+        self.assertEqual(args.logfile, "/tmp/stm32.log")
+
+        args_hyphen = parse_args(
+            [
+                "--board=kukui",
+                "--bitbang-rate=38400",
+                "--logfile=/tmp/stm32_alt.log",
+            ]
+        )
+        self.assertEqual(args_hyphen.bitbang_rate, 38400)
+        self.assertEqual(args_hyphen.logfile, "/tmp/stm32_alt.log")
+
     @patch.dict(os.environ, {"SERVOD_PORT": "9901"})
     def test_parse_args_port_from_servod_port(self) -> None:
         """Default --port to $SERVOD_PORT like bash flash_ec; --port wins."""

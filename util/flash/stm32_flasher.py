@@ -22,6 +22,9 @@ from flash.servo_utils import ServoError
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_BITBANG_RATE = 57600
+_VALID_BITBANG_RATES = (9600, 19200, 38400, 57600)
+
 
 class Stm32UartFlasher(BaseEcFlasher):
     """Flasher for STM32 chips over UART using stm32mon."""
@@ -128,7 +131,16 @@ class Stm32UartFlasher(BaseEcFlasher):
         self.servo.set(f"{uart_prefix}_parity", "even")
 
         if self._is_ccd() or getattr(self.args, "bitbang", False):
-            baud = self.args.baud or 57600
+            bitbang_rate = getattr(self.args, "bitbang_rate", None)
+            if bitbang_rate is None:
+                bitbang_rate = _DEFAULT_BITBANG_RATE
+            if (
+                isinstance(bitbang_rate, bool)
+                or bitbang_rate not in _VALID_BITBANG_RATES
+            ):
+                raise ValueError(f"{bitbang_rate} is not a valid bit bang rate")
+            baud = self.args.baud or bitbang_rate
+            logger.info("Programming at %d baud", baud)
             self.servo.set(f"{uart_prefix}_baudrate", str(baud))
             self.servo.save_state(f"{uart_prefix}_bitbang_en")
             self.servo.set(f"{uart_prefix}_bitbang_en", "on")
@@ -164,6 +176,11 @@ class Stm32UartFlasher(BaseEcFlasher):
 
         if self._is_ccd() or getattr(self.args, "bitbang", False):
             cmd.append("-c")
+
+        logfile = getattr(self.args, "logfile", None)
+        if logfile:
+            logger.info("Saving log in %s", logfile)
+            cmd.extend(["-L", logfile])
 
         if self.args.read:
             read_cmd = cmd + ["-r", self.args.read]

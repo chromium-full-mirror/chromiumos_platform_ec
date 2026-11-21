@@ -27,7 +27,9 @@ class TestStm32UartFlasher(unittest.TestCase):
         self.args.no_preserve = True
         self.args.unprotect = False
         self.args.bitbang = False
+        self.args.bitbang_rate = 57600
         self.args.baud = None
+        self.args.logfile = None
         self.args.timeout = 60
         self.args.dry_run = False
         self.flasher = Stm32UartFlasher(self.servo, self.args)
@@ -53,6 +55,131 @@ class TestStm32UartFlasher(unittest.TestCase):
         self.servo.set.assert_any_call("ec_uart_baudrate", "57600")
         self.flasher.cleanup_dut()
         self.servo.set.assert_any_call("ccd_ec_boot_mode_bitbang", "off")
+
+    @patch("time.sleep")
+    def test_prepare_dut_custom_bitbang_rates(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Verify supported bitbang_rate values on CCD and --bitbang."""
+        del mock_sleep
+        self.args.board = "kukui"
+        self.servo.get.return_value = "ccd_cr50"
+        for rate in (9600, 19200, 38400, 57600):
+            with self.subTest(rate=rate):
+                self.servo.reset_mock()
+                self.args.bitbang_rate = rate
+                self.flasher.prepare_dut()
+                self.servo.set.assert_any_call("ec_uart_baudrate", str(rate))
+
+        # None bitbang_rate falls back to default 57600; explicit --baud wins.
+        self.servo.reset_mock()
+        self.args.bitbang_rate = None
+        self.flasher.prepare_dut()
+        self.servo.set.assert_any_call("ec_uart_baudrate", "57600")
+
+        self.servo.reset_mock()
+        self.args.bitbang_rate = 19200
+        self.args.baud = 38400
+        self.flasher.prepare_dut()
+        self.servo.set.assert_any_call("ec_uart_baudrate", "38400")
+        self.args.baud = None
+
+        # Non-CCD hardware UART ignores bitbang_rate when --bitbang is False.
+        self.servo.reset_mock()
+        self.servo.get.return_value = "servo_v4"
+        self.args.bitbang = False
+        self.args.bitbang_rate = 19200
+        self.flasher.prepare_dut()
+        self.servo.set.assert_any_call("ec_uart_baudrate", "115200")
+
+        # Explicit --bitbang on non-CCD uses bitbang_rate.
+        self.servo.reset_mock()
+        self.args.bitbang = True
+        self.flasher.prepare_dut()
+        self.servo.set.assert_any_call("ec_uart_baudrate", "19200")
+
+    @patch("time.sleep")
+    def test_prepare_dut_rejects_invalid_bitbang_rate(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Reject unsupported bitbang_rate values like bash flash_ec."""
+        del mock_sleep
+        self.args.board = "kukui"
+        self.servo.get.return_value = "ccd_cr50"
+        for bad_rate in (0, -1, 9599, 57601, 115200, True):
+            with self.subTest(bad_rate=bad_rate):
+                self.args.bitbang_rate = bad_rate
+                with self.assertRaisesRegex(
+                    ValueError, "is not a valid bit bang rate"
+                ):
+                    self.flasher.prepare_dut()
+
+    @patch("os.path.exists", return_value=True)
+    @patch("flash.stm32_flasher.locate_tool", return_value="/mock/stm32mon")
+    @patch("subprocess.run")
+    def test_execute_flash_with_logfile(
+        self,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+        mock_exists: MagicMock,
+    ) -> None:
+        """Forward -L <logfile> to stm32mon on write and read operations."""
+        del mock_locate, mock_exists
+        self.servo.get.return_value = "/dev/pts/4"
+
+        # Empty logfile string must not pass -L.
+        self.args.logfile = ""
+        self.flasher.execute_flash()
+        self.assertNotIn("-L", mock_run.call_args.args[0])
+
+        mock_run.reset_mock()
+        self.args.logfile = "/tmp/stm32mon.log"
+        self.flasher.execute_flash()
+        mock_run.assert_called_once_with(
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "-s",
+                "9",
+                "60",
+                "/mock/stm32mon",
+                "-d",
+                "/dev/pts/4",
+                "-L",
+                "/tmp/stm32mon.log",
+                "-U",
+                "-u",
+                "-e",
+                "-w",
+                "/tmp/ec.bin",
+            ],
+            check=True,
+        )
+
+        mock_run.reset_mock()
+        self.args.read = "/tmp/read.bin"
+        self.flasher.execute_flash()
+        mock_run.assert_called_once_with(
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "-s",
+                "9",
+                "60",
+                "/mock/stm32mon",
+                "-d",
+                "/dev/pts/4",
+                "-L",
+                "/tmp/stm32mon.log",
+                "-r",
+                "/tmp/read.bin",
+            ],
+            check=True,
+        )
 
     @patch("os.path.exists", return_value=True)
     @patch("flash.stm32_flasher.locate_tool", return_value="/mock/stm32mon")
