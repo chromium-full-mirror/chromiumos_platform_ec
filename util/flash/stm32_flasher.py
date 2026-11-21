@@ -101,9 +101,14 @@ class Stm32UartFlasher(BaseEcFlasher):
         else:
             # On C2D2, cold_reset reboots the GSC (and relocks CCD), so reset
             # just the EC with the GSC's ecrst command, like flash_ec's
-            # servo_ec_hard_reset_or_die().
+            # servo_ec_hard_reset_or_die(). We do the same for CCD to avoid
+            # resetting the AP unexpectedly during EC reset.
             servo_type = self.servo.get("servo_type", default="")
-            ctrl = "gsc_ec_reset" if "c2d2" in servo_type else "cold_reset"
+            ctrl = (
+                "gsc_ec_reset"
+                if "c2d2" in servo_type or "ccd" in servo_type
+                else "cold_reset"
+            )
             self.servo.set(ctrl, "on")
             time.sleep(0.5)
             self.servo.set(ctrl, "off")

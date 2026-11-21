@@ -215,17 +215,28 @@ class TestStm32UartFlasher(unittest.TestCase):
         )
 
     @patch("time.sleep")
-    def test_c2d2_resets_only_the_ec(self, _mock_sleep: MagicMock) -> None:
-        """Use gsc_ec_reset on C2D2 so the GSC is not rebooted."""
+    def test_c2d2_and_ccd_resets_only_the_ec(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Use gsc_ec_reset on C2D2 and CCD so the GSC/AP is not rebooted."""
         self.args.board = "hatch"
-        self.servo.get.return_value = "c2d2"
-        self.flasher.prepare_dut()
-        self.flasher.cleanup_dut()
-        self.servo.set.assert_any_call("gsc_ec_reset", "on")
-        self.servo.set.assert_any_call("gsc_ec_reset", "off")
-        self.assertNotIn(
-            "cold_reset", [c.args[0] for c in self.servo.set.call_args_list]
-        )
+        for servo_type in [
+            "c2d2",
+            "ccd_cr50",
+            "ccd_ti50",
+            "servo_v4p1_with_ccd_ti50",
+        ]:
+            with self.subTest(servo_type=servo_type):
+                self.servo.reset_mock()
+                self.servo.get.return_value = servo_type
+                self.flasher.prepare_dut()
+                self.flasher.cleanup_dut()
+                self.servo.set.assert_any_call("gsc_ec_reset", "on")
+                self.servo.set.assert_any_call("gsc_ec_reset", "off")
+                self.assertNotIn(
+                    "cold_reset",
+                    [c.args[0] for c in self.servo.set.call_args_list],
+                )
 
     @patch("os.path.exists", return_value=True)
     @patch("flash.stm32_flasher.locate_tool", return_value="/mock/stm32mon")
