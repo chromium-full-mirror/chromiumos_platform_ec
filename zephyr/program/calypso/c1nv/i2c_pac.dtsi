@@ -1,0 +1,207 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <zephyr/dt-bindings/sensor/pac193x.h>
+
+&i2c2_0 {
+	pac3: pac1934@11 {
+		compatible = "microchip,pac193x";
+		reg = <0x11>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* +4P6V_VREG_ELVDD */
+		channel@1 {
+			reg = <0x1>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_9P06VB_VBATT */
+		channel@2 {
+			reg = <0x2>;
+			microchip,shunt-resistor-micro-ohms = <5000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* +3V_VREG_EDP */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+
+	pac4: pac1934@12 {
+		compatible = "microchip,pac193x";
+		reg = <0x12>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* VCC_SENSE_0P7V_VREG_L4F0 */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+
+	pac5: pac1934@13 {
+		compatible = "microchip,pac193x";
+		reg = <0x13>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* +9P06_VB */
+		channel@1 {
+			reg = <0x1>;
+			microchip,shunt-resistor-micro-ohms = <20000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_1P8V_VREG_L15B0 */
+		channel@2 {
+			reg = <0x2>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_1P2V_VREG_L18B0 */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_1P8V_VREG_L3H0 */
+		channel@4 {
+			reg = <0x4>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+
+	pac6: pac1934@16 {
+		compatible = "microchip,pac193x";
+		reg = <0x16>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* VCC_SENSE_0P9VS_0 */
+		channel@1 {
+			reg = <0x1>;
+			microchip,shunt-resistor-micro-ohms = <5000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_0P9VS_1 */
+		channel@2 {
+			reg = <0x2>;
+			microchip,shunt-resistor-micro-ohms = <5000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* +3V_VDD_HMLT_M2 */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* +3V_VREG_FP */
+		channel@4 {
+			reg = <0x4>;
+			microchip,shunt-resistor-micro-ohms = <20000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+
+	pac7: pac1934@17 {
+		compatible = "microchip,pac193x";
+		reg = <0x17>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* +3V_EC_Z1_R */
+		channel@1 {
+			reg = <0x1>;
+			microchip,shunt-resistor-micro-ohms = <20000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* +3V_GSC_Z1 */
+		channel@2 {
+			reg = <0x2>;
+			microchip,shunt-resistor-micro-ohms = <20000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_3VALW_Z1 */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <1000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_5VALW */
+		channel@4 {
+			reg = <0x4>;
+			microchip,shunt-resistor-micro-ohms = <1000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+
+	pac9: pac1934@19 {
+		compatible = "microchip,pac193x";
+		reg = <0x19>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		microchip,refresh-mode = <PAC193X_REFRESH_MANUAL>;
+		zephyr,deferred-init;
+
+		/* VCC_SENSE_2P5V_UFS */
+		channel@1 {
+			reg = <0x1>;
+			microchip,shunt-resistor-micro-ohms = <5000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* VCC_SENSE_1P2V_UFS */
+		channel@2 {
+			reg = <0x2>;
+			microchip,shunt-resistor-micro-ohms = <5000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+		/* +3V_CAM */
+		channel@3 {
+			reg = <0x3>;
+			microchip,shunt-resistor-micro-ohms = <10000>;
+			microchip,vbus-mode = <PAC193X_UNIPOLAR_FSR>;
+			microchip,vsense-mode = <PAC193X_BIPOLAR_FSR>;
+		};
+	};
+};

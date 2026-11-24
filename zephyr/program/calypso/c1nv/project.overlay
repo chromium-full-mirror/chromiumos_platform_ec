@@ -26,8 +26,10 @@
 #include <cros/cbi_flash.dtsi>
 #include "gpios.dtsi"
 #include "i2c.dtsi"
+#include "i2c_pac.dtsi"
 #include "interrupts.dtsi"
 #include "keyboard.dtsi"
+#include "pwrmon.dtsi"
 #include "temp_sensors.dtsi"
 
 /* c1nv overrides follow... */
