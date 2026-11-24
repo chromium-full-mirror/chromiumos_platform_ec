@@ -672,8 +672,11 @@ void mkbp_event_clear_all(void)
 	state.events = 0;
 	k_mutex_unlock(&state.lock);
 
-	/* Reset the interrupt line */
-	mkbp_set_host_active(0, NULL);
+	/*
+	 * Reset the interrupt line, the interrupt state, the failure counts
+	 * and the retry timer.
+	 */
+	set_inactive_if_no_events();
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
 	mkbp_event_wake_mask = CONFIG_MKBP_EVENT_WAKEUP_MASK;
 #endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */

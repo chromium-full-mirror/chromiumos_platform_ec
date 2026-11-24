@@ -279,6 +279,36 @@ ZTEST(mkbp_event, test_no_ap_response)
 		      interrupt_gpio_monitor_fake.call_count);
 }
 
+ZTEST(mkbp_event, test_clear_all_resets_retries)
+{
+	const struct device *gpio_dev = DEVICE_DT_GET(
+		DT_GPIO_CTLR(DT_NODELABEL(gpio_ap_ec_int_l), gpios));
+	const int gpio_pin = DT_GPIO_PIN(DT_NODELABEL(gpio_ap_ec_int_l), gpios);
+	int count;
+
+	/*
+	 * The AP does not read the event, so it is signaled again 1 second
+	 * later, which uses up one attempt.
+	 */
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_KEY_MATRIX));
+	zassert_equal(0, gpio_emul_output_get(gpio_dev, gpio_pin));
+	k_sleep(K_MSEC(1500));
+	zassert_equal(2, interrupt_gpio_monitor_fake.call_count);
+
+	/* Dropping the event resets the interrupt and its retries. */
+	mkbp_event_clear_all();
+	zassert_equal(1, gpio_emul_output_get(gpio_dev, gpio_pin));
+	RESET_FAKE(interrupt_gpio_monitor);
+
+	/* The next event signals the AP at once and gets all 3 attempts. */
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_KEY_MATRIX));
+	zassert_equal(0, gpio_emul_output_get(gpio_dev, gpio_pin));
+	zassert_equal(1, interrupt_gpio_monitor_fake.call_count);
+	k_sleep(K_SECONDS(5));
+	count = interrupt_gpio_monitor_fake.call_count;
+	zassert_equal(3, count, "Expected 3 attempts, got %d", count);
+}
+
 /* Set up a mock for mkbp_send_event(). This function is called by the MKBP
  * event sources to signal that a new event is available for servicing. Since we
  * are unit testing just event handling code, we do not want the various event
