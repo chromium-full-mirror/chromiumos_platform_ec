@@ -278,11 +278,6 @@ test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 	 * with events_to_add == 0; judge every pending event in that case.
 	 */
 	events_to_check = events_to_add ? events_to_add : state.events;
-
-	/* An unread key press lets any new event signal the AP as well. */
-	if (state.events & BIT(EC_MKBP_EVENT_KEY_MATRIX))
-		events_to_check = state.events;
-
 	if ((events_to_check & allowed_events) &&
 	    state.interrupt == INTERRUPT_INACTIVE) {
 		state.interrupt = INTERRUPT_INACTIVE_TO_ACTIVE;

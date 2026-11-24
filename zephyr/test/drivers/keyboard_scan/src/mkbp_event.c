@@ -431,18 +431,21 @@ ZTEST(mkbp_event, test_sleep_key_matrix)
 {
 	int count;
 
-	suspend_with_no_events();
-
 	/* KEY_MATRIX is not in the MKBP event wake mask, but always wakes. */
-	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_KEY_MATRIX));
-	count = sleep_through_retries();
-	zassert_equal(3, count, "Expected 3 wake attempts, got %d", count);
+	check_sleep_wake_event(EC_MKBP_EVENT_KEY_MATRIX);
 
-	/* While it is unread, a non-wake event signals the AP as well. */
+	/* A masked host event must also stay masked while KEY_MATRIX is set. */
 	RESET_FAKE(interrupt_gpio_monitor);
-	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SENSOR_FIFO));
+	host_set_single_event(EC_HOST_EVENT_PANIC);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_HOST_EVENT));
 	count = sleep_through_retries();
-	zassert_equal(3, count, "Expected 3 attempts for SENSOR_FIFO, got %d",
+	zassert_equal(0, count, "Masked host event signaled %d time(s)", count);
+
+	/* A wake event raised afterwards still gets all 3 attempts. */
+	RESET_FAKE(interrupt_gpio_monitor);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_SWITCH));
+	count = sleep_through_retries();
+	zassert_equal(3, count, "Expected 3 wake attempts for SWITCH, got %d",
 		      count);
 }
 
