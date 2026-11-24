@@ -11,10 +11,31 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/drivers/sensor.h>
+#include <zephyr/drivers/sensor/pac193x.h>
 #include <zephyr/drivers/sensor/pac194x.h>
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
+
+#if defined(CONFIG_PWRMON_POWER_MONITOR_PAC193X)
+#define PWRMON_TEST_HAS_PAC 1
+#define PWRMON_TEST_ATTR_CHAN_ENABLED PAC193X_SENSOR_ATTR_CHANNEL_ENABLED
+#define PWRMON_TEST_CHAN_ACC1_AVG PAC193X_CHAN_ACC1_AVG
+#define PWRMON_TEST_CHAN_ACC4_AVG PAC193X_CHAN_ACC4_AVG
+#define PWRMON_TEST_CHAN_ACC_COUNT PAC193X_CHAN_ACC_COUNT
+#elif defined(CONFIG_PWRMON_POWER_MONITOR_PAC194X)
+#define PWRMON_TEST_HAS_PAC 1
+#define PWRMON_TEST_ATTR_CHAN_ENABLED SENSOR_ATTR_CHANNEL_ENABLED
+#define PWRMON_TEST_CHAN_ACC1_AVG PAC194X_CHAN_ACC1_AVG
+#define PWRMON_TEST_CHAN_ACC4_AVG PAC194X_CHAN_ACC4_AVG
+#define PWRMON_TEST_CHAN_ACC_COUNT PAC194X_CHAN_ACC_COUNT
+#else
+#define PWRMON_TEST_HAS_PAC 0
+#define PWRMON_TEST_ATTR_CHAN_ENABLED SENSOR_ATTR_CHANNEL_ENABLED
+#define PWRMON_TEST_CHAN_ACC1_AVG PAC194X_CHAN_ACC1_AVG
+#define PWRMON_TEST_CHAN_ACC4_AVG PAC194X_CHAN_ACC4_AVG
+#define PWRMON_TEST_CHAN_ACC_COUNT PAC194X_CHAN_ACC_COUNT
+#endif
 
 DEFINE_FFF_GLOBALS;
 
@@ -72,7 +93,7 @@ static int mock_sensor_attr_set(const struct device *dev,
 		return -EIO;
 	}
 
-	if ((int)attr == SENSOR_ATTR_CHANNEL_ENABLED &&
+	if ((int)attr == PWRMON_TEST_ATTR_CHAN_ENABLED &&
 	    mock_sensor.channel_enable_fail_count > 0) {
 		mock_sensor.channel_enable_fail_count--;
 		return -EIO;
@@ -82,11 +103,11 @@ static int mock_sensor_attr_set(const struct device *dev,
 		mock_sensor.last_sample_rate = val->val1;
 	}
 
-	if ((int)attr == SENSOR_ATTR_CHANNEL_ENABLED) {
+	if ((int)attr == PWRMON_TEST_ATTR_CHAN_ENABLED) {
 		int ch_idx = 0;
-		if ((int)chan >= PAC194X_CHAN_ACC1_AVG &&
-		    (int)chan <= PAC194X_CHAN_ACC4_AVG) {
-			ch_idx = chan - PAC194X_CHAN_ACC1_AVG;
+		if ((int)chan >= PWRMON_TEST_CHAN_ACC1_AVG &&
+		    (int)chan <= PWRMON_TEST_CHAN_ACC4_AVG) {
+			ch_idx = chan - PWRMON_TEST_CHAN_ACC1_AVG;
 		} else if ((int)chan >= SENSOR_CHAN_POWER) {
 			ch_idx = chan - SENSOR_CHAN_POWER;
 		}
@@ -108,7 +129,7 @@ static int mock_sensor_sample_fetch(const struct device *dev,
 
 	if (mock_sensor.power_sample_fetch_fail_count > 0 &&
 	    (int)chan != SENSOR_CHAN_FREQUENCY &&
-	    (int)chan != PAC194X_CHAN_ACC_COUNT) {
+	    (int)chan != PWRMON_TEST_CHAN_ACC_COUNT) {
 		mock_sensor.power_sample_fetch_fail_count--;
 		return -EIO;
 	}
@@ -121,7 +142,7 @@ static int mock_sensor_channel_get(const struct device *dev,
 				   struct sensor_value *val)
 {
 	if ((int)chan == SENSOR_CHAN_FREQUENCY ||
-	    (int)chan == PAC194X_CHAN_ACC_COUNT) {
+	    (int)chan == PWRMON_TEST_CHAN_ACC_COUNT) {
 		if (mock_sensor.sample_count_get_fail_count > 0) {
 			mock_sensor.sample_count_get_fail_count--;
 			return -EIO;
@@ -137,9 +158,9 @@ static int mock_sensor_channel_get(const struct device *dev,
 	}
 
 	int ch_idx = 0;
-	if ((int)chan >= PAC194X_CHAN_ACC1_AVG &&
-	    (int)chan <= PAC194X_CHAN_ACC4_AVG) {
-		ch_idx = chan - PAC194X_CHAN_ACC1_AVG;
+	if ((int)chan >= PWRMON_TEST_CHAN_ACC1_AVG &&
+	    (int)chan <= PWRMON_TEST_CHAN_ACC4_AVG) {
+		ch_idx = chan - PWRMON_TEST_CHAN_ACC1_AVG;
 	} else if (chan > SENSOR_CHAN_POWER) {
 		ch_idx = chan - SENSOR_CHAN_POWER;
 	} else {
@@ -304,7 +325,7 @@ ZTEST(pwrmon, test_start_and_stop)
 	zassert_equal(EC_RES_ERROR, run_pwrmon_cmd(&req_latch, &resp),
 		      "Latch should fail when stopped");
 
-#ifdef CONFIG_PWRMON_POWER_MONITOR_PAC194X
+#if PWRMON_TEST_HAS_PAC
 	mock_sensor.channel_enable_fail_count = 1;
 	zassert_equal(EC_RES_ERROR, run_pwrmon_cmd(&req_start, &resp),
 		      "START should fail when channel enable fails");
@@ -317,7 +338,7 @@ ZTEST(pwrmon, test_start_and_stop)
 	zassert_equal(1000, mock_sensor.last_sample_rate);
 	zassert_equal(EC_RES_SUCCESS, run_pwrmon_cmd(&req_latch, &resp));
 
-#ifdef CONFIG_PWRMON_POWER_MONITOR_PAC194X
+#if PWRMON_TEST_HAS_PAC
 	mock_sensor.channel_enable_fail_count = 1;
 	zassert_equal(EC_RES_ERROR, run_pwrmon_cmd(&req_stop, &resp),
 		      "STOP should fail when channel disable fails");
@@ -342,7 +363,7 @@ ZTEST(pwrmon, test_latch)
 
 	zassert_equal(EC_RES_SUCCESS, run_pwrmon_cmd(&req_start, &resp));
 
-#ifdef CONFIG_PWRMON_POWER_MONITOR_PAC194X
+#if PWRMON_TEST_HAS_PAC
 	mock_sensor.attr_set_fail_count = 1;
 	zassert_equal(EC_RES_ERROR, run_pwrmon_cmd(&req_latch, &resp),
 		      "Expected EC_RES_ERROR on latch attr set failure");
