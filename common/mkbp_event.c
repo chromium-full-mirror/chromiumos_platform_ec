@@ -301,8 +301,9 @@ test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 	rv = mkbp_set_host_active(1, &mkbp_last_event_time);
 
 	/*
-	 * If this was the last interrupt to the AP, update state;
-	 * otherwise the latest interrupt should update state.
+	 * If this was the last interrupt to the AP, update state and arm the
+	 * retry under state.lock, so that set_inactive_if_no_events() cannot
+	 * cancel a newly armed retry or have its cancel undone.
 	 */
 	k_mutex_lock(&state.lock, K_FOREVER);
 	if (state.interrupt == INTERRUPT_INACTIVE_TO_ACTIVE &&
@@ -310,11 +311,11 @@ test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 		schedule_deferred = 1;
 		state.interrupt = rv == EC_SUCCESS ? INTERRUPT_ACTIVE :
 						     INTERRUPT_INACTIVE;
+		hook_call_deferred(&force_mkbp_if_events_data, SECOND);
 	}
 	k_mutex_unlock(&state.lock);
 
 	if (schedule_deferred) {
-		hook_call_deferred(&force_mkbp_if_events_data, SECOND);
 		if (rv != EC_SUCCESS)
 			CPRINTS("Could not activate MKBP (%d). Deferring", rv);
 	}
@@ -329,6 +330,7 @@ static void force_mkbp_if_events(void)
 {
 	int toggled = 0;
 	int send_mkbp_interrupt = 0;
+	int failure_count = 0;
 	const uint32_t allowed_events = mkbp_get_allowed_events();
 
 	k_mutex_lock(&state.lock, K_FOREVER);
@@ -380,7 +382,7 @@ static void force_mkbp_if_events(void)
 		 * activate_mkbp_with_events() will set interrupt state to
 		 * ACTIVE before this function will be called.
 		 */
-		++ap_comm_failure_count;
+		failure_count = ++ap_comm_failure_count;
 		if (++state.failed_attempts < 3) {
 			send_mkbp_interrupt = 1;
 			toggled = 1;
@@ -405,9 +407,9 @@ static void force_mkbp_if_events(void)
 		 * Don't spam the EC logs when the AP is hung. Instead, log the
 		 * first few failures, and then indicate the AP is likely hung.
 		 */
-		if (ap_comm_failure_count < ap_comm_failure_threshold) {
+		if (failure_count < ap_comm_failure_threshold) {
 			CPRINTS("MKBP not cleared within threshold, toggling.");
-		} else if (ap_comm_failure_count == ap_comm_failure_threshold) {
+		} else if (failure_count == ap_comm_failure_threshold) {
 			if (chipset_in_state(CHIPSET_STATE_ON))
 				CPRINTS("MKBP: The AP is failing to respond "
 					"despite being powered on.");
@@ -439,18 +441,15 @@ static int set_inactive_if_no_events(void)
 		state.failed_attempts = 0;
 		/* Only simple tasks (i.e. gpio set or no-op) allowed here */
 		mkbp_set_host_active(0, NULL);
-	}
-	k_mutex_unlock(&state.lock);
-
-	/* Cancel our safety net since the events were cleared. */
-	if (interrupt_cleared) {
+		/* Cancel our safety net since the events were cleared. */
 		hook_call_deferred(&force_mkbp_if_events_data, -1);
-		/**
+		/*
 		 * This AP communication was successful.
 		 * Reset the count to log the next AP communication failure.
 		 */
 		ap_comm_failure_count = 0;
 	}
+	k_mutex_unlock(&state.lock);
 
 	return interrupt_cleared;
 }

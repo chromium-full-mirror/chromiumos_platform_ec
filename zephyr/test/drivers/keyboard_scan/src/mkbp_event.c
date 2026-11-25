@@ -19,6 +19,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
+#include <zephyr/kernel.h>
 #include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
 
@@ -643,6 +644,99 @@ ZTEST(mkbp_event, test_sleep_retry_skipped_resets_attempts)
 	zassert_true(log_size < CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE - 1);
 	zassert_not_null(strstr(log, "The AP is failing to respond"), "Log: %s",
 			 log);
+}
+
+static K_THREAD_STACK_DEFINE(cancel_race_stack, 1024);
+static struct k_thread cancel_race_thread;
+static K_SEM_DEFINE(cancel_race_sem, 0, 1);
+
+static void cancel_race_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	k_sem_take(&cancel_race_sem, K_FOREVER);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_KEY_MATRIX));
+}
+
+static void wake_cancel_race_thread(const struct device *port,
+				    struct gpio_callback *cb,
+				    gpio_port_pins_t pins)
+{
+	const struct device *gpio_dev = DEVICE_DT_GET(
+		DT_GPIO_CTLR(DT_NODELABEL(gpio_ap_ec_int_l), gpios));
+	const int gpio_pin = DT_GPIO_PIN(DT_NODELABEL(gpio_ap_ec_int_l), gpios);
+
+	ARG_UNUSED(port);
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+
+	/* De-assertion runs inside set_inactive_if_no_events() under lock. */
+	if (gpio_emul_output_get(gpio_dev, gpio_pin) == 1) {
+		interrupt_gpio_monitor_fake.custom_fake = NULL;
+		k_sem_give(&cancel_race_sem);
+	}
+}
+
+ZTEST(mkbp_event, test_get_next_event_cancel_race)
+{
+	const struct device *gpio_dev = DEVICE_DT_GET(
+		DT_GPIO_CTLR(DT_NODELABEL(gpio_ap_ec_int_l), gpios));
+	const int gpio_pin = DT_GPIO_PIN(DT_NODELABEL(gpio_ap_ec_int_l), gpios);
+	struct ec_response_get_next_event expected_event = {
+		.event_type = EC_MKBP_EVENT_KEY_MATRIX,
+	};
+	struct ec_response_get_next_event response;
+	const int orig_prio = k_thread_priority_get(k_current_get());
+	int join_rv;
+	int count;
+	int ret;
+
+	ret = mkbp_fifo_add(expected_event.event_type,
+			    (const uint8_t *)&expected_event.data.key_matrix);
+	zassert_equal(EC_SUCCESS, ret, "Got %d when adding to FIFO", ret);
+	activate_mkbp_with_events(BIT(expected_event.event_type));
+	zassert_equal(1, interrupt_gpio_monitor_fake.call_count);
+
+	/*
+	 * Wake a higher-priority preemptible thread when the interrupt pin is
+	 * de-asserted inside set_inactive_if_no_events(). It blocks on
+	 * state.lock and runs activate_mkbp_with_events() as soon as
+	 * set_inactive_if_no_events() unlocks state.lock.
+	 */
+	k_sem_reset(&cancel_race_sem);
+	k_thread_create(&cancel_race_thread, cancel_race_stack,
+			K_THREAD_STACK_SIZEOF(cancel_race_stack),
+			cancel_race_entry, NULL, NULL, NULL, K_PRIO_PREEMPT(0),
+			0, K_NO_WAIT);
+
+	RESET_FAKE(interrupt_gpio_monitor);
+	interrupt_gpio_monitor_fake.custom_fake = wake_cancel_race_thread;
+	k_thread_priority_set(k_current_get(), K_PRIO_PREEMPT(2));
+	ret = ec_cmd_get_next_event(NULL, &response);
+	k_thread_priority_set(k_current_get(), orig_prio);
+	interrupt_gpio_monitor_fake.custom_fake = NULL;
+
+	join_rv = k_thread_join(&cancel_race_thread, K_SECONDS(1));
+	if (join_rv != 0)
+		k_thread_abort(&cancel_race_thread);
+	zassert_ok(join_rv);
+
+	zassert_equal(EC_RES_SUCCESS, ret, "Expected EC_RES_SUCCESS, got %d",
+		      ret);
+	zassert_equal(0, gpio_emul_output_get(gpio_dev, gpio_pin));
+	/* 1 de-assertion when drained + 1 assertion from the racing event. */
+	zassert_equal(2, interrupt_gpio_monitor_fake.call_count);
+
+	/*
+	 * The racing event was not read; its retry timer must stay armed and
+	 * deliver all 3 attempts (1 de-assertion + 3 assertions = 4 total).
+	 */
+	k_sleep(K_SECONDS(5));
+	count = interrupt_gpio_monitor_fake.call_count - 1;
+	zassert_equal(3, count, "Expected 3 attempts for racing event, got %d",
+		      count);
 }
 
 /* Set up a mock for mkbp_send_event(). This function is called by the MKBP
