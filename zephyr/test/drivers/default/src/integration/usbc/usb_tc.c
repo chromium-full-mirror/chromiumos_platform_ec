@@ -3,14 +3,19 @@
  * found in the LICENSE file.
  */
 
+#include "battery.h"
+#include "console.h"
 #include "ec_commands.h"
 #include "ec_tasks.h"
 #include "emul/emul_isl923x.h"
+#include "emul/emul_smart_battery.h"
 #include "emul/tcpc/emul_tcpci.h"
 #include "emul/tcpc/emul_tcpci_partner_drp.h"
 #include "emul/tcpc/emul_tcpci_partner_snk.h"
 #include "emul/tcpc/emul_tcpci_partner_src.h"
+#include "extpower.h"
 #include "hooks.h"
+#include "system.h"
 #include "task.h"
 #include "tcpm/tcpci.h"
 #include "test/drivers/stubs.h"
@@ -22,6 +27,7 @@
 
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/ztest.h>
 
 #define TEST_PORT 0
@@ -701,6 +707,65 @@ ZTEST_F(usb_tc, test_tc_error_recovery_and_suspend)
 	zassert_false(pd_is_port_enabled(TEST_PORT));
 	k_sleep(K_MSEC(5100));
 	zassert_true(pd_is_port_enabled(TEST_PORT));
+}
+
+ZTEST(usb_tc, test_tc_state_init_battery_not_ready)
+{
+	struct sbat_emul_bat_data *bat =
+		sbat_emul_get_bat_data(EMUL_DT_GET(DT_NODELABEL(battery)));
+	uint32_t saved_reset_flags = system_get_reset_flags();
+	bool saved_ac = extpower_is_present();
+
+	/*
+	 * Clear power-on/brownout flags so tc_state_init() starts in
+	 * ErrorRecovery when the battery is ready.
+	 */
+	system_clear_reset_flags(EC_RESET_FLAG_POWER_ON |
+				 EC_RESET_FLAG_BROWNOUT);
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+	zassert_true(WAIT_FOR(battery_is_ready(), USEC_PER_SEC, k_msleep(50)));
+	zassert_true(pd_is_battery_capable());
+
+	/* With a ready battery, soft reset enters ErrorRecovery. */
+	task_set_event(TASK_ID_PD_C0, TASK_EVENT_RESET_DONE);
+	k_msleep(5);
+	zassert_equal(0,
+		      strcmp(tc_get_current_state(TEST_PORT), "ErrorRecovery"));
+	/* Allow ErrorRecovery (PD_T_ERROR_RECOVERY = 240ms) to finish. */
+	k_msleep(300);
+
+	/*
+	 * Cut off the battery while the smart battery emulator stays
+	 * responsive (pd_is_battery_capable() remains true) so tc_state_init()
+	 * exercises the !battery_is_ready() guard and skips ErrorRecovery.
+	 */
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "cutoff"));
+	zassert_true(battery_cutoff_in_progress());
+	zassert_false(battery_is_ready());
+	zassert_true(WAIT_FOR(battery_is_cut_off(), 2105000, k_msleep(50)));
+	zassert_false(battery_is_ready());
+	zassert_true(pd_is_battery_capable());
+
+	task_set_event(TASK_ID_PD_C0, TASK_EVENT_RESET_DONE);
+	k_msleep(5);
+	zassert_equal(0, strcmp(tc_get_current_state(TEST_PORT),
+				"Unattached.SNK"));
+
+	/*
+	 * Restore default design_mv before clearing cutoff so the static
+	 * battery info refresh on recovery keeps EC_MEMMAP_BATT_DVLT matching
+	 * the emulator default for subsequent suites (e.g., virtual_battery).
+	 */
+	bat->design_mv = bat->default_design_mv;
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+	zassert_true(WAIT_FOR(battery_is_ready(), USEC_PER_SEC, k_msleep(50)));
+	if (!saved_ac) {
+		set_ac_enabled(false);
+		hook_notify(HOOK_AC_CHANGE);
+	}
+	system_set_reset_flags(saved_reset_flags);
 }
 
 FAKE_VALUE_FUNC(int, mock_tcpc_enter_lpm, int);
