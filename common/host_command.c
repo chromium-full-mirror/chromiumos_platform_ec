@@ -21,6 +21,11 @@
 
 #include <string.h>
 
+#ifdef CONFIG_PLATFORM_EC_AP_FW_STATE
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/printk.h>
+#endif
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_HOSTCMD, outstr)
 #define CPRINTF(format, args...) cprintf(CC_HOSTCMD, format, ##args)
@@ -280,33 +285,113 @@ EC_HOST_CMD_HANDLER(EC_CMD_GET_S0IX_COUNTER, host_command_get_s0ix_cnt,
 
 #ifdef CONFIG_PLATFORM_EC_AP_FW_STATE
 
-static uint32_t last_ap_fw_state = 0;
+static struct k_spinlock ap_fw_state_lock;
+static uint32_t last_ap_fw_state[EC_AP_FW_STATE_MAX_WORDS];
+static uint8_t last_ap_fw_state_len;
+
+/* Up to EC_AP_FW_STATE_MAX_WORDS * " ffffffff" + NUL (fits PW tokenized %s) */
+#define AP_FW_STATE_BUF_SIZE \
+	(1 + EC_AP_FW_STATE_MAX_WORDS * (sizeof(" ffffffff") - 1))
+
+static void format_ap_fw_state(char *buf, size_t buf_size, const void *words,
+			       uint8_t len)
+{
+	int pos = 0;
+
+	buf[0] = '\0';
+	for (uint8_t i = 0; i < len && pos >= 0 && (size_t)pos < buf_size;
+	     i++) {
+		uint32_t word;
+		int n;
+
+		memcpy(&word, (const uint8_t *)words + i * sizeof(word),
+		       sizeof(word));
+		n = snprintk(buf + pos, buf_size - pos, " %x", word);
+		pos = n < 0 ? -1 : pos + n;
+	}
+}
 
 static enum ec_host_cmd_status
 host_command_ap_fw_state(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_ap_fw_state *p = args->input_buf;
+	char buf[AP_FW_STATE_BUF_SIZE];
+	k_spinlock_key_t key;
+	const void *words;
+	uint32_t v0_state;
+	uint8_t len;
 
-	ccprintf("AP_FW %x\n", p->state);
+	if (args->version == 1) {
+		const struct ec_params_ap_fw_state_v1 *p1 = args->input_buf;
+
+		if (args->input_buf_size <
+		    offsetof(struct ec_params_ap_fw_state_v1, words)) {
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
+		}
+
+		if (p1->len == 0 || p1->len > EC_AP_FW_STATE_MAX_WORDS) {
+			return EC_HOST_CMD_INVALID_PARAM;
+		}
+
+		if (args->input_buf_size <
+		    offsetof(struct ec_params_ap_fw_state_v1, words) +
+			    p1->len * sizeof(p1->words[0])) {
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
+		}
+
+		words = p1->words;
+		len = p1->len;
+	} else {
+		const struct ec_params_ap_fw_state *p = args->input_buf;
+
+		if (args->input_buf_size < sizeof(*p)) {
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
+		}
+
+		v0_state = p->state;
+		words = &v0_state;
+		len = 1;
+	}
+
+	key = k_spin_lock(&ap_fw_state_lock);
+	memset(last_ap_fw_state, 0, sizeof(last_ap_fw_state));
+	memcpy(last_ap_fw_state, words, len * sizeof(last_ap_fw_state[0]));
+	last_ap_fw_state_len = len;
+	k_spin_unlock(&ap_fw_state_lock, key);
+
+	format_ap_fw_state(buf, sizeof(buf), words, len);
+	ccprintf("AP_FW%s\n", buf);
 	args->output_buf_size = 0;
-
-	last_ap_fw_state = p->state;
 
 	return EC_HOST_CMD_SUCCESS;
 }
-EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_AP_FW_STATE, host_command_ap_fw_state,
-			     EC_VER_MASK(0), struct ec_params_ap_fw_state);
+EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_AP_FW_STATE, host_command_ap_fw_state,
+			    EC_VER_MASK(0) | EC_VER_MASK(1));
 
 static int command_ap_fw_states(const struct shell *sh, size_t argc,
 				char **argv)
 {
+	uint32_t words[EC_AP_FW_STATE_MAX_WORDS];
+	k_spinlock_key_t key;
+	uint8_t len;
+
 	if (argc > 1 && !strcasecmp(argv[1], "clear")) {
-		last_ap_fw_state = 0;
+		key = k_spin_lock(&ap_fw_state_lock);
+		memset(last_ap_fw_state, 0, sizeof(last_ap_fw_state));
+		last_ap_fw_state_len = 0;
+		k_spin_unlock(&ap_fw_state_lock, key);
 		return 0;
 	}
 
-	if (last_ap_fw_state != 0) {
-		shell_print(sh, "AP_FW %x", last_ap_fw_state);
+	key = k_spin_lock(&ap_fw_state_lock);
+	len = last_ap_fw_state_len;
+	memcpy(words, last_ap_fw_state, len * sizeof(words[0]));
+	k_spin_unlock(&ap_fw_state_lock, key);
+
+	if (len != 0) {
+		char buf[AP_FW_STATE_BUF_SIZE];
+
+		format_ap_fw_state(buf, sizeof(buf), words, len);
+		shell_print(sh, "AP_FW%s", buf);
 	} else {
 		shell_print(sh, "No AP fw state");
 	}
