@@ -16,11 +16,10 @@ target_sources_ifdef(CONFIG_TEST_OCELOT_RVP_BOARD_ID app PRIVATE
 )
 
 if(CONFIG_TEST_OCELOT_BLANC_BOARD)
-	# CHARGER_SOLO and CONFIG_PLATFORM_EC_CHARGER_BQ25720 are defined here
-	# rather than through Kconfig so the charger driver is not built: the
-	# test provides its own chg_chips[] table.
+	# CONFIG_PLATFORM_EC_CHARGER_BQ25720 is defined here rather than through
+	# Kconfig so bq257x0_regs.h compiles without building the charger
+	# driver: the test provides its own chg_chips[] table.
 	target_compile_definitions(app PRIVATE
-		CHARGER_SOLO=0
 		CONFIG_PLATFORM_EC_CHARGER_BQ25720=1)
 
 	target_sources(app PRIVATE
