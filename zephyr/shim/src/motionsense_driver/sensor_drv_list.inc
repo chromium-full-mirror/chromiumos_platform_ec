@@ -25,6 +25,9 @@
 #ifdef CONFIG_PLATFORM_EC_ACCEL_BMA4XX
 #include "bma4xx-drvinfo.inc"
 #endif
+#ifdef CONFIG_PLATFORM_EC_ACCEL_DA618
+#include "da618-drvinfo.inc"
+#endif
 #ifdef CONFIG_PLATFORM_EC_ACCEL_KX022
 #include "kx022-drvinfo.inc"
 #endif

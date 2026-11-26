@@ -41,6 +41,21 @@ DISAMBIGUATION_DICTIONARY = {
             None,
         ),
     ],
+    "cros-ec,da618": [
+        CompatibleInfo(
+            "miramems,da618",
+            None,
+            None,
+            None,
+            {
+                "reg": "0x01",
+                "mask": "0xff",
+                "value": "0x13",
+                "bytes": 1,
+            },
+            None,
+        ),
+    ],
     "cros-ec,bma255": [
         CompatibleInfo(
             "bosch,bma255",

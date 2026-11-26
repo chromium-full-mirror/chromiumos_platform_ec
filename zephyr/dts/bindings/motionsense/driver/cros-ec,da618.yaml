@@ -1,0 +1,20 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+description: motionsense sensor node for MiraMEMS DA618 accelerometer
+
+compatible: "cros-ec,da618"
+
+include: motionsense-sensor-base.yaml
+
+properties:
+  default-range:
+    default: 4
+  i2c-spi-addr-flags:
+    type: string
+    description: I2C slave address flag macro
+    enum:
+      - "DA618_ADDR0_FLAGS"
+      - "DA618_ADDR1_FLAGS"
+    default: "DA618_ADDR0_FLAGS"

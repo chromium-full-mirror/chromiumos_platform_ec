@@ -53,6 +53,8 @@ SENSOR_I2C_ADDRESSES = {
     "LSM6DSO_ADDR1_FLAGS": "0x6b",
     "TCS3400_I2C_ADDR_FLAGS": "0x39",
     "CM36781_I2C_ADDR_FLAGS": "0x51",
+    "DA618_ADDR0_FLAGS": "0x26",
+    "DA618_ADDR1_FLAGS": "0x27",
 }
 
 # A list of all ALS listed under the motionsense compatible.
