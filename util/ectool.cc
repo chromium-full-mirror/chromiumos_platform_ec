@@ -5438,6 +5438,9 @@ static int cmd_motionsense(int argc, char **argv)
 			case MOTIONSENSE_CHIP_VEML3328:
 				printf("veml3328\n");
 				break;
+			case MOTIONSENSE_CHIP_DA618:
+				printf("da618\n");
+				break;
 			default:
 				printf("unknown\n");
 			}
