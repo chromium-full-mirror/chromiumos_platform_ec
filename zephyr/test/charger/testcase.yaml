@@ -87,6 +87,33 @@ tests:
       - CONFIG_SHIMMED_TASKS=y
       - CONFIG_PLATFORM_EC_CHARGER_SET_ACOKREF=n
 
+  charge.bq257x0_min_input_voltage:
+    extra_dtc_overlay_files:
+      - boards/native_sim.overlay
+      - boards/bq25720.overlay
+    extra_configs:
+      - CONFIG_LINK_TEST_SUITE_CHARGE=y
+      - CONFIG_PLATFORM_EC_CHARGER_ISL9238=n
+      - CONFIG_PLATFORM_EC_CHARGER_BQ25720=y
+      - CONFIG_PLATFORM_EC_CHARGER_RUNTIME_CONFIG=y
+      - CONFIG_PLATFORM_EC_CHARGER_BQ257X0_MIN_INPUT_VOLTAGE=y
+      - CONFIG_TEST_CHARGE_BQ257X0_MIN_INPUT_VOLTAGE=y
+      - CONFIG_TEST_BOARD_NATIVE_SIM=y
+      - CONFIG_SHIMMED_TASKS=y
+
+  charge.bq257x0_no_min_input_voltage:
+    extra_dtc_overlay_files:
+      - boards/native_sim.overlay
+      - boards/bq25720.overlay
+    extra_configs:
+      - CONFIG_LINK_TEST_SUITE_CHARGE=y
+      - CONFIG_PLATFORM_EC_CHARGER_ISL9238=n
+      - CONFIG_PLATFORM_EC_CHARGER_BQ25720=y
+      - CONFIG_PLATFORM_EC_CHARGER_BQ257X0_MIN_INPUT_VOLTAGE=n
+      - CONFIG_TEST_CHARGE_BQ257X0_MIN_INPUT_VOLTAGE=y
+      - CONFIG_TEST_BOARD_NATIVE_SIM=y
+      - CONFIG_SHIMMED_TASKS=y
+
   charge.state_prevent_power_on:
     extra_dtc_overlay_files:
       - boards/native_sim.overlay

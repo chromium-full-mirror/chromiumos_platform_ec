@@ -620,6 +620,20 @@ config PLATFORM_EC_CHARGER_BQ25710_VSYS_MIN_VOLTAGE_MV
 	  battery cells connected in series using the CELL_BATPRESZ
 	  strap.
 
+config PLATFORM_EC_CHARGER_BQ257X0_MIN_INPUT_VOLTAGE
+	bool "Reset VINDPM input voltage to 3.2 V on init and AC transitions"
+	default n
+	depends on PLATFORM_EC_CHARGER_BQ25710 || PLATFORM_EC_CHARGER_BQ25720
+	help
+	  BQ25710 and BQ25720 hardware latches the InputVoltage (0x3D, VINDPM)
+	  register to VBUS - 1.28 V on every ACOK rising edge. On boards where
+	  USB-C PD switchover or downward voltage renegotiation keeps VBUS above
+	  VACOK without toggling ACOK, the higher latched VINDPM threshold can
+	  stall charging when switching to a lower-voltage adapter.
+
+	  Enable this option to write 0 (3.2 V minimum) to InputVoltage on
+	  HOOK_INIT and HOOK_AC_CHANGE.
+
 config PLATFORM_EC_CHARGER_MAINTAIN_VBAT
 	bool "Maintain VBAT voltage regardless of AC state"
 	help
