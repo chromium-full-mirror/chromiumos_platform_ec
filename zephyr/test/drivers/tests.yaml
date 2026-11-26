@@ -286,6 +286,29 @@ tests:
     - prj.conf
     - ./bmi3xx/prj.conf
     - ec_host_cmd.conf
+  drivers.da618:
+    tags:
+    - host_cmd
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_DA618=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./da618/sensor.dts
+    extra_conf_files:
+    - prj.conf
+    - ./da618/prj.conf
+  drivers.da618.ec_host_cmd:
+    tags:
+    - host_cmd
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_DA618=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./da618/sensor.dts
+    extra_conf_files:
+    - prj.conf
+    - ./da618/prj.conf
+    - ec_host_cmd.conf
   drivers.button:
     tags:
     - host_cmd

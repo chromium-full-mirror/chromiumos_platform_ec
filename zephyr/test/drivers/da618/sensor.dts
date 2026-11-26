@@ -1,0 +1,115 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	aliases {
+		da618-int = &ms_da618;
+	};
+
+	motionsense-mutex {
+		mutex_da618: da618-mutex {
+		};
+		mutex_da618_forced: da618-forced-mutex {
+		};
+	};
+
+	motionsense-rotation-ref {
+		compatible = "cros-ec,motionsense-rotation-ref";
+		da618_rot_ref: da618-rotation-ref {
+			mat33 = <0 (-1) 0
+				 1 0 0
+				 0 0 (-1)>;
+		};
+	};
+
+	motionsense-sensor-data {
+		da618_data: da618-drv-data {
+			compatible = "cros-ec,drvdata-da618";
+			status = "okay";
+		};
+		da618_forced_data: da618-forced-drv-data {
+			compatible = "cros-ec,drvdata-da618";
+			status = "okay";
+		};
+	};
+
+	motionsense-sensor {
+		ms_da618: ms-da618 {
+			compatible = "cros-ec,da618";
+			status = "okay";
+
+			location = "MOTIONSENSE_LOC_BASE";
+			mutex = <&mutex_da618>;
+			port = <&named_i2c1>;
+			drv-data = <&da618_data>;
+			default-range = <4>;
+			i2c-spi-addr-flags = "DA618_ADDR0_FLAGS";
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <100000>;
+				};
+				ec-s3 {
+					odr = <12500>;
+				};
+			};
+		};
+
+		ms_da618_forced: ms-da618-forced {
+			compatible = "cros-ec,da618";
+			status = "okay";
+
+			location = "MOTIONSENSE_LOC_LID";
+			mutex = <&mutex_da618_forced>;
+			port = <&named_i2c1>;
+			rot-standard-ref = <&da618_rot_ref>;
+			drv-data = <&da618_forced_data>;
+			default-range = <2>;
+			i2c-spi-addr-flags = "DA618_ADDR1_FLAGS";
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+		};
+	};
+
+	motionsense-sensor-info {
+		accel-force-mode-sensors =
+			<&ms_bma255 &ms_lis2dw12_accel &ms_da618_forced>;
+	};
+};
+
+&i2c1 {
+	da618_emul: da618@26 {
+		compatible = "cros,da618-emul";
+		reg = <0x26>;
+		motionsense-sensor = <&ms_da618>;
+	};
+
+	da618_forced_emul: da618@27 {
+		compatible = "cros,da618-emul";
+		reg = <0x27>;
+		motionsense-sensor = <&ms_da618_forced>;
+	};
+};
+
+/*
+ * Disable unused default sensors from native_sim.overlay so ms_da618 stays
+ * within sensor indices 0..7 required by TASK_EVENT_MOTION_INTERRUPT_MASK.
+ */
+&ms_bmi160_accel {
+	status = "disabled";
+};
+
+&ms_bmi160_gyro {
+	status = "disabled";
+};
+
+&ms_bma4xx {
+	status = "disabled";
+};
+
+&bma422_emul {
+	status = "disabled";
+};

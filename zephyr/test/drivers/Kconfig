@@ -52,6 +52,14 @@ config LINK_TEST_SUITE_BMI3XX
 	  Include the BMI3XX driver test suite in the
 	  binary.
 
+config LINK_TEST_SUITE_DA618
+	bool "Link and test the da618 accelerometer driver tests"
+	help
+	  Include the MiraMEMS DA618G accelerometer driver unit tests in the
+	  test binary, covering initialization, range and ODR selection,
+	  rotation, software offset calibration, Stream FIFO interrupt
+	  draining, and shell commands.
+
 config LINK_TEST_SUITE_BATTERY_CONFIG
 	bool "Link and run battery_config CBI tests"
 	help

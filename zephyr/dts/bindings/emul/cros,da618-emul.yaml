@@ -1,0 +1,17 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+description: Emulator for the MiraMEMS DA618 accelerometer.
+
+compatible: "cros,da618-emul"
+
+include: i2c-device.yaml
+
+properties:
+  motionsense-sensor:
+    required: true
+    type: phandle
+    description: |
+      Reference to the /motionsense-sensor node representing the sensor
+      associated with this emulator.

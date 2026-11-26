@@ -40,6 +40,17 @@ config EMUL_BMA4XX
 	  emulated I2C bus; emulator API is in
 	  zephyr/include/emul/emul_bma4xx.h.
 
+config EMUL_DA618
+	bool "MiraMEMS DA618 emulator"
+	default y
+	depends on DT_HAS_CROS_DA618_EMUL_ENABLED
+	select EMUL_COMMON_I2C
+	help
+	  Enable the MiraMEMS DA618G accelerometer emulator, used to test the
+	  accel_da618 driver over an emulated I2C bus with configurable raw
+	  samples, Stream FIFO frames, and register access fault injection.
+	  The emulator helper API lives in zephyr/include/emul/emul_da618.h.
+
 config EMUL_BC12_DETECT_PI3USB9201
 	bool "PI3USB9201 emulator"
 	default y if ZTEST
