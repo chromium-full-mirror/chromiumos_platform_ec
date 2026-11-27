@@ -11,6 +11,7 @@
 
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
+#include <zephyr/linker/section_tags.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
@@ -41,8 +42,8 @@ const size_t kStaticNanoappCount = ARRAY_SIZE(kStaticNanoappList);
 #include "chre/target_platform/memory_impl.h"
 #include "pw_allocator_zephyr/synchronized_heap_allocator.h"
 
-static std::byte chre_heap_buffer[CONFIG_CHRE_DYNAMIC_MEMORY_SIZE] __aligned(
-	sizeof(void *));
+static std::byte chre_heap_buffer[CONFIG_CHRE_DYNAMIC_MEMORY_SIZE] __noinit
+	__aligned(sizeof(void *));
 static pw::allocator_zephyr::SynchronizedHeapAllocator
 	chre_allocator(chre_heap_buffer);
 
