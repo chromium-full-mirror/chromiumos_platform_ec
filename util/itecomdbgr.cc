@@ -145,6 +145,7 @@ struct itecomdbgr_config {
 	int g_fd;
 	int eflash_size_in_k;
 	uint8_t eflash_type;
+	uint8_t chip_family; /* chipid[0], valid after getchipid() */
 	uint8_t sector_erase_pages;
 	uint8_t spi_cmd_sector_erase;
 	uint8_t G_DBG_BUF[256];
@@ -159,6 +160,16 @@ struct itecomdbgr_config {
 /* Chip ID family, read from 0xF02085 */
 #define CHIP_FAMILY_IT8XXX2 0x08
 #define CHIP_FAMILY_IT51XXX 0x05
+
+/*
+ * IT8xxx2 only: UART1 reset (GCTRL_RSTC4 bit 0) and SIN0/SOUT0 pin-mux on
+ * GPB0/GPB1 (GPCRB0/GPCRB1). These do not apply to IT51xxx, where RUART is
+ * RSTC4 bit 2 and GPB0/GPB1 are SMB0 clk0/data0.
+ */
+#define IT8XXX2_REG_GCTRL_RSTC4 0xF02011
+#define IT8XXX2_GCTRL_RUART1 0x01
+#define IT8XXX2_REG_GPCRB0 0xF01618
+#define IT8XXX2_REG_GPCRB1 0xF01619
 
 /* IT8xxx2: eflash size is encoded in CHIPVER (0xF02002) bit 7-4 */
 #define IT8XXX2_REG_CHIPVER 0xF02002
@@ -522,6 +533,7 @@ static int getchipid(struct itecomdbgr_config *conf)
 		return FAIL;
 	}
 
+	conf->chip_family = chipid[0];
 	printf("Chip ID = %02x %02x %02x", chipid[0], chipid[1], chipid[2]);
 
 	conf->eflash_size_in_k = 0;
@@ -1058,11 +1070,17 @@ static int uart_app(struct itecomdbgr_config *conf)
 				  sizeof(disable_follow_mode));
 
 			if (getchipid(conf) == SUCCESS) {
-				/* Reset UART1*/
-				wr_reg(conf, 0xF02011, 1);
-
-				wr_reg(conf, 0xF01618, 0xFF);
-				wr_reg(conf, 0xF01619, 0xFF);
+				/*
+				 * IT8xxx2 only: reset UART1 and set GPB0/GPB1
+				 * pin-mux. IT51xxx needs neither, per the
+				 * IT51600AW DBGR UART Programming Guide.
+				 */
+				if (conf->chip_family == CHIP_FAMILY_IT8XXX2) {
+					wr_reg(conf, IT8XXX2_REG_GCTRL_RSTC4,
+					       IT8XXX2_GCTRL_RUART1);
+					wr_reg(conf, IT8XXX2_REG_GPCRB0, 0xFF);
+					wr_reg(conf, IT8XXX2_REG_GPCRB1, 0xFF);
+				}
 				read_id_2(conf);
 			}
 			uart_flush(conf->g_fd);
