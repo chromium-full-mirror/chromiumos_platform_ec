@@ -71,6 +71,7 @@ ifeq ($(TEST_ASAN),)
 # is_enabled_error fails with TEST_ASAN
 test-list-host += is_enabled_error
 endif
+test-list-host += it83xx_irq
 test-list-host += kasa
 test-list-host += kb_8042
 test-list-host += kb_mkbp
@@ -247,6 +248,8 @@ inductive_charging-y=inductive_charging.o
 interrupt-y=interrupt.o
 irq_locking-y=irq_locking.o
 is_enabled-y=is_enabled.o
+%/test/it83xx_irq.o: CFLAGS += -Icore/riscv-rv32i
+it83xx_irq-y=it83xx_irq.o
 kb_8042-y=kb_8042.o
 kb_mkbp-y=kb_mkbp.o
 kb_scan-y=kb_scan.o

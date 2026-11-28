@@ -10,9 +10,11 @@
 #include "registers.h"
 #include "util.h"
 
-#define IRQ_GROUP(n, cpu_ints...)                                    \
-	{ (uint32_t)&CONCAT2(IT83XX_INTC_ISR, n) - IT83XX_INTC_BASE, \
-	  (uint32_t)&CONCAT2(IT83XX_INTC_IER, n) - IT83XX_INTC_BASE, \
+#define IRQ_GROUP(n, cpu_ints...)                              \
+	{ (uint32_t)((uintptr_t)&CONCAT2(IT83XX_INTC_ISR, n) - \
+		     IT83XX_INTC_BASE),                        \
+	  (uint32_t)((uintptr_t)&CONCAT2(IT83XX_INTC_IER, n) - \
+		     IT83XX_INTC_BASE),                        \
 	  ##cpu_ints }
 
 static const struct {
@@ -58,6 +60,7 @@ static const struct {
 	IRQ_GROUP(27, { 2, 2, 2, 2, 2, 2, -1, -1 }),
 	IRQ_GROUP(28, { 2, 2, 2, 2, 2, 2, -1, -1 }),
 };
+BUILD_ASSERT(ARRAY_SIZE(irq_groups) * 8 >= IT83XX_IRQ_COUNT);
 
 #if defined(CHIP_FAMILY_IT8320) /* N8 core */
 /* Number of CPU hardware interrupts (HW0 ~ HW15) */
@@ -67,6 +70,7 @@ int cpu_int_entry_number;
 int chip_get_ec_int(void)
 {
 	extern volatile int ec_int;
+	int intc_group;
 
 #if defined(CHIP_FAMILY_IT8320) /* N8 core */
 	int i;
@@ -82,8 +86,14 @@ int chip_get_ec_int(void)
 		if (ec_int == IT83XX_INTC_IVCT(cpu_int_entry_number))
 			break;
 	}
+	if (i == IT83XX_IRQ_COUNT)
+		return 0;
 	/* Determine interrupt number */
 	ec_int -= 16;
+	/* Unsupported EC INT number. */
+	intc_group = chip_get_intc_group(ec_int);
+	if (intc_group < 0 || intc_group >= 16)
+		return 0;
 #else /* defined(CHIP_FAMILY_IT8XXX2) RISCV core */
 	/* wait until two equal interrupt values are read */
 	do {
@@ -91,21 +101,32 @@ int chip_get_ec_int(void)
 	} while (ec_int != IT83XX_INTC_AIVCT);
 	ec_int -= 0x10;
 	/* Unsupported EC INT number. */
-	if (chip_get_intc_group(ec_int) >= 16)
+	intc_group = chip_get_intc_group(ec_int);
+	if (intc_group < 0 || intc_group >= 16)
 		return -1;
 #endif
+
 	return ec_int;
 }
 
 int chip_get_intc_group(int irq)
 {
+	if (irq < 0 || irq >= IT83XX_IRQ_COUNT)
+		return -1;
+
 	return irq_groups[irq / 8].cpu_int[irq % 8];
 }
 
 void chip_enable_irq(int irq)
 {
-	int group = irq / 8;
-	int bit = irq % 8;
+	int group;
+	int bit;
+
+	if (irq < 0 || irq >= IT83XX_IRQ_COUNT)
+		return;
+
+	group = irq / 8;
+	bit = irq % 8;
 
 	/* SOC's interrupts share CPU machine-mode external interrupt */
 	if (IS_ENABLED(CHIP_CORE_RISCV))
@@ -122,8 +143,14 @@ void chip_enable_irq(int irq)
 
 void chip_disable_irq(int irq)
 {
-	int group = irq / 8;
-	int bit = irq % 8;
+	int group;
+	int bit;
+
+	if (irq < 0 || irq >= IT83XX_IRQ_COUNT)
+		return;
+
+	group = irq / 8;
+	bit = irq % 8;
 
 	/* SOC's interrupts share CPU machine-mode external interrupt */
 	if (IS_ENABLED(CHIP_CORE_RISCV)) {
@@ -155,8 +182,14 @@ void chip_disable_irq(int irq)
 
 void chip_clear_pending_irq(int irq)
 {
-	int group = irq / 8;
-	int bit = irq % 8;
+	int group;
+	int bit;
+
+	if (irq < 0 || irq >= IT83XX_IRQ_COUNT)
+		return;
+
+	group = irq / 8;
+	bit = irq % 8;
 
 	/* always write 1 clear, no | */
 	IT83XX_INTC_REG(irq_groups[group].isr_off) = BIT(bit);
@@ -164,10 +197,12 @@ void chip_clear_pending_irq(int irq)
 
 int chip_trigger_irq(int irq)
 {
-	int group = irq / 8;
-	int bit = irq % 8;
+	int cpu_int = chip_get_intc_group(irq);
 
-	return irq_groups[group].cpu_int[bit];
+	if (cpu_int < 0 || cpu_int >= 16)
+		return -1;
+
+	return cpu_int;
 }
 
 void chip_init_irqs(void)

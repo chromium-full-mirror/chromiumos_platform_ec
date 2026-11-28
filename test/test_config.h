@@ -725,6 +725,11 @@ int ncp15wb_calculate_temp(uint16_t adc);
 #define CONFIG_WATCHDOG
 #endif
 
+#ifdef TEST_IT83XX_IRQ
+#define CHIP_CORE_RISCV
+#define CHIP_FAMILY_IT8XXX2
+#endif
+
 #if defined(TEST_WATCHDOG_INFO) || defined(TEST_WATCHDOG_INFO_EXTENDED)
 #define CONFIG_WATCHDOG
 #define CONFIG_HOSTCMD_WATCHDOG_INFO
