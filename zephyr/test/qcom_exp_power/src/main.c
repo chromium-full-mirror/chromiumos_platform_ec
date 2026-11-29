@@ -324,6 +324,41 @@ ZTEST(qcom_exp_power, test_lid_open_power_on)
 	zassert_equal(power_get_state(), POWER_S0);
 }
 
+/* Test PMIC passthrough gating during G3, G3S5, and S5G3 transitions */
+ZTEST(qcom_exp_power, test_passthru_blocked_during_hard_off_transitions)
+{
+	const struct device *gpio_dev = GPIO_DEVICE;
+	const int passthru_mask = CHIPSET_STATE_SOFT_OFF |
+				  CHIPSET_STATE_ANY_SUSPEND | CHIPSET_STATE_ON;
+
+	/* Keep lid closed so HOOK_LID_CHANGE does not wake TASK_ID_CHIPSET */
+	gpio_emul_input_set(gpio_dev, PIN_LID_OPEN, 0);
+
+	power_set_state(POWER_G3);
+	zassert_false(chipset_in_state(passthru_mask));
+	mock_passthru_lid = 0;
+	hook_notify(HOOK_LID_CHANGE);
+	zassert_equal(mock_passthru_lid, 0);
+
+	power_set_state(POWER_G3S5);
+	zassert_false(chipset_in_state(passthru_mask));
+	mock_passthru_lid = 0;
+	hook_notify(HOOK_LID_CHANGE);
+	zassert_equal(mock_passthru_lid, 0);
+
+	power_set_state(POWER_S5G3);
+	zassert_false(chipset_in_state(passthru_mask));
+	mock_passthru_lid = 0;
+	hook_notify(HOOK_LID_CHANGE);
+	zassert_equal(mock_passthru_lid, 0);
+
+	power_set_state(POWER_S5);
+	zassert_true(chipset_in_state(passthru_mask));
+	mock_passthru_lid = 0;
+	hook_notify(HOOK_LID_CHANGE);
+	zassert_equal(mock_passthru_lid, 1);
+}
+
 /* Test power on via power button */
 ZTEST(qcom_exp_power, test_power_button_power_on)
 {

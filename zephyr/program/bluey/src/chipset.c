@@ -21,7 +21,7 @@ static void enable_acok_passthru_interrupt(void)
 	gpio_enable_dt_interrupt(GPIO_INT_FROM_NODELABEL(int_acok_passthru));
 
 	/* Initial update of the passthru signal */
-	if (!chipset_in_state(CHIPSET_STATE_HARD_OFF))
+	if (chipset_in_state(CHIPSET_STATE_PMIC_PASSTHRU))
 		passthru_ac_on_to_pmic();
 }
 DECLARE_HOOK(HOOK_INIT, enable_acok_passthru_interrupt, HOOK_PRIO_DEFAULT);
@@ -40,7 +40,7 @@ void passthru_ac_on_to_pmic(void)
 
 void chipset_acok_passthru_interrupt(enum gpio_signal signal)
 {
-	if (!chipset_in_state(CHIPSET_STATE_HARD_OFF))
+	if (chipset_in_state(CHIPSET_STATE_PMIC_PASSTHRU))
 		passthru_ac_on_to_pmic();
 }
 
