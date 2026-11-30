@@ -22,7 +22,7 @@
  */
 
 /* Print additional data */
-#define CTN730_DEBUG
+#undef CTN730_DEBUG
 
 /*
  * When ctn730 is asleep, I2C is ignored but can wake it up. I2C will be resent
