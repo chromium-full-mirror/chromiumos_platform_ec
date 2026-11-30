@@ -10,3 +10,11 @@ config AP_POWER_CONSOLE
 	help
 	  Enable the 'power [on/off]' shell command to query or control the AP
 	  power state via the chipset API.
+
+config AP_POWER_CONSOLE_POWERINFO
+	bool "AP powerinfo console command"
+	depends on AP_POWER_CONTROL && SHELL && !PLATFORM_EC_POWERSEQ
+	default y if QCOM_AP_PWRSEQ_DRIVER || X86_NON_DSX_PWRSEQ_CONSOLE
+	help
+	  Enable the 'powerinfo' shell command to report the current AP power
+	  state and input signal mask via the chipset API.
