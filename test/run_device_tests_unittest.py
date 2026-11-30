@@ -1135,6 +1135,85 @@ class RunDeviceTestsTest(unittest.TestCase):
         self.assertEqual(self.clock.sleeps, [2.0, 4.0, 8.0])
         self.assertEqual(len(logs.output), 3)
 
+    def _wait_for_boot(
+        self,
+        *,
+        target_image: run_device_tests.ImageType = (
+            run_device_tests.ImageType.RW
+        ),
+        logs: list[bytes] | None = None,
+        deadline: float = 10.0,
+    ) -> bool:
+        return run_device_tests.wait_for_boot(
+            self.console,
+            target_image,
+            [] if logs is None else logs,
+            deadline=deadline,
+        )
+
+    def test_wait_for_boot_handles_prefixed_and_truncated_banners(
+        self,
+    ) -> None:
+        scripted_lines = [
+            b"[Image: RW, interrupted]\r\n",
+            b"[Image: RO, helipilot]\r\n",
+            b"[0.001 Inits done]\r\n",
+            b"[Image: RW\r\n",
+            b"[0.002 Inits done]\r\n",
+            b"\xff\x1b[0m[Image: RW, helipilot]\r\n",
+            b"[0.003 Inits done]\r\n",
+        ]
+        self.console.feed(*scripted_lines)
+        logs: list[bytes] = []
+
+        booted = self._wait_for_boot(logs=logs)
+
+        self.assertTrue(booted)
+        self.assertEqual(logs, scripted_lines)
+
+    def test_wait_for_boot_ro_waits_for_inits_done_after_banner(self) -> None:
+        scripted_lines = [
+            b"[0.001 Inits done]\r\n",
+            b"[Image: RO, helipilot]\r\n",
+            b"[Reset cause: soft stay-in-ro]\r\n",
+            b"[0.002 Inits done]\r\n",
+        ]
+        self.console.feed(*scripted_lines)
+        logs: list[bytes] = []
+
+        booted = self._wait_for_boot(
+            target_image=run_device_tests.ImageType.RO,
+            logs=logs,
+        )
+
+        self.assertTrue(booted)
+        self.assertEqual(logs, scripted_lines)
+
+    def test_wait_for_boot_returns_false_on_console_disconnect(self) -> None:
+        self.console.feed(b"")
+        logs: list[bytes] = []
+
+        with self.assertLogs(level="ERROR"):
+            booted = self._wait_for_boot(logs=logs)
+
+        self.assertFalse(booted)
+        self.assertEqual(logs, [])
+
+    def test_wait_for_boot_times_out_when_target_image_never_boots(
+        self,
+    ) -> None:
+        self.clock.now = 100.0
+        self.console.feed(
+            b"[Image: RO, dartmonkey]\r\n",
+            b"[0.001 Inits done]\r\n",
+        )
+
+        with self.assertLogs(level="ERROR"):
+            booted = self._wait_for_boot(deadline=105.0)
+
+        self.assertFalse(booted)
+        self.assertEqual(self.clock.now, 105.0)
+
 
 if __name__ == "__main__":
     unittest.main()
