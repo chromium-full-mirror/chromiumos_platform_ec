@@ -636,7 +636,7 @@ void __keep __idle_init(void)
 /**
  * Low power idle task. Executed when no tasks are ready to be scheduled.
  */
-void __ram_code __idle(void)
+void __ram_code_ilm0 __idle(void)
 {
 	/*
 	 * There is not enough space from ram code section to cache entire idle
