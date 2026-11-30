@@ -5,6 +5,7 @@
 
 """Unit tests for ServoDriver and flash_ec CLI entrypoint."""
 
+import json
 import os
 import signal
 import subprocess
@@ -42,6 +43,259 @@ class TestServoDriver(unittest.TestCase):
         servo = ServoDriver(host="localhost", port=9999)
         self.assertEqual(servo.prefix, "ccd_cr50.")
         self.assertEqual(servo.get("servo_type"), "servo_v4_with_ccd_cr50")
+
+    @patch("flash.servo_utils.subprocess.run")
+    def test_given_dual_servo_prefix_when_unprefixed_then_omits_prefix(
+        self, mock_run: MagicMock
+    ) -> None:
+        """Omits dual-servo prefix when get/set is called with unprefixed."""
+        mock_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"],
+                0,
+                stdout="servo_v4p1_with_c2d2_and_ccd_gsc\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="ccd_gsc\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="[]\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+        ]
+        servo = ServoDriver(host="localhost", port=9999)
+        self.assertEqual(servo.prefix, "ccd_gsc.")
+
+        devices_value = servo.get("devices", unprefixed=True)
+        servo.set("watchdog_remove", "TI50-0001", unprefixed=True)
+
+        self.assertEqual(devices_value, "[]")
+        self.assertEqual(
+            mock_run.call_args_list[2].args[0],
+            ["dut-control", "--port=9999", "-o", "devices"],
+        )
+        self.assertEqual(
+            mock_run.call_args_list[3].args[0],
+            ["dut-control", "--port=9999", "watchdog_remove:TI50-0001"],
+        )
+
+    @patch.object(subprocess, "run", autospec=True)
+    def test_given_single_servo_when_disable_watchdogs_then_skips_root_hub(
+        self, mock_subprocess_run: MagicMock
+    ) -> None:
+        """Removes DUT controller watchdogs while preserving the root hub."""
+        devices_json = json.dumps(
+            [
+                {
+                    "prefix": ["root", "servo_v4p1"],
+                    "type": "servo_v4p1",
+                    "serial": "SERVOV4P1-S-0001",
+                },
+                {
+                    "prefix": ["", "ccd_gsc", "main"],
+                    "type": "ccd_gsc",
+                    "serial": "TI50-0001",
+                },
+            ]
+        )
+        mock_subprocess_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"],
+                0,
+                stdout="servo_v4p1_with_ccd_gsc\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout=f"{devices_json}\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+        ]
+        servo_driver = ServoDriver(host="localhost", port=9999)
+
+        servo_driver.disable_watchdogs()
+
+        invoked_commands = [
+            call_args.args[0]
+            for call_args in mock_subprocess_run.call_args_list[1:]
+        ]
+        self.assertEqual(
+            invoked_commands,
+            [
+                ["dut-control", "--port=9999", "-o", "devices"],
+                ["dut-control", "--port=9999", "watchdog_remove:TI50-0001"],
+            ],
+        )
+
+    @patch.object(subprocess, "run", autospec=True)
+    def test_given_dual_servo_when_disable_watchdogs_then_unprefixed_non_root(
+        self, mock_subprocess_run: MagicMock
+    ) -> None:
+        """Uses unprefixed controls and skips root hubs on dual-servo setups."""
+        devices_json = json.dumps(
+            [
+                {
+                    "prefix": ["root", "servo_v4p1"],
+                    "type": "servo_v4p1",
+                    "serial": "SERVOV4P1-S-0003",
+                },
+                {"type": "servo_v4", "serial": "SERVOV4-NO-PREFIX"},
+                {"prefix": ["root"], "type": "custom_hub", "serial": "HUB-1"},
+                {
+                    "prefix": ["", "c2d2", "main"],
+                    "type": "c2d2",
+                    "serial": "C2D2-0003",
+                },
+                {
+                    "prefix": ["", "c2d2", "main"],
+                    "type": "c2d2",
+                    "serial": "C2D2-0003",
+                },
+                {"prefix": ["ccd_gsc"], "type": "ccd_gsc", "serial": ""},
+            ]
+        )
+        mock_subprocess_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"],
+                0,
+                stdout="servo_v4p1_with_c2d2_and_ccd_gsc\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="ccd_gsc\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout=f"{devices_json}\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+        ]
+        servo_driver = ServoDriver(host="localhost", port=9999)
+        self.assertEqual(servo_driver.prefix, "ccd_gsc.")
+
+        servo_driver.disable_watchdogs()
+
+        invoked_commands = [
+            call_args.args[0]
+            for call_args in mock_subprocess_run.call_args_list[2:]
+        ]
+        self.assertEqual(
+            invoked_commands,
+            [
+                ["dut-control", "--port=9999", "-o", "devices"],
+                ["dut-control", "--port=9999", "watchdog_remove:C2D2-0003"],
+                ["dut-control", "--port=9999", "watchdog_remove:ccd_gsc"],
+            ],
+        )
+
+    @patch.object(subprocess, "run", autospec=True)
+    def test_given_invalid_devices_when_disable_watchdogs_then_warns_and_skips(
+        self, mock_subprocess_run: MagicMock
+    ) -> None:
+        """Logs a warning and skips watchdog_remove on invalid devices JSON."""
+        for devices_json in ("", "not-json", "{}"):
+            with self.subTest(devices_json=devices_json):
+                mock_subprocess_run.reset_mock()
+                mock_subprocess_run.side_effect = [
+                    subprocess.CompletedProcess(
+                        ["dut-control"],
+                        0,
+                        stdout="servo_v4p1_with_ccd_gsc\n",
+                        stderr="",
+                    ),
+                    subprocess.CompletedProcess(
+                        ["dut-control"],
+                        0,
+                        stdout=f"{devices_json}\n",
+                        stderr="",
+                    ),
+                ]
+                servo_driver = ServoDriver(host="localhost", port=9999)
+
+                with self.assertLogs("flash.servo_utils", level="WARNING"):
+                    servo_driver.disable_watchdogs()
+
+                invoked_commands = [
+                    call_args.args[0]
+                    for call_args in mock_subprocess_run.call_args_list[1:]
+                ]
+                self.assertEqual(
+                    invoked_commands,
+                    [["dut-control", "--port=9999", "-o", "devices"]],
+                )
+
+    @patch.object(subprocess, "run", autospec=True)
+    def test_given_watchdog_error_when_disable_watchdogs_then_continues(
+        self, mock_subprocess_run: MagicMock
+    ) -> None:
+        """Continues removing remaining watchdogs if one device fails."""
+        devices_json = json.dumps(
+            [
+                {
+                    "prefix": ["root", "servo_v4p1"],
+                    "type": "servo_v4p1",
+                    "serial": "SERVOV4P1-S-0004",
+                },
+                {
+                    "prefix": ["", "c2d2", "main"],
+                    "type": "c2d2",
+                    "serial": "C2D2-0004",
+                },
+                {
+                    "prefix": ["ccd_gsc"],
+                    "type": "ccd_gsc",
+                    "serial": "TI50-0004",
+                },
+            ]
+        )
+        mock_subprocess_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"],
+                0,
+                stdout="servo_v4p1_with_c2d2_and_ccd_gsc\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="ccd_gsc\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout=f"{devices_json}\n", stderr=""
+            ),
+            subprocess.CalledProcessError(
+                returncode=1,
+                cmd=["dut-control", "watchdog_remove:C2D2-0004"],
+                output="",
+                stderr="busy",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+        ]
+        servo_driver = ServoDriver(host="localhost", port=9999)
+
+        with self.assertLogs("flash.servo_utils", level="WARNING"):
+            servo_driver.disable_watchdogs()
+
+        invoked_commands = [
+            call_args.args[0]
+            for call_args in mock_subprocess_run.call_args_list[2:]
+        ]
+        self.assertEqual(
+            invoked_commands,
+            [
+                ["dut-control", "--port=9999", "-o", "devices"],
+                ["dut-control", "--port=9999", "watchdog_remove:C2D2-0004"],
+                ["dut-control", "--port=9999", "watchdog_remove:TI50-0004"],
+            ],
+        )
 
     @patch("flash.servo_utils.subprocess.run")
     def test_save_and_restore_state(self, mock_run: MagicMock) -> None:

@@ -455,19 +455,14 @@ esac
 
 SERVO_TYPE="$(dut_control_get servo_type || :)"
 
-if [[ "${SERVO_TYPE}" =~ ^servo_v4(p1)?_with_.*$ ]]; then
-	ACTIVE_DEVICE="$(dut_control_get active_dut_controller)"
-	if [[ ${ACTIVE_DEVICE} == neither ]]; then
-          die "Could not determine servo V4 active device"
-        fi
-else
-	ACTIVE_DEVICE="${SERVO_TYPE}"
-fi
-
 if [[ "${SERVO_TYPE}" =~ ^servo_v4(p1)?_with_.*_and_.*$ ]]; then
 	# If there are two devices, servo v4 type will show both devices. The
 	# default device is first. The other device is second.
 	# servo_type:servo_v4{p1}_with_servo_micro_and_ccd_cr50
+	ACTIVE_DEVICE="$(dut_control_get active_dut_controller)"
+	if [[ "${ACTIVE_DEVICE}" == "neither" ]]; then
+		die "Could not determine servo V4 active device"
+	fi
 	SECOND_DEVICE="${SERVO_TYPE#*_and_}"
 	# servo_v4p1 can shared the same type with servo_v4, since there's no
 	# difference handling the flash.
@@ -512,6 +507,47 @@ servo_ec_hard_reset_or_die() {
 	else
 		info "Skipping cold reset"
 	fi
+}
+
+# Remove servod watchdogs for non-root attached servo devices so CC/PD bounces
+# do not cause servod to exit, while keeping the root servo_v4/servo_v4p1 hub
+# watchdog enabled. Uses the unprefixed 'devices' control instead of
+# active_dut_controller (b/591842058).
+disable_servo_watchdogs() {
+	local devices_json device_list dev
+	devices_json="$("${DUT_CONTROL_CMD[@]}" --value_only devices || :)"
+	if [[ -z "${devices_json}" ]]; then
+		warn "Could not query servo devices; skipping watchdog_remove"
+		return
+	fi
+	device_list="$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+if not isinstance(data, list):
+    sys.exit(1)
+seen = set()
+for entry in data:
+    if not isinstance(entry, dict):
+        continue
+    prefixes = entry.get("prefix")
+    if isinstance(prefixes, list) and "root" in prefixes:
+        continue
+    if entry.get("type") in ("servo_v4", "servo_v4p1"):
+        continue
+    target = entry.get("serial") or entry.get("type")
+    if isinstance(target, str) and target and target not in seen:
+        seen.add(target)
+        print(target)
+' <<< "${devices_json}" 2>/dev/null || :)"
+	if [[ -z "${device_list}" ]]; then
+		warn "Could not parse servo devices; skipping watchdog_remove"
+		return
+	fi
+	while IFS= read -r dev; do
+		[[ -z "${dev}" ]] && continue
+		print_or_run "${DUT_CONTROL_CMD[@]}" watchdog_remove:"${dev}" \
+			>/dev/null || warn "Failed to remove watchdog for ${dev}"
+	done <<< "${device_list}"
 }
 
 servo_ec_hard_reset() {
@@ -1869,8 +1905,8 @@ function flash_it83xx() {
 		# brown-out when switching to non-PD charging.
 		dut_control cold_reset:on
 
-		info "Disable CCD watchdog"
-		dut_control watchdog_remove:"${ACTIVE_DEVICE}"
+		info "Disable servo watchdogs"
+		disable_servo_watchdogs
 		info "Switching servo_v4 to USB-C (non-PD) charging"
 		USBC_CHARGING_ACTIVE=1
 		dut_control usbc_charging:1A5

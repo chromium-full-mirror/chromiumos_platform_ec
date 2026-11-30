@@ -57,19 +57,39 @@ class _IteBaseFlasher(BaseEcFlasher):
     """Shared base class for ITE EC flashers."""
 
     def _get_controller(self) -> str:
-        """Return the active servo controller ('servo_micro', 'c2d2', 'ccd', or raw type)."""
+        """Returns the active servo controller name.
+
+        Queries ``servo_type`` first and only consults ``active_dut_controller``
+        for dual-controller setups (or when ``servo_type`` is empty), avoiding
+        ``active_dut_controller`` on single-controller setups (b/591842058).
+
+        Returns:
+            One of ``'servo_micro'``, ``'c2d2'``, ``'ccd'``, the raw controller
+            type string, or ``''`` when no servo is attached.
+
+        Raises:
+            ServoError: If ``active_dut_controller`` reports ``'neither'`` on a
+                dual-controller setup or when ``servo_type`` is empty.
+        """
         if not self.servo:
             return ""
-        ctrl = self.servo.get("active_dut_controller", default="")
-        if not ctrl:
-            ctrl = self.servo.get("servo_type", default="")
-        if "servo_micro" in ctrl:
+        servo_type = self.servo.get("servo_type", default="")
+        controller = servo_type
+        if not servo_type or "_and_" in servo_type:
+            active_controller = self.servo.get(
+                "active_dut_controller", default=""
+            )
+            if active_controller == "neither":
+                raise ServoError("Could not determine servo V4 active device")
+            if active_controller:
+                controller = active_controller
+        if "servo_micro" in controller:
             return "servo_micro"
-        if "c2d2" in ctrl:
+        if "c2d2" in controller:
             return "c2d2"
-        if "ccd" in ctrl:
+        if "ccd" in controller:
             return "ccd"
-        return ctrl
+        return controller
 
     def _is_ccd(self) -> bool:
         """Return True if the active servo interface is CCD."""
@@ -212,14 +232,11 @@ class IteI2cFlasher(_IteBaseFlasher):
         """Switches servo_v4 to non-PD USB-C charging and bounces CC."""
         if not self.servo:
             return
-        active_dev = self.servo.get(
-            "active_dut_controller", default=""
-        ) or self.servo.get("servo_type", default="")
         if self.servo.has_control("cold_reset"):
             self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
             self.servo.set("cold_reset", "on")
-        logger.info("Disable CCD watchdog")
-        self.servo.set("watchdog_remove", active_dev)
+        logger.info("Disable servo watchdogs")
+        self.servo.disable_watchdogs()
         logger.info("Switching servo_v4 to USB-C (non-PD) charging")
         self._usbc_charging_active = True
         self.servo.set("usbc_charging", "1A5")

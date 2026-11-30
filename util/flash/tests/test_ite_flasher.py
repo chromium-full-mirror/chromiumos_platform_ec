@@ -5,7 +5,7 @@
 
 """Unit tests for IteI2cFlasher and IteUartFlasher."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import io
 import subprocess
 from typing import Optional
@@ -28,6 +28,24 @@ def _make_popen_proc(returncode: int = 0, stderr: bytes = b"") -> MagicMock:
     proc.stderr = io.BytesIO(stderr)
     proc.wait.return_value = returncode
     return proc
+
+
+def _make_servo_getter(
+    values_by_control: Mapping[str, str],
+) -> Callable[..., str]:
+    """Creates a side-effect callback returning stubbed servod control values.
+
+    Args:
+        values_by_control: Mapping from servod control name to string value.
+
+    Returns:
+        A callable compatible with ``ServoDriver.get(control, default)``.
+    """
+
+    def _get(control: str, default: str = "") -> str:
+        return values_by_control.get(control, default)
+
+    return _get
 
 
 class TestIteI2cFlasher(unittest.TestCase):
@@ -80,27 +98,37 @@ class TestIteI2cFlasher(unittest.TestCase):
     ) -> None:
         """Verifies non-PD charging setup and PD settle cleanup on servo_v4."""
         self.args.chip = "ite_i2c_usbc_charging"
-
-        def mock_get(key: str, default: str = "") -> str:
-            values = {
-                "active_dut_controller": "ccd_cr50",
-                "servo_type": "servo_v4p1_with_ccd_cr50",
-                "ccd_i2c_en": "Always",
-            }
-            return values.get(key, default)
-
-        self.servo.get.side_effect = mock_get
-        self.servo.has_control.side_effect = lambda k: k == "cold_reset"
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_ccd_cr50",
+            "ccd_i2c_en": "Always",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+        self.servo.has_control.side_effect = (
+            lambda control: control == "cold_reset"
+        )
 
         self.flasher.prepare_dut()
 
+        queried_controls = [
+            call_args.args[0] for call_args in self.servo.get.call_args_list
+        ]
+        self.assertNotIn("active_dut_controller", queried_controls)
         self.servo.set_many.assert_called_once_with(
             [("cold_reset", "on"), ("cold_reset", "off")]
+        )
+        self.servo.disable_watchdogs.assert_called_once_with()
+        self.servo.assert_has_calls(
+            [
+                call.set("cold_reset", "on"),
+                call.disable_watchdogs(),
+                call.set("usbc_charging", "1A5"),
+                call.set("servo_v4p1_uart_cmd", "cc off"),
+                call.set("servo_v4p1_uart_cmd", "cc on"),
+            ]
         )
         self.servo.set.assert_has_calls(
             [
                 call("cold_reset", "on"),
-                call("watchdog_remove", "ccd_cr50"),
                 call("usbc_charging", "1A5"),
                 call("servo_v4p1_uart_cmd", "cc off"),
                 call("servo_v4p1_uart_cmd", "cc on"),
@@ -133,6 +161,43 @@ class TestIteI2cFlasher(unittest.TestCase):
             ]
         )
         mock_sleep.assert_has_calls([call(2), call(3)])
+
+    @patch("time.sleep")
+    def test_given_single_ti50_when_prepare_then_skips_active_dut_controller(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Skips active_dut_controller on single-controller Ti50 setups."""
+        self.args.chip = "ite_i2c_usbc_charging"
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_ccd_gsc",
+            "active_dut_controller": "neither",
+            "ccd_i2c_en": "Always",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+        self.servo.has_control.return_value = False
+
+        self.flasher.prepare_dut()
+
+        queried_controls = [
+            call_args.args[0] for call_args in self.servo.get.call_args_list
+        ]
+        self.assertNotIn("active_dut_controller", queried_controls)
+        self.servo.disable_watchdogs.assert_called_once_with()
+
+    def test_given_dual_servo_neither_when_prepare_then_raises_servo_error(
+        self,
+    ) -> None:
+        """Raises ServoError on dual-servo setups when controller is neither."""
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_servo_micro_and_ccd_gsc",
+            "active_dut_controller": "neither",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+
+        with self.assertRaisesRegex(
+            ServoError, "Could not determine servo V4 active device"
+        ):
+            self.flasher.prepare_dut()
 
     @patch("time.sleep")
     def test_prepare_and_cleanup_ccd_ignores_sysrst_servo_error(
