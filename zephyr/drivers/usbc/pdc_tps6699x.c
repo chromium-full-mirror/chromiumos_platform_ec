@@ -3655,6 +3655,19 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 	while (1) {
 		smf_run_state(SMF_CTX(data));
 
+		/* We only handle IRQs on idle. */
+		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
+			if (check_comms_suspended()) {
+				irq_pending_for_idle = false;
+			} else if (handle_irqs(data) < 0) {
+				k_work_reschedule(
+					&data->delayed_post,
+					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY));
+			} else {
+				irq_pending_for_idle = false;
+			}
+		}
+
 		/* Wait for event to handle */
 		data->events = k_event_wait(&data->pdc_event,
 					    PDC_ALL_THREAD_WAKE_EVENTS, false,
@@ -3669,17 +3682,6 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 
 			if (!check_comms_suspended()) {
 				irq_pending_for_idle = true;
-			}
-		}
-
-		/* We only handle IRQs on idle. */
-		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
-			if (handle_irqs(data) < 0) {
-				k_work_reschedule(
-					&data->delayed_post,
-					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY));
-			} else {
-				irq_pending_for_idle = false;
 			}
 		}
 	}
