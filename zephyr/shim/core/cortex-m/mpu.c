@@ -8,6 +8,7 @@
 #if defined(CONFIG_NPCX_RAM_LOCK)
 #include "ram_lock.h"
 #endif
+#include "system.h"
 
 #include <stdbool.h>
 
@@ -16,39 +17,19 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#ifndef CONFIG_TEST_CORTEX_M_MPU
 #include <cmsis_core.h>
 #include <kernel_arch_data.h>
+#else
+#include <zephyr/sys/barrier.h>
 
-LOG_MODULE_REGISTER(shim_mpu, LOG_LEVEL_ERR);
-
-void mpu_enable(void)
-{
-	for (int index = 0; index < mpu_config.num_regions; index++) {
-#if defined(CONFIG_NPCX_RAM_LOCK)
-		/*
-		 * Use the settings of mpu_regions to set RAM lock. Thus,
-		 * CONFIG_FLASH_BASE_ADDRESS is used as the code RAM base, and
-		 * CONFIG_SRAM_BASE_ADDRESS is used as the data RAM base.
-		 */
-		if (mpu_config.mpu_regions[index].base ==
-		    CONFIG_FLASH_BASE_ADDRESS) {
-			/* Apply the write lock to code RAM */
-			ram_lock_config_lock_region(REGION_STORAGE,
-						    CONFIG_FLASH_BASE_ADDRESS,
-						    (CONFIG_FLASH_SIZE << 10));
-		} else if (mpu_config.mpu_regions[index].base ==
-			   CONFIG_SRAM_BASE_ADDRESS) {
-			/* Apply the fetch lock to data RAM */
-			ram_lock_config_lock_region(REGION_DATA_RAM,
-						    CONFIG_SRAM_BASE_ADDRESS,
-						    (CONFIG_SRAM_SIZE << 10));
-		}
+struct cortex_m_mpu_regs test_mpu_regs;
+#define MPU (&test_mpu_regs)
+#define __DSB() barrier_dsync_fence_full()
+#define __ISB() barrier_isync_fence_full()
 #endif
-		MPU->RNR = index;
-		MPU->RASR |= MPU_RASR_ENABLE_Msk;
-		LOG_DBG("[%d] %08x %08x", index, MPU->RBAR, MPU->RASR);
-	}
-}
+
+LOG_MODULE_REGISTER(shim_mpu, LOG_LEVEL_INF);
 
 static int mpu_disable_fixed_regions(void)
 {
@@ -62,6 +43,77 @@ static int mpu_disable_fixed_regions(void)
 	}
 
 	return 0;
+}
+
+extern void arm_core_mpu_disable(void);
+
+void arch_pre_system_jump(void)
+{
+	/*
+	 * The fixed regions are enabled by system_disable_jump() even on
+	 * unlocked systems, which still allow sysjump. Disable them before
+	 * jumping so the target image (or a RAM loader such as the MCHP LFW)
+	 * can execute.
+	 */
+	mpu_disable_fixed_regions();
+	__DSB();
+	__ISB();
+
+	/*
+	 * When HW_STACK_PROTECTION is enabled on ARMv7-M microcontroller then
+	 * the last 64 bytes of the stack is protected to detect stack
+	 * overflows. Size of protected region must be greater than exception
+	 * frame, so CPU won't overwrite some other data when exception occurs.
+	 *
+	 * EC uses different RAM layout than Zephyr, so it's possible that after
+	 * sysjump some variables are stored in the protected region. EC also
+	 * reconfigures MPU late (Zephyr does it in reset handler).
+	 *
+	 * Disable MPU protection to avoid problems after sysjump to EC.
+	 */
+	if (IS_ENABLED(CONFIG_HW_STACK_PROTECTION)) {
+		arm_core_mpu_disable();
+	}
+}
+
+void mpu_enable(void)
+{
+#if defined(CONFIG_NPCX_RAM_LOCK)
+	bool lock_ram = system_is_locked();
+
+	if (!lock_ram)
+		LOG_INF("System is unlocked. Skip RAM lock configuration");
+#endif
+
+	for (int index = 0; index < mpu_config.num_regions; index++) {
+#if defined(CONFIG_NPCX_RAM_LOCK)
+		/*
+		 * Use the settings of mpu_regions to set RAM lock. Thus,
+		 * CONFIG_FLASH_BASE_ADDRESS is used as the code RAM base, and
+		 * CONFIG_SRAM_BASE_ADDRESS is used as the data RAM base.
+		 */
+		if (lock_ram) {
+			if (mpu_config.mpu_regions[index].base ==
+			    CONFIG_FLASH_BASE_ADDRESS) {
+				/* Apply the write lock to code RAM */
+				ram_lock_config_lock_region(
+					REGION_STORAGE,
+					CONFIG_FLASH_BASE_ADDRESS,
+					(CONFIG_FLASH_SIZE << 10));
+			} else if (mpu_config.mpu_regions[index].base ==
+				   CONFIG_SRAM_BASE_ADDRESS) {
+				/* Apply the fetch lock to data RAM */
+				ram_lock_config_lock_region(
+					REGION_DATA_RAM,
+					CONFIG_SRAM_BASE_ADDRESS,
+					(CONFIG_SRAM_SIZE << 10));
+			}
+		}
+#endif
+		MPU->RNR = index;
+		MPU->RASR |= MPU_RASR_ENABLE_Msk;
+		LOG_DBG("[%d] %08x %08x", index, MPU->RBAR, MPU->RASR);
+	}
 }
 
 SYS_INIT(mpu_disable_fixed_regions, PRE_KERNEL_1, 50);

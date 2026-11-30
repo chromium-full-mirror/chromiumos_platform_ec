@@ -10,16 +10,13 @@
 #include "console.h"
 #include "host_command.h"
 #include "i2c.h"
+#include "i2c/i2c.h"
 #include "i2c_battery_parser.h"
 #include "system.h"
 #include "usb_pd.h"
 #include "usb_pd_tcpm.h"
 #include "util.h"
 #include "virtual_battery.h"
-
-#ifdef CONFIG_ZEPHYR
-#include "i2c/i2c.h"
-#endif
 
 #define CPUTS(outstr) cputs(CC_I2C, outstr)
 #define CPRINTS(format, args...) cprints(CC_I2C, format, ##args)
@@ -105,15 +102,11 @@ static void msg_queue_pop_front(struct msg_queue_t *q,
 	(defined(CONFIG_I2C_PASSTHRU_RESTRICTED) && defined(CONFIG_BATTERY))
 static inline bool is_same_i2c_port(int port, int other_port)
 {
-#ifdef CONFIG_ZEPHYR
 	/* For Zephyr compare the actual device, which will be used in
 	 * i2c_transfer function.
 	 */
 	return (i2c_get_device_for_port(port) ==
 		i2c_get_device_for_port(other_port));
-#else
-	return (port == other_port);
-#endif
 }
 
 static inline bool is_i2c_battery(int port, uint16_t address, bool virtual_only)
@@ -240,12 +233,10 @@ i2c_command_passthru(struct ec_host_cmd_handler_args *args)
 	const struct ec_params_i2c_passthru *params =
 		(struct ec_params_i2c_passthru *)args->input_buf;
 	uint8_t port = params->port;
-#ifdef CONFIG_ZEPHYR
 	/* For Zephyr, convert the received remote port number to a port number
 	 * used in EC.
 	 */
 	port = i2c_get_port_from_remote_port(params->port);
-#endif
 #ifdef CONFIG_I2C_VIRTUAL_BATTERY
 	struct i2c_battery_parser_state parser_state = { .initialized = 0 };
 #endif
@@ -399,12 +390,10 @@ i2c_command_passthru_protect(struct ec_host_cmd_handler_args *args)
 	const struct ec_params_i2c_passthru_protect *params =
 		(struct ec_params_i2c_passthru_protect *)args->input_buf;
 	uint8_t port = params->port;
-#ifdef CONFIG_ZEPHYR
 	/* For Zephyr, convert the received remote port number to a port number
 	 * used in EC.
 	 */
 	port = i2c_get_port_from_remote_port(params->port);
-#endif
 	struct ec_response_i2c_passthru_protect *resp = args->output_buf;
 
 	if (args->input_buf_size < sizeof(*params)) {
@@ -456,16 +445,16 @@ EC_HOST_CMD_HANDLER(EC_CMD_I2C_PASSTHRU_PROTECT, i2c_command_passthru_protect,
 /* Console commands */
 
 #ifdef CONFIG_CMD_I2C_PROTECT
-static int command_i2cprotect(int argc, const char **argv)
+static int command_i2cprotect(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc == 1) {
 		int i, port;
 
 		for (i = 0; i < i2c_ports_used; i++) {
 			port = i2c_ports[i].port;
-			ccprintf("Port %d: %s\n", port,
-				 port_protected[port] ? "Protected" :
-							"Unprotected");
+			shell_print(sh, "Port %d: %s", port,
+				    port_protected[port] ? "Protected" :
+							   "Unprotected");
 		}
 	} else if (argc == 2) {
 		int port;
@@ -473,21 +462,21 @@ static int command_i2cprotect(int argc, const char **argv)
 
 		port = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (!get_i2c_port(port)) {
-			ccprintf("i2c passthru protect invalid port %d\n",
-				 port);
-			return EC_RES_INVALID_PARAM;
+			shell_print(sh, "i2c passthru protect invalid port %d",
+				    port);
+			return -EINVAL;
 		}
 
 		port_protected[port] = 1;
-	} else {
-		return EC_ERROR_PARAM_COUNT;
 	}
 
-	return EC_RES_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(i2cprotect, command_i2cprotect, "[port]",
-			"Protect I2C bus");
+SHELL_CMD_ARG_REGISTER(i2cprotect, NULL,
+		       "[port]\n"
+		       "Protect I2C bus",
+		       command_i2cprotect, 1, 1);
 #endif

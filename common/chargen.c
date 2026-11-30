@@ -14,6 +14,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 #ifndef CONFIG_CROS_EC_RO
 
 /**
@@ -46,14 +48,6 @@ static void acquire_console(void)
 #if !defined(CONFIG_USB_CONSOLE) && !defined(CONFIG_USB_CONSOLE_STREAM)
 	uart_shell_rx_bypass(true);
 #endif
-#if !defined(CONFIG_ZEPHYR) && !defined(BOARD_HOST)
-	/* The legacy fw console does not have an rx bypass feature (it is
-	 * stubbed out).  Disable the console task so that it does not
-	 * steal character reads from chargen.
-	 */
-	if (task_start_called())
-		task_disable_task(TASK_ID_CONSOLE);
-#endif /* !CONFIG_ZEPHYR  && !BOARD_HOST */
 }
 
 static void release_console(void)
@@ -61,10 +55,6 @@ static void release_console(void)
 #if !defined(CONFIG_USB_CONSOLE) && !defined(CONFIG_USB_CONSOLE_STREAM)
 	uart_shell_rx_bypass(false);
 #endif
-#if !defined(CONFIG_ZEPHYR) && !defined(BOARD_HOST)
-	if (task_start_called())
-		task_enable_task(TASK_ID_CONSOLE);
-#endif /* !CONFIG_ZEPHYR  && !BOARD_HOST */
 }
 
 static void run_chargen(void)
@@ -84,9 +74,7 @@ static void run_chargen(void)
 	while (uart_getc() != -1 || usb_getc() != -1)
 		; /* Drain received characters, if any. */
 
-#ifdef CONFIG_ZEPHYR
 	k_sched_lock();
-#endif
 	prev_watchdog_time = get_time();
 	while (uart_getc() != 'x' && usb_getc() != 'x') {
 		timestamp_t current_time;
@@ -96,7 +84,7 @@ static void run_chargen(void)
 			 * Let's let other tasks run for a bit while buffer is
 			 * being drained a little.
 			 */
-			crec_usleep(BUFFER_DRAIN_TIME_US / 10);
+			k_usleep(BUFFER_DRAIN_TIME_US / 10);
 
 			current_time = get_time();
 
@@ -108,7 +96,7 @@ static void run_chargen(void)
 			prev_watchdog_time.val = current_time.val;
 		}
 
-		if (IS_ENABLED(CONFIG_ZEPHYR) && c == '0')
+		if (c == '0')
 			watchdog_reload();
 
 		putc_(c++);
@@ -129,9 +117,7 @@ static void run_chargen(void)
 		else if (c == ('9' + 1))
 			c = 'A';
 	}
-#ifdef CONFIG_ZEPHYR
 	k_sched_unlock();
-#endif
 
 	putc_('\n');
 
@@ -156,13 +142,15 @@ DECLARE_DEFERRED(run_chargen);
  *
  * Hitting 'x' on the keyboard stops the generator.
  */
-static int command_chargen(int argc, const char **argv)
+static int command_chargen(const struct shell *sh, size_t argc, char **argv)
 {
 	int wrap_value = 0;
 	uint32_t seq_number = 0;
 
 	int (*putc_)(int c) = uart_putc;
 	int (*tx_is_blocked_)(void) = uart_buffer_full;
+
+	ARG_UNUSED(sh);
 
 	if (argc > 1)
 		wrap_value = atoi(argv[1]);
@@ -173,7 +161,7 @@ static int command_chargen(int argc, const char **argv)
 #if defined(CONFIG_USB_CONSOLE) || defined(CONFIG_USB_CONSOLE_STREAM)
 	if (argc > 3) {
 		if (memcmp(argv[3], "usb", 3))
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 
 		putc_ = usb_putc;
 		tx_is_blocked_ = usb_console_tx_blocked;
@@ -187,13 +175,22 @@ static int command_chargen(int argc, const char **argv)
 
 	return hook_call_deferred(&run_chargen_data, 0);
 }
-DECLARE_SAFE_CONSOLE_COMMAND(chargen, command_chargen,
+SHELL_CMD_ARG_REGISTER(
+	chargen, NULL,
+	SHELL_HELP("Generate a constant stream of characters on the UART "
+		   "console,\nrepeating every 'seq_length' characters, up to "
+		   "'num_chars' total.",
 #if defined(CONFIG_USB_CONSOLE) || defined(CONFIG_USB_CONSOLE_STREAM)
-			     "[seq_length [num_chars [usb]]]",
+		   "[seq_length [num_chars [usb]]]"
 #else
-			     "[seq_length [num_chars]]",
+		   "[seq_length [num_chars]]"
 #endif
-			     "Generate a constant stream of characters on the "
-			     "UART console,\nrepeating every 'seq_length' "
-			     "characters, up to 'num_chars' total.");
+		   ),
+	command_chargen, 1,
+#if defined(CONFIG_USB_CONSOLE) || defined(CONFIG_USB_CONSOLE_STREAM)
+	3
+#else
+	2
+#endif
+);
 #endif /* !CONFIG_CROS_EC_RO */

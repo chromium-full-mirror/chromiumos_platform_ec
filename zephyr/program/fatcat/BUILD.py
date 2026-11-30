@@ -21,6 +21,7 @@ def register_npcx9_project(
         project_name=project_name,
         zephyr_board=zephyr_board,
         dts_overlays=[
+            here / "common.overlay",
             here / project_name / "project.overlay",
         ],
         kconfig_files=[
@@ -53,6 +54,7 @@ def register_it8xxx2_project(
         project_name=project_name,
         zephyr_board="it8xxx2/it82002aw",
         dts_overlays=[
+            here / "common.overlay",
             here / project_name / "project.overlay",
         ],
         kconfig_files=[
@@ -85,6 +87,7 @@ def register_realtek_project(
         project_name=project_name,
         zephyr_board="realtek/rts5912",
         dts_overlays=[
+            here / "common.overlay",
             here / project_name / "project.overlay",
         ],
         kconfig_files=[
@@ -128,7 +131,7 @@ register_npcx9_project(
 register_npcx9_project(
     project_name="ruby",
     zephyr_board="npcx9/npcx9m7fb",
-    extra_modules=["google-private", "nanopb", "pigweed"],
+    extra_modules=["nanopb", "pigweed"],
     snippets=["pw-tokenize"],
 )
 
@@ -157,7 +160,7 @@ register_it8xxx2_project(
 register_realtek_project(
     project_name="lapis",
     extra_kconfig_files=[],
-    extra_modules=["google-private", "pigweed", "nanopb"],
+    extra_modules=["pigweed", "nanopb"],
     snippets=["pw-tokenize"],
 )
 
@@ -166,7 +169,7 @@ register_it8xxx2_project(
     extra_kconfig_files=[
         here / "dsp_comms.conf",
     ],
-    extra_modules=["google-private", "pigweed", "nanopb"],
+    extra_modules=["pigweed", "nanopb"],
     snippets=["pw-tokenize"],
 )
 
@@ -210,6 +213,29 @@ register_ish_project(
         here / ".." / ".." / "ish.conf",
     ],
     boards=["fatcat"],
+)
+
+register_ish_project(
+    project_name="moonstone-ish-chre",
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "moonstone-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "dsp_comms.conf",
+        here / "moonstone-ish" / "project.conf",
+        here / ".." / ".." / "ish.conf",
+        here / "chre.conf",
+    ],
+    modules=[
+        "ec",
+        "chre",
+        "cmsis_6",
+        "hal_intel_public",
+        "pigweed",
+        "nanopb",
+    ],
+    skip_build_all=not has_internal_chre(),  # pylint: disable=undefined-variable
 )
 
 register_ish_project(

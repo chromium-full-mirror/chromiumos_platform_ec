@@ -6,7 +6,6 @@
 /* Motion sense module to read from various motion sensors. */
 
 #include "accelgyro.h"
-#include "atomic.h"
 #include "body_detection.h"
 #include "builtin/assert.h"
 #include "chipset.h"
@@ -17,7 +16,6 @@
 #include "host_command.h"
 #include "hwtimer.h"
 #include "lid_angle.h"
-#include "lightbar.h"
 #include "math_util.h"
 #include "mkbp_event.h"
 #include "motion_lid.h"
@@ -32,6 +30,9 @@
 #include "task.h"
 #include "timer.h"
 #include "util.h"
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_MOTION_SENSE, outstr)
@@ -56,7 +57,7 @@ STATIC_IF(CONFIG_CMD_ACCEL_INFO) int accel_disp;
 
 #define SENSOR_ACTIVE(_sensor) (sensor_active & (_sensor)->active_mask)
 
-mutex_t g_sensor_mutex;
+K_MUTEX_DEFINE(g_sensor_mutex);
 
 /*
  * Current power level (S0, S3, S5, ...)
@@ -94,25 +95,22 @@ STATIC_IF(CONFIG_MOTION_FILL_LPC_SENSE_DATA)
 void update_sense_data(uint8_t *lpc_status, int *psample_id);
 
 /* Flags to control whether to send an ODR change event for a sensor */
-static atomic_t odr_event_required;
+test_export_static atomic_t odr_event_required;
 
 /* Whether or not the FIFO interrupt should be enabled (set from the AP). */
 __maybe_unused static int fifo_int_enabled;
-
-#ifdef CONFIG_ZEPHYR
-static int init_sensor_mutex(void)
-{
-	k_mutex_init(&g_sensor_mutex);
-
-	return 0;
-}
-SYS_INIT(init_sensor_mutex, POST_KERNEL, 50);
-#endif /* CONFIG_ZEPHYR */
 
 #ifdef CONFIG_LID_ANGLE
 __attribute__((weak)) int sensor_board_is_lid_angle_available(void)
 {
 	return 1;
+}
+#endif
+
+#ifdef CONFIG_GESTURE_SENSOR_DOUBLE_TAP
+__overridable void sensor_board_proc_double_tap(void)
+{
+	CPRINTS("double tap");
 }
 #endif
 
@@ -279,7 +277,7 @@ int motion_sense_set_data_rate(struct motion_sensor_t *sensor)
 	if (ret)
 		return ret;
 
-	mutex_lock(&g_sensor_mutex);
+	k_mutex_lock(&g_sensor_mutex, K_FOREVER);
 	odr = sensor->drv->get_data_rate(sensor);
 	if (ap_odr_mhz)
 		/*
@@ -301,7 +299,7 @@ int motion_sense_set_data_rate(struct motion_sensor_t *sensor)
 		motion_sense_set_data_period(sensor - motion_sensors,
 					     sensor->collection_rate);
 	}
-	mutex_unlock(&g_sensor_mutex);
+	k_mutex_unlock(&g_sensor_mutex);
 	if (IS_ENABLED(CONFIG_BODY_DETECTION) &&
 	    (sensor - motion_sensors == CONFIG_BODY_DETECTION_SENSOR))
 		body_detect_reset();
@@ -316,10 +314,10 @@ static inline int motion_sense_init(struct motion_sensor_t *sensor)
 
 	BUILD_ASSERT(SENSOR_COUNT < 32);
 #if defined(HAS_TASK_CONSOLE)
-	ASSERT((in_deferred_context()) ||
+	ASSERT((k_current_get() == k_work_queue_thread_get(&k_sys_work_q)) ||
 	       (task_get_current() == TASK_ID_CONSOLE));
 #elif !defined(CONFIG_ZTEST)
-	ASSERT(in_deferred_context());
+	ASSERT(k_current_get() == k_work_queue_thread_get(&k_sys_work_q));
 #endif /* HAS_TASK_CONSOLE */
 
 	/* Initialize accelerometers. */
@@ -345,6 +343,9 @@ int sensor_init_done(struct motion_sensor_t *s)
 {
 	int ret;
 
+	if (!s->current_range)
+		s->current_range = s->default_range;
+
 	ret = s->drv->set_range(s, BASE_RANGE(s->current_range),
 				!!(s->current_range & ROUND_UP_FLAG));
 	if (ret == EC_RES_SUCCESS) {
@@ -357,6 +358,40 @@ int sensor_init_done(struct motion_sensor_t *s)
 	}
 	return ret;
 }
+
+/*
+ * Stop a sensor that is not active in the current power state. It may lose
+ * power and will be initialized again when it becomes active.
+ */
+static void motion_sense_stop_sensor(struct motion_sensor_t *sensor)
+{
+	/*
+	 * Use mutex to be sure we are not changing the ODR in MOTIONSENSE, in
+	 * case it is running.
+	 */
+	k_mutex_lock(&g_sensor_mutex, K_FOREVER);
+	sensor->collection_rate = 0;
+	k_mutex_unlock(&g_sensor_mutex);
+	sensor->state = SENSOR_NOT_INITIALIZED;
+	/*
+	 * Drop any pending ODR change request. A new one is queued when the
+	 * sensor is initialized again.
+	 */
+	atomic_and(&odr_event_required, ~BIT(sensor - motion_sensors));
+}
+
+/* Stop all the sensors that are not active in the current power state. */
+static void motion_sense_stop_inactive_sensors(void)
+{
+	int i;
+
+	for (i = 0; i < motion_sensor_count; ++i) {
+		if (!SENSOR_ACTIVE(&motion_sensors[i])) {
+			motion_sense_stop_sensor(&motion_sensors[i]);
+		}
+	}
+}
+
 /*
  * motion_sense_switch_sensor_rate
  *
@@ -370,7 +405,7 @@ static void motion_sense_switch_sensor_rate(void)
 	struct motion_sensor_t *sensor;
 	unsigned int sensor_setup_mask = 0;
 
-	ASSERT(in_deferred_context());
+	ASSERT(k_current_get() == k_work_queue_thread_get(&k_sys_work_q));
 
 	for (i = 0; i < motion_sensor_count; ++i) {
 		sensor = &motion_sensors[i];
@@ -403,14 +438,7 @@ static void motion_sense_switch_sensor_rate(void)
 					tablet_set_mode(0, TABLET_TRIGGER_LID);
 			}
 		} else {
-			/*
-			 * Use mutex to be sure we are not changing the
-			 * ODR in MOTIONSENSE, in case it is running.
-			 */
-			mutex_lock(&g_sensor_mutex);
-			sensor->collection_rate = 0;
-			mutex_unlock(&g_sensor_mutex);
-			sensor->state = SENSOR_NOT_INITIALIZED;
+			motion_sense_stop_sensor(sensor);
 		}
 	}
 	if (sensor_setup_mask) {
@@ -451,6 +479,9 @@ static void motion_sense_switch_sensor_rate(void)
 			sensor = &motion_sensors[i];
 			if ((sensor->state != SENSOR_INITIALIZED) &&
 			    (sensor->state != SENSOR_READY))
+				continue;
+			if (!sensor->drv->list_activities ||
+			    !sensor->drv->manage_activity)
 				continue;
 			sensor->drv->list_activities(sensor, &enabled,
 						     &disabled);
@@ -502,7 +533,7 @@ static void motion_sense_shutdown(void)
 	for (i = 0; i < motion_sensor_count; i++) {
 		sensor = &motion_sensors[i];
 		if (!SENSOR_ACTIVE(sensor)) {
-			sensor->state = SENSOR_NOT_INITIALIZED;
+			motion_sense_stop_sensor(sensor);
 		}
 		/* Forget about changes made by the AP */
 		sensor->config[SENSOR_CONFIG_AP].odr = 0;
@@ -513,17 +544,44 @@ static void motion_sense_shutdown(void)
 	/*
 	 * Run motion_sense_switch_sensor_rate_data in the HOOK task,
 	 * To be sure no 2 rate changes happens in parrallel.
+	 *
+	 * If the EC owns the sensor bus only while the AP is off, the bus is
+	 * still the AP's until the power-down sequence is done. Wait for
+	 * HOOK_CHIPSET_SHUTDOWN_COMPLETE.
 	 */
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+	if (!IS_ENABLED(CONFIG_SENSOR_BUS_AP_OFF_ONLY)) {
+		hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+	}
 }
 DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, motion_sense_shutdown,
 	     MOTION_SENSE_HOOK_PRIO);
 
+#ifdef CONFIG_SENSOR_BUS_AP_OFF_ONLY
+static void motion_sense_shutdown_complete(void)
+{
+	/* Set up the sensors active in S5 after the EC regains the bus. */
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN_COMPLETE, motion_sense_shutdown_complete,
+	     HOOK_PRIO_LAST);
+
+static void motion_sense_chipset_startup(void)
+{
+	/*
+	 * The bus goes to the AP during the power-on sequence. Stop the
+	 * sensors that are only active with the AP off now instead of at
+	 * resume.
+	 */
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, -1);
+	sensor_active = SENSOR_ACTIVE_S3;
+	motion_sense_stop_inactive_sensors();
+}
+DECLARE_HOOK(HOOK_CHIPSET_STARTUP, motion_sense_chipset_startup,
+	     HOOK_PRIO_FIRST);
+#endif /* CONFIG_SENSOR_BUS_AP_OFF_ONLY */
+
 static void motion_sense_suspend(void)
 {
-	struct motion_sensor_t *sensor;
-	int i;
-
 	motion_sense_print_stats("suspend");
 
 	/*
@@ -539,11 +597,7 @@ static void motion_sense_suspend(void)
 	 *  It does not prevent current sensor task to run, but next iteration
 	 *  will ignore work to do.
 	 */
-	for (i = 0; i < motion_sensor_count; ++i) {
-		sensor = &motion_sensors[i];
-		if (!SENSOR_ACTIVE(sensor))
-			sensor->state = SENSOR_NOT_INITIALIZED;
-	}
+	motion_sense_stop_inactive_sensors();
 	/*
 	 * During shutdown sequence sensor rails can be powered down
 	 * asynchronously to the EC hence EC cannot interlock the sensor
@@ -572,15 +626,22 @@ static void motion_sense_resume(void)
 }
 DECLARE_HOOK(HOOK_CHIPSET_RESUME, motion_sense_resume, MOTION_SENSE_HOOK_PRIO);
 
-static void motion_sense_startup(void)
+test_export_static void motion_sense_startup(void)
 {
 	/*
 	 * If the AP is already in S0, call the resume hook now.
 	 * We may initialize the sensor 2 times (once in RO, another time in
 	 * RW), but it may be necessary if the init sequence has changed.
 	 */
-	if (chipset_in_state(SENSOR_ACTIVE_S0_S3_S5))
+	if (chipset_in_state(SENSOR_ACTIVE_S0_S3_S5)) {
 		motion_sense_shutdown();
+		/* If booting with the AP off, the EC already owns the bus. */
+		if (IS_ENABLED(CONFIG_SENSOR_BUS_AP_OFF_ONLY) &&
+		    !chipset_in_state(SENSOR_ACTIVE_S0_S3)) {
+			hook_call_deferred(
+				&motion_sense_switch_sensor_rate_data, 0);
+		}
+	}
 	if (chipset_in_state(SENSOR_ACTIVE_S0_S3))
 		motion_sense_suspend();
 	if (chipset_in_state(SENSOR_ACTIVE_S0))
@@ -718,19 +779,19 @@ void motion_sense_push_raw_xyz(struct motion_sensor_t *s)
 		    s->flags & MOTIONSENSE_FLAG_IN_SPOOF_MODE)
 			v = s->spoof_xyz;
 
-		mutex_lock(&g_sensor_mutex);
+		k_mutex_lock(&g_sensor_mutex, K_FOREVER);
 
 		ec_motion_sensor_fill_values(&vector, v);
 
-		mutex_unlock(&g_sensor_mutex);
+		k_mutex_unlock(&g_sensor_mutex);
 
 		motion_sense_fifo_stage_data(&vector, s, 3,
 					     __hw_clock_source_read());
 		motion_sense_fifo_commit_data();
 	} else {
-		mutex_lock(&g_sensor_mutex);
+		k_mutex_lock(&g_sensor_mutex, K_FOREVER);
 		memcpy(s->xyz, s->raw_xyz, sizeof(s->xyz));
-		mutex_unlock(&g_sensor_mutex);
+		k_mutex_unlock(&g_sensor_mutex);
 	}
 }
 
@@ -894,7 +955,7 @@ static void check_and_queue_gestures(uint32_t *event)
 				.sensor_num = MOTION_SENSE_ACTIVITY_SENSOR_ID,
 			};
 
-			mutex_lock(sensor->mutex);
+			k_mutex_lock(sensor->mutex, K_FOREVER);
 			if (motion_orientation_changed(sensor) &&
 			    (*motion_orientation_ptr(sensor) !=
 			     MOTIONSENSE_ORIENTATION_UNKNOWN)) {
@@ -915,7 +976,7 @@ static void check_and_queue_gestures(uint32_t *event)
 						mode[vector.activity_data.state]);
 				}
 			}
-			mutex_unlock(sensor->mutex);
+			k_mutex_unlock(sensor->mutex);
 		}
 	}
 }
@@ -1333,7 +1394,7 @@ host_cmd_motion_sense(struct ec_host_cmd_handler_args *args)
 		out->dump.sensor_count = ALL_MOTION_SENSORS;
 		args->output_buf_size = sizeof(out->dump);
 		reported = min(ALL_MOTION_SENSORS, in->dump.max_sensor_count);
-		mutex_lock(&g_sensor_mutex);
+		k_mutex_lock(&g_sensor_mutex, K_FOREVER);
 		for (i = 0; i < reported; i++) {
 			out->dump.sensor[i].flags =
 				MOTIONSENSE_SENSOR_FLAG_PRESENT;
@@ -1346,7 +1407,7 @@ host_cmd_motion_sense(struct ec_host_cmd_handler_args *args)
 				       3 * sizeof(int16_t));
 			}
 		}
-		mutex_unlock(&g_sensor_mutex);
+		k_mutex_unlock(&g_sensor_mutex);
 		args->output_buf_size +=
 			reported *
 			sizeof(struct ec_response_motion_sensor_data);
@@ -1364,9 +1425,9 @@ host_cmd_motion_sense(struct ec_host_cmd_handler_args *args)
 
 		out->data.flags = 0;
 
-		mutex_lock(&g_sensor_mutex);
+		k_mutex_lock(&g_sensor_mutex, K_FOREVER);
 		ec_motion_sensor_fill_values(&out->data, sensor->xyz);
-		mutex_unlock(&g_sensor_mutex);
+		k_mutex_unlock(&g_sensor_mutex);
 
 		args->output_buf_size = sizeof(out->data);
 		break;
@@ -1667,6 +1728,8 @@ host_cmd_motion_sense(struct ec_host_cmd_handler_args *args)
 		while (mask && ret == EC_HOST_CMD_SUCCESS) {
 			i = get_next_bit(&mask);
 			sensor = &motion_sensors[i];
+			if (!sensor->drv->list_activities)
+				continue;
 			ret = sensor->drv->list_activities(sensor, &enabled,
 							   &disabled);
 			if (ret == EC_RES_SUCCESS) {
@@ -1696,6 +1759,9 @@ host_cmd_motion_sense(struct ec_host_cmd_handler_args *args)
 		while (mask && ret == EC_HOST_CMD_SUCCESS) {
 			i = get_next_bit(&mask);
 			sensor = &motion_sensors[i];
+			if (!sensor->drv->list_activities ||
+			    !sensor->drv->manage_activity)
+				continue;
 			sensor->drv->list_activities(sensor, &enabled,
 						     &disabled);
 			if ((1 << in->set_activity.activity) &

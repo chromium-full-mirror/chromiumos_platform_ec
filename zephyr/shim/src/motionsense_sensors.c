@@ -246,11 +246,10 @@ DT_FOREACH_STATUS_OKAY(cros_ec_motionsense_bodydetect,
 /* Construct an entry iff the alternate_for property exists. */
 #define MK_SENSOR_ALT_ENTRY(inst, s_compat, s_chip, s_type, s_drv, s_min_freq, \
 			    s_max_freq)                                        \
-	COND_CODE_1(DT_NODE_HAS_PROP(DT_INST(inst, s_compat), alternate_for),  \
-		    (DO_MK_SENSOR_ENTRY(DT_INST(inst, s_compat), s_chip,       \
-					s_type, s_drv, s_min_freq,             \
-					s_max_freq)),                          \
-		    ())
+	IF_ENABLED(DT_NODE_HAS_PROP(DT_INST(inst, s_compat), alternate_for),   \
+		   (DO_MK_SENSOR_ENTRY(DT_INST(inst, s_compat), s_chip,        \
+				       s_type, s_drv, s_min_freq,              \
+				       s_max_freq)))
 
 #undef CREATE_SENSOR_DATA
 /*
@@ -383,6 +382,10 @@ BUILD_ASSERT(ARRAY_SIZE(motion_als_sensors) == ALS_COUNT);
 #define SENSOR_GPIO_ENABLE_INTERRUPT(i, id) \
 	gpio_enable_dt_interrupt(           \
 		GPIO_INT_FROM_NODE(DT_PHANDLE_BY_IDX(id, sensor_irqs, i)));
+#define SENSOR_GPIO_DISABLE_INTERRUPT(i, id) \
+	gpio_disable_dt_interrupt(           \
+		GPIO_INT_FROM_NODE(DT_PHANDLE_BY_IDX(id, sensor_irqs, i)));
+
 static void sensor_enable_irqs(void)
 {
 	if (motion_sensor_count == 0) {
@@ -398,7 +401,32 @@ static void sensor_enable_irqs(void)
 	LISTIFY(DT_PROP_LEN(SENSOR_INFO_NODE, sensor_irqs),
 		SENSOR_GPIO_ENABLE_INTERRUPT, (), SENSOR_INFO_NODE)
 }
-DECLARE_HOOK(HOOK_INIT, sensor_enable_irqs, HOOK_PRIO_DEFAULT);
+
+static void sensor_init_irqs(void)
+{
+	if (IS_ENABLED(CONFIG_SENSOR_BUS_AP_OFF_ONLY) &&
+	    chipset_in_state(SENSOR_ACTIVE_S0_S3)) {
+		return;
+	}
+
+	sensor_enable_irqs();
+}
+DECLARE_HOOK(HOOK_INIT, sensor_init_irqs, HOOK_PRIO_DEFAULT);
+
+#ifdef CONFIG_SENSOR_BUS_AP_OFF_ONLY
+static void sensor_disable_irqs(void)
+{
+	if (motion_sensor_count == 0) {
+		return;
+	}
+
+	LISTIFY(DT_PROP_LEN(SENSOR_INFO_NODE, sensor_irqs),
+		SENSOR_GPIO_DISABLE_INTERRUPT, (), SENSOR_INFO_NODE)
+}
+DECLARE_HOOK(HOOK_CHIPSET_STARTUP, sensor_disable_irqs, HOOK_PRIO_FIRST);
+DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN_COMPLETE, sensor_enable_irqs,
+	     HOOK_PRIO_DEFAULT);
+#endif /* CONFIG_SENSOR_BUS_AP_OFF_ONLY */
 #endif
 
 /* Handle the alternative motion sensors */
@@ -415,10 +443,10 @@ DECLARE_HOOK(HOOK_INIT, sensor_enable_irqs, HOOK_PRIO_DEFAULT);
 		}                                                            \
 	} while (0)
 
-#define ALT_SENSOR_CHECK_SSFC_ID(id)                                          \
-	COND_CODE_1(UTIL_AND(DT_NODE_HAS_PROP(id, alternate_for),             \
-			     DT_NODE_HAS_PROP(id, alternate_ssfc_indicator)), \
-		    (CHECK_SSFC_AND_ENABLE_ALT_SENSOR(id);), ())
+#define ALT_SENSOR_CHECK_SSFC_ID(id)                                         \
+	IF_ENABLED(UTIL_AND(DT_NODE_HAS_PROP(id, alternate_for),             \
+			    DT_NODE_HAS_PROP(id, alternate_ssfc_indicator)), \
+		   (CHECK_SSFC_AND_ENABLE_ALT_SENSOR(id);))
 
 #define CHECK_UFSC_AND_ENABLE_ALT_SENSOR(id)                                 \
 	do {                                                                 \
@@ -433,10 +461,10 @@ DECLARE_HOOK(HOOK_INIT, sensor_enable_irqs, HOOK_PRIO_DEFAULT);
 		}                                                            \
 	} while (0)
 
-#define ALT_SENSOR_CHECK_UFSC_ID(id)                                          \
-	COND_CODE_1(UTIL_AND(DT_NODE_HAS_PROP(id, alternate_for),             \
-			     DT_NODE_HAS_PROP(id, alternate_ufsc_indicator)), \
-		    (CHECK_UFSC_AND_ENABLE_ALT_SENSOR(id);), ())
+#define ALT_SENSOR_CHECK_UFSC_ID(id)                                         \
+	IF_ENABLED(UTIL_AND(DT_NODE_HAS_PROP(id, alternate_for),             \
+			    DT_NODE_HAS_PROP(id, alternate_ufsc_indicator)), \
+		   (CHECK_UFSC_AND_ENABLE_ALT_SENSOR(id);))
 
 #if DT_NODE_EXISTS(SENSOR_ALT_NODE)
 

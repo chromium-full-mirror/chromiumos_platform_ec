@@ -8,7 +8,6 @@
  * and the new (i.e. usb_sm_*) USB-C PD stacks.
  */
 
-#include "atomic.h"
 #include "charge_manager.h"
 #include "charge_state.h"
 #include "chipset.h"
@@ -35,6 +34,9 @@
 #include "usbc_ocp.h"
 #include "usbc_ppc.h"
 #include "util.h"
+
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 
 #ifdef CONFIG_COMMON_RUNTIME
 #define CPRINTS(format, args...) cprints(CC_USBPD, format, ##args)
@@ -170,7 +172,7 @@ __overridable int pd_board_check_request(uint32_t rdo, int pdo_cnt)
 
 int pd_get_source_pdo(const uint32_t **src_pdo_p, const int port)
 {
-#if defined(CONFIG_USB_PD_TCPMV2) && defined(CONFIG_USB_PE_SM)
+#if defined(CONFIG_USB_PD_TCPMV2)
 	const uint32_t *src_pdo;
 	const int pdo_cnt = dpm_get_source_pdo(&src_pdo, port);
 #else
@@ -577,21 +579,17 @@ static void gpio_discharge_vbus(int port, int enable)
 
 test_mockable void pd_set_vbus_discharge(int port, int enable)
 {
-	static mutex_t discharge_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
-#ifdef CONFIG_ZEPHYR
+	static struct k_mutex discharge_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
 	static bool inited[CONFIG_USB_PD_PORT_MAX_COUNT];
-#endif
 
 	if (port >= board_get_usb_pd_port_count())
 		return;
 
-#ifdef CONFIG_ZEPHYR
 	if (!inited[port]) {
 		(void)k_mutex_init(&discharge_lock[port]);
 		inited[port] = true;
 	}
-#endif
-	mutex_lock(&discharge_lock[port]);
+	k_mutex_lock(&discharge_lock[port], K_FOREVER);
 	enable &= !board_vbus_source_enabled(port);
 
 	if (get_usb_pd_discharge() == USB_PD_DISCHARGE_GPIO) {
@@ -606,7 +604,7 @@ test_mockable void pd_set_vbus_discharge(int port, int enable)
 #endif
 	}
 
-	mutex_unlock(&discharge_lock[port]);
+	k_mutex_unlock(&discharge_lock[port]);
 }
 #endif /* CONFIG_USB_PD_DISCHARGE */
 
@@ -713,25 +711,25 @@ void tcpc_dump_registers(int port, const struct tcpc_reg_dump_map *reg,
 	}
 }
 
-static int command_tcpc_dump(int argc, const char **argv)
+static int command_tcpc_dump(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
 	int port;
-
-	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
 
 	port = atoi(argv[1]);
 	if ((port < 0) || (port >= board_get_usb_pd_port_count())) {
 		CPRINTS("%s(%d) Invalid port!", __func__, port);
-		return EC_ERROR_INVAL;
+		return -EINVAL;
 	}
 	/* Dump TCPC registers. */
 	tcpm_dump_registers(port);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(tcpci_dump, command_tcpc_dump, "<Type-C port>",
-			"dump the TCPC regs");
+SHELL_CMD_ARG_REGISTER(tcpci_dump, NULL,
+		       "dump the TCPC regs\n"
+		       "Usage: tcpci_dump <Type-C port>",
+		       command_tcpc_dump, 2, 0);
 #endif /* defined(CONFIG_CMD_TCPC_DUMP) */
 
 void pd_srccaps_dump(int port)
@@ -802,28 +800,15 @@ void pd_srccaps_dump(int port)
 	}
 }
 
-int pd_broadcast_alert_msg(uint32_t ado)
-{
-#if defined(CONFIG_USB_PD_TCPMV2) && defined(CONFIG_USB_PE_SM) && \
-	!defined(CONFIG_USB_VPD) && !defined(CONFIG_USB_CTVPD)
-	int ret = EC_SUCCESS;
-
-	for (int i = 0; i < CONFIG_USB_PD_PORT_MAX_COUNT; i++) {
-		if (pd_send_alert_msg(i, ado) != EC_SUCCESS)
-			ret = EC_ERROR_BUSY;
-	}
-
-	return ret;
-#else
-	return EC_ERROR_INVALID_CONFIG;
-#endif
-}
-
 int pd_send_alert_msg(int port, uint32_t ado)
 {
-#if defined(CONFIG_USB_PD_TCPMV2) && defined(CONFIG_USB_PE_SM) && \
-	!defined(CONFIG_USB_VPD) && !defined(CONFIG_USB_CTVPD)
+#if defined(CONFIG_USB_PD_TCPMV2) && !defined(CONFIG_USB_VPD) && \
+	!defined(CONFIG_USB_CTVPD)
 	struct rmdo partner_rmdo;
+	int rv;
+
+	if (!pd_is_connected(port))
+		return EC_ERROR_UNAVAILABLE;
 
 	/*
 	 * The Alert Data Object (ADO) definition changed between USB PD
@@ -840,8 +825,9 @@ int pd_send_alert_msg(int port, uint32_t ado)
 	if (!ado)
 		return EC_ERROR_INVAL;
 
-	if (pe_set_ado(port, ado) != EC_SUCCESS)
-		return EC_ERROR_BUSY;
+	rv = pe_set_ado(port, ado);
+	if (rv != EC_SUCCESS)
+		return rv;
 
 	pd_dpm_request(port, DPM_REQUEST_SEND_ALERT);
 	return EC_SUCCESS;

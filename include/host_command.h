@@ -18,7 +18,7 @@
 #include <zephyr/mgmt/ec_host_cmd/ec_host_cmd.h>
 #define DECLARE_HOST_COMMAND(id, handler, ver) \
 	EC_HOST_CMD_HANDLER_UNBOUND(id, (ec_host_cmd_handler_cb)handler, ver)
-#elif defined(CONFIG_PLATFORM_EC_HOSTCMD) || !defined(CONFIG_ZEPHYR)
+#elif defined(CONFIG_PLATFORM_EC_HOSTCMD)
 #include "host_command_legacy.h"
 #else
 #include "host_command_stub.h"
@@ -136,7 +136,8 @@ struct host_cmd_handler_args {
 
 typedef uint64_t host_event_t;
 #define HOST_EVENT_CPRINTS(str, e) CPRINTS("%s 0x%016" PRIx64, str, e)
-#define HOST_EVENT_CCPRINTF(str, e) ccprintf("%s 0x%016" PRIx64 "\n", str, e)
+#define HOST_EVENT_CCPRINTF(sh, str, e) \
+	shell_print(sh, "%s 0x%016" PRIx64 "", str, e)
 
 /**
  * Initialize Host Command
@@ -232,7 +233,7 @@ void host_command_received(struct host_cmd_handler_args *args);
  */
 int host_request_expected_size(const struct ec_host_request *r);
 
-#if defined(CONFIG_ZEPHYR)
+#ifndef HOST_TOOLS_BUILD
 #include "zephyr_host_command.h"
 #endif
 

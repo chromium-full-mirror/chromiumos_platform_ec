@@ -13,38 +13,10 @@
 #include "ec_commands.h"
 #include "host_command.h"
 
-/*
- * If compiling with Zephyr, include the BATTERY_LEVEL_ definitions that are
- * shared with device tree
- */
-#ifdef CONFIG_ZEPHYR
-
+/* Include the BATTERY_LEVEL_ definitions that are shared with device tree */
+#ifndef HOST_TOOLS_BUILD
 #include "dt-bindings/battery.h"
-
-#else /* !CONFIG_ZEPHYR */
-
-/* Stop charge when charging and battery level >= this percentage */
-#define BATTERY_LEVEL_FULL 100
-
-/*
- * Send battery-low host event when discharging and battery level <= this level
- */
-#define BATTERY_LEVEL_LOW 10
-
-/*
- * Send battery-critical host event when discharging and battery level <= this
- * level.
- */
-#define BATTERY_LEVEL_CRITICAL 5
-
-/*
- * Shut down main processor and/or hibernate EC when discharging and battery
- * level < this level. Setting this too low makes the battery discharge too
- * deeply, which isn't good for the battery health.
- */
-#define BATTERY_LEVEL_SHUTDOWN 3
-
-#endif /* CONFIG_ZEPHYR */
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -489,6 +461,16 @@ int battery_bq4050_imbalance_mv(void);
 int board_cut_off_battery(void);
 
 /**
+ * Check if the battery cutoff has actually completed.
+ *
+ * Default implementation returns true (no re-send). Boards can override
+ * this to implement custom cutoff success detection.
+ *
+ * @return true if cutoff is complete, false to re-send cutoff command.
+ */
+__override_proto bool board_battery_cutoff_succeeded(void);
+
+/**
  * Return if the battery start cut off.
  */
 int battery_cutoff_in_progress(void);
@@ -497,6 +479,24 @@ int battery_cutoff_in_progress(void);
  * Return if the battery has been cut off.
  */
 int battery_is_cut_off(void);
+
+/**
+ * Check if the battery is present, responsive, and not cut off or cutting off.
+ *
+ * Uses the cached battery parameters so callers do not trigger blocking I2C
+ * reads on boards with custom battery-present detection, and verifies that
+ * battery cutoff is neither active nor in progress.
+ *
+ * @return true if a responsive, non-cut-off battery is present.
+ */
+#ifdef CONFIG_BATTERY
+bool battery_is_ready(void);
+#else
+test_mockable_static_inline bool battery_is_ready(void)
+{
+	return false;
+}
+#endif
 
 /**
  * Read battery vendor parameter.

@@ -19,7 +19,6 @@
 #include "keyboard_config.h"
 #include "keyboard_protocol.h"
 #include "keyboard_scan.h"
-#include "lightbar.h"
 #include "lpc.h"
 #include "power_button.h"
 #include "queue.h"
@@ -280,7 +279,7 @@ static void i8042_send_to_host(int len, const uint8_t *bytes, uint8_t chan,
 	struct data_byte data;
 
 	/* Enqueue output data if there's space */
-	mutex_lock(&to_host_mutex);
+	k_mutex_lock(&to_host_mutex, K_FOREVER);
 
 	if (is_typematic && !typematic_len) {
 		for (i = 0; i < len; i++)
@@ -310,7 +309,7 @@ static void i8042_send_to_host(int len, const uint8_t *bytes, uint8_t chan,
 			}
 		}
 	}
-	mutex_unlock(&to_host_mutex);
+	k_mutex_unlock(&to_host_mutex);
 
 	/* Wake up the task to move from queue to host */
 	task_wake(TASK_ID_KEYPROTO);
@@ -427,11 +426,11 @@ test_export_static void reset_rate_and_delay(void)
 void keyboard_clear_buffer(void)
 {
 	CPRINTS("KB Clear Buffer");
-	mutex_lock(&to_host_mutex);
+	k_mutex_lock(&to_host_mutex, K_FOREVER);
 	kblog_put('x', queue_count(&to_host));
 	queue_init(&to_host);
 	queue_init(&to_host_cmd);
-	mutex_unlock(&to_host_mutex);
+	k_mutex_unlock(&to_host_mutex);
 	lpc_keyboard_clear_buffer();
 }
 
@@ -1152,9 +1151,9 @@ static int command_keyboard_log(int argc, const char **argv)
 
 	if (i) {
 		if (!kblog_buf) {
-			int rv = SHARED_MEM_ACQUIRE_CHECK(sizeof(*kblog_buf) *
-								  MAX_KBLOG,
-							  (char **)&kblog_buf);
+			int rv = shared_mem_acquire(sizeof(*kblog_buf) *
+							    MAX_KBLOG,
+						    (char **)&kblog_buf);
 			if (rv != EC_SUCCESS)
 				kblog_buf = NULL;
 			kblog_len = 0;
@@ -1226,20 +1225,6 @@ static int command_8042_internal(int argc, const char **argv)
 
 	return EC_SUCCESS;
 }
-
-/* Zephyr only provides these as subcommands*/
-#ifndef CONFIG_ZEPHYR
-DECLARE_CONSOLE_COMMAND(typematic, command_typematic, "[first] [inter]",
-			"Get/set typematic delays");
-DECLARE_CONSOLE_COMMAND(codeset, command_codeset, "[set]",
-			"Get/set keyboard codeset");
-DECLARE_CONSOLE_COMMAND(ctrlram, command_controller_ram, "index [value]",
-			"Get/set keyboard controller RAM");
-DECLARE_CONSOLE_COMMAND(kblog, command_keyboard_log, "[on | off]",
-			"Print or toggle keyboard event log");
-DECLARE_CONSOLE_COMMAND(kbd, command_keyboard, "[on | off]",
-			"Print or toggle keyboard info");
-#endif
 
 static int command_8042(int argc, const char **argv)
 {

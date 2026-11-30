@@ -14,14 +14,11 @@
 #include "hooks.h"
 #include "host_command.h"
 #include "temp_sensor.h"
+#include "temp_sensor/temp_sensor.h"
 #include "thermal.h"
 #include "throttle_ap.h"
 #include "timer.h"
 #include "util.h"
-
-#ifdef CONFIG_ZEPHYR
-#include "temp_sensor/temp_sensor.h"
-#endif
 
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_THERMAL, outstr)
@@ -53,12 +50,6 @@ BUILD_ASSERT(EC_TEMP_THRESH_COUNT == 3);
 /* Keep track of which thresholds have triggered */
 static cond_t cond_hot[EC_TEMP_THRESH_COUNT];
 
-/* thermal sensor read delay */
-#if defined(CONFIG_TEMP_SENSOR_POWER) && \
-	defined(CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS)
-static int first_read_delay = CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS;
-#endif
-
 static void thermal_control(void)
 {
 	int i, j, t, rv;
@@ -74,15 +65,6 @@ static void thermal_control(void)
 #else
 	int temp[TEMP_SENSOR_COUNT];
 #endif
-#endif
-
-	/* add delay to ensure thermal sensor is ready when EC boot */
-#if defined(CONFIG_TEMP_SENSOR_POWER) && \
-	defined(CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS)
-	if (first_read_delay != 0) {
-		crec_msleep(first_read_delay);
-		first_read_delay = 0;
-	}
 #endif
 
 	/* Get ready to count things */

@@ -28,6 +28,8 @@ FAKE_VOID_FUNC(chipset_startup_hook);
 DECLARE_HOOK(HOOK_CHIPSET_STARTUP, chipset_startup_hook, HOOK_PRIO_DEFAULT);
 FAKE_VOID_FUNC(chipset_resume_hook);
 DECLARE_HOOK(HOOK_CHIPSET_RESUME, chipset_resume_hook, HOOK_PRIO_DEFAULT);
+FAKE_VOID_FUNC(chipset_suspend_hook);
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, chipset_suspend_hook, HOOK_PRIO_DEFAULT);
 FAKE_VALUE_FUNC(int, system_jumped_late);
 FAKE_VALUE_FUNC(int, system_can_boot_ap);
 
@@ -102,6 +104,30 @@ static void power_seq_teardown(void *f)
 	zassert_ok(gpio_remove_callback_dt(GPIO_DT_FROM_NODELABEL(en_pp4200_s5),
 					   &pp4200_callback));
 }
+
+ZTEST(power_seq, test_pp4200_pg_timeout)
+{
+	const struct gpio_dt_spec *pg_pp4200_s5_od =
+		GPIO_DT_FROM_NODELABEL(pg_pp4200_s5_od);
+
+	zassert_ok(gpio_remove_callback_dt(GPIO_DT_FROM_NODELABEL(en_pp4200_s5),
+					   &pp4200_callback));
+	gpio_emul_input_set(pg_pp4200_s5_od->port, pg_pp4200_s5_od->pin, 0);
+	power_signal_interrupt(GPIO_PG_PP4200_S5_OD);
+
+	chipset_power_on();
+	task_wake(TASK_ID_CHIPSET);
+	k_sleep(K_MSEC(300));
+
+	zassert_ok(gpio_add_callback_dt(GPIO_DT_FROM_NODELABEL(en_pp4200_s5),
+					&pp4200_callback));
+	zassert_equal(power_get_state(), POWER_G3);
+	zassert_equal(chipset_pre_init_hook_fake.call_count, 0);
+	zassert_equal(0, gpio_pin_get_dt(GPIO_DT_FROM_NODELABEL(en_pp4200_s5)));
+
+	gpio_emul_input_set(pg_pp4200_s5_od->port, pg_pp4200_s5_od->pin, 1);
+	power_signal_interrupt(GPIO_PG_PP4200_S5_OD);
+}
 #else
 static void *power_seq_setup(void)
 {
@@ -119,13 +145,14 @@ static void power_seq_before(void *f)
 	set_test_runner_tid();
 
 	/* Start from G3 */
-	power_set_state(POWER_G3);
 	set_signal_state(POWER_G3);
+	power_set_state(POWER_G3);
 	k_sleep(K_SECONDS(POWER_OFF_DELAY_SEC));
 
 	RESET_FAKE(chipset_pre_init_hook);
 	RESET_FAKE(chipset_startup_hook);
 	RESET_FAKE(chipset_resume_hook);
+	RESET_FAKE(chipset_suspend_hook);
 	RESET_FAKE(system_jumped_late);
 	RESET_FAKE(system_can_boot_ap);
 	system_can_boot_ap_fake.return_val = 1;
@@ -138,6 +165,19 @@ ZTEST(power_seq, test_power_state_machine)
 	/* G3 -> S3 */
 	power_set_state(POWER_G3);
 	set_signal_state(POWER_S3);
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_POWERSEQ_MTK_FW_SUSPEND)) {
+		/* Stay in S0 across wakes until AP releases AP_IN_SLEEP_L */
+		zassert_equal(power_get_state(), POWER_S0);
+		task_wake(TASK_ID_CHIPSET);
+		k_sleep(K_SECONDS(1));
+		zassert_equal(power_get_state(), POWER_S0);
+		zassert_equal(chipset_suspend_hook_fake.call_count, 0);
+
+		set_signal_state(POWER_S0);
+		zassert_equal(power_get_state(), POWER_S0);
+		set_signal_state(POWER_S3);
+		zassert_equal(chipset_suspend_hook_fake.call_count, 1);
+	}
 	zassert_equal(power_get_state(), POWER_S3);
 
 	/* S3 -> S0 */
@@ -151,6 +191,21 @@ ZTEST(power_seq, test_power_state_machine)
 	zassert_equal(power_get_state(), POWER_S5);
 	k_sleep(K_SECONDS(S5_INACTIVE_SEC));
 	zassert_equal(power_get_state(), POWER_G3);
+}
+
+/* Verify chipset_power_on() in S0 does not arm is_exiting_off */
+ZTEST(power_seq, test_chipset_power_on_in_s0)
+{
+	set_signal_state(POWER_S0);
+	zassert_equal(power_get_state(), POWER_S0);
+
+	chipset_power_on();
+	set_signal_state(POWER_S3);
+	zassert_equal(power_get_state(), POWER_S3);
+	zassert_equal(chipset_suspend_hook_fake.call_count, 1);
+
+	set_signal_state(POWER_G3);
+	zassert_equal(power_get_state(), POWER_S5);
 }
 
 /* Verify power btn short press can boot the device */
@@ -382,6 +437,7 @@ ZTEST(power_seq, test_chipset_reset_in_s3)
 		gpio_get_dt_spec(GPIO_AP_EC_SYSRST_ODL);
 
 	/* Boot AP */
+	set_signal_state(POWER_S0);
 	set_signal_state(POWER_S3);
 	zassert_equal(power_get_state(), POWER_S3);
 	RESET_FAKE(chipset_resume_hook);

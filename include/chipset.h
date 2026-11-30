@@ -140,8 +140,19 @@ int chipset_is_offmode_charging_wake(void);
 #else /* !CONFIG_AP_POWER_CONTROL */
 
 #if defined(CONFIG_TEST_DISABLE_INLINE_CHIPSET_IN_STATE) || \
-	defined(CONFIG_SOC_FAMILY_INTEL_ISH)
+	defined(CONFIG_PLATFORM_EC_CUSTOM_CHIPSET_IN_STATE)
 int chipset_in_state(int state_mask);
+
+#elif defined(CONFIG_PLATFORM_EC_CHIPSET_STATE_ALWAYS_ON)
+
+/*
+ * When running on a companion processor without AP power control, assume the
+ * chipset is always on.
+ */
+static inline int chipset_in_state(int state_mask)
+{
+	return state_mask & CHIPSET_STATE_ON;
+}
 
 #else
 
@@ -165,10 +176,16 @@ static inline int chipset_in_or_transitioning_to_state(int state_mask)
 static inline void chipset_exit_hard_off(void)
 {
 }
+
+#ifdef CONFIG_AP_THROTTLE
+void chipset_throttle_cpu(int throttle);
+#else
 static inline void chipset_throttle_cpu(int throttle)
 {
 	(void)throttle;
 }
+#endif
+
 static inline void chipset_force_shutdown(enum chipset_shutdown_reason reason)
 {
 	(void)reason;

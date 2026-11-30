@@ -12,17 +12,15 @@
 #include "../adc.dtsi"
 #include "../common.dtsi"
 #include "../psl.dtsi"
-#include <pic/overlay.dtsi>
+#include "lightbar.dtsi"
 
 /* pic project DTS includes */
 
 #include "gpios.dtsi"
 #include "fan.dtsi"
 #include "i2c.dtsi"
-#include "keyboard.dtsi"
 #include "temp_sensors.dtsi"
 #include "battery.dtsi"
-#include "led.dtsi"
 
 /* pic overrides follow... */
 
@@ -41,16 +39,6 @@
 	};
 
 	gpio-interrupts {
-		int_extpower_a: extpower_a {
-			irq-pin = <&gpio_smb2360_a_chg_led_pg_odl>;
-			flags = <GPIO_INT_EDGE_BOTH>;
-			handler = "extpower_interrupt";
-		};
-		int_extpower_b: extpower_b {
-			irq-pin = <&gpio_smb2360_b_chg_led_pg_odl>;
-			flags = <GPIO_INT_EDGE_BOTH>;
-			handler = "extpower_interrupt";
-		};
 		int_gpio_pgood_acok_odl: gpio_pgood_acok_odl {
 			irq-pin = <&gpio_pgood_acok_odl>;
 			flags = <GPIO_INT_EDGE_BOTH>;
@@ -86,7 +74,7 @@
 	uart4_dev0: uart4_dev0 {
 		status = "okay";
 		chain-length = <8>;
-		reset-delay = <200>;
+		reset-delay = <280>;
 		bits-per-symbol = <5>;
 		one-symbol = <BINARY(1,1,1,0,0)>;
 		zero-symbol = <BINARY(1,0,0,0,0)>;

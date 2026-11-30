@@ -371,7 +371,6 @@ DECLARE_HOOK(HOOK_AC_CHANGE, power_ac_changed, HOOK_PRIO_DEFAULT);
 /* 1 if the system is currently in the off-mode charging heartbeat state. */
 static char heartbeat_mode;
 
-#ifdef CONFIG_ZEPHYR
 static void qcom_rtc_set_host_event(void)
 {
 	host_set_single_event(EC_HOST_EVENT_RTC);
@@ -389,7 +388,6 @@ void rtc_callback(const struct device *dev)
 		task_wake(TASK_ID_CHIPSET);
 	}
 }
-#endif
 
 static enum ec_host_cmd_status
 host_command_offmode_charing_active(struct ec_host_cmd_handler_args *args)
@@ -465,7 +463,7 @@ static int wait_switchcap_power_good(int enable)
 	poll_deadline.val += SWITCHCAP_PG_CHECK_TIMEOUT;
 	while (enable != board_is_switchcap_power_good() &&
 	       get_time().val < poll_deadline.val) {
-		crec_usleep(SWITCHCAP_PG_CHECK_WAIT);
+		k_usleep(SWITCHCAP_PG_CHECK_WAIT);
 	}
 
 	/*
@@ -493,7 +491,7 @@ static void wait_switchcap_power_reset(void)
 	poll_deadline.val += SWITCHCAP_RESET_TIMEOUT;
 	while (!board_is_switchcap_power_reset() &&
 	       get_time().val < poll_deadline.val) {
-		crec_usleep(SWITCHCAP_RESET_CHECK_WAIT);
+		k_usleep(SWITCHCAP_RESET_CHECK_WAIT);
 	}
 
 	if (board_is_switchcap_power_reset()) {
@@ -548,7 +546,7 @@ static int wait_pmic_pwron(int enable, unsigned int timeout)
 	poll_deadline.val += timeout;
 	while (enable != is_pmic_pwron() &&
 	       get_time().val < poll_deadline.val) {
-		crec_usleep(PMIC_POWER_AP_WAIT);
+		k_usleep(PMIC_POWER_AP_WAIT);
 	}
 
 	/* Check the timeout case */
@@ -703,7 +701,7 @@ static int set_system_power(int enable)
 		/* Ensure POWER_GOOD drop to low if it is a forced shutdown */
 		ret |= wait_pmic_pwron(0, FORCE_OFF_RESPONSE_TIMEOUT);
 	}
-	crec_usleep(SYSTEM_POWER_ON_DELAY);
+	k_usleep(SYSTEM_POWER_ON_DELAY);
 
 	return ret;
 }
@@ -881,7 +879,7 @@ static void power_off_seq(uint8_t shutdown_event)
 		} else {
 			/* Do a graceful way to shutdown PMIC/AP first */
 			set_pmic_pwron(0, shutdown_event);
-			crec_usleep(PMIC_POWER_OFF_DELAY);
+			k_usleep(PMIC_POWER_OFF_DELAY);
 		}
 	}
 
@@ -1173,7 +1171,7 @@ static int warm_reset_seq(void)
 	 */
 
 	gpio_set_level(GPIO_PMIC_RESIN, 1);
-	crec_usleep(PMIC_RESIN_PULSE_LENGTH);
+	k_usleep(PMIC_RESIN_PULSE_LENGTH);
 	gpio_set_level(GPIO_PMIC_RESIN, 0);
 
 	/* Check that the PMIC asserts PON_RESET_N*/
@@ -1491,29 +1489,6 @@ test_mockable enum power_state power_handle_state(enum power_state state)
 	return state;
 }
 
-/*****************************************************************************/
-/* Console debug command */
-
-static const char *power_req_name[POWER_REQ_COUNT] = {
-	"none",
-	"off",
-	"on",
-};
-
-/* Power states that we can report */
-enum power_state_t {
-	PSTATE_UNKNOWN,
-	PSTATE_OFF,
-	PSTATE_ON,
-	PSTATE_COUNT,
-};
-
-static const char *const state_name[] = {
-	"unknown",
-	"off",
-	"on",
-};
-
 #ifdef CONFIG_HOSTCMD_AP_RESET_SCHEDULED
 static void ap_reset_deferred(void)
 {
@@ -1546,31 +1521,3 @@ host_command_apreset_scheduled(struct host_cmd_handler_args *args)
 DECLARE_HOST_COMMAND(EC_CMD_AP_RESET_SCHEDULED, host_command_apreset_scheduled,
 		     EC_VER_MASK(0));
 #endif
-
-test_mockable_static int command_power(int argc, const char **argv)
-{
-	int v;
-
-	if (argc < 2) {
-		enum power_state_t state;
-
-		state = PSTATE_UNKNOWN;
-		if (chipset_in_state(CHIPSET_STATE_ANY_OFF))
-			state = PSTATE_OFF;
-		if (chipset_in_state(CHIPSET_STATE_ON))
-			state = PSTATE_ON;
-		ccprintf("%s\n", state_name[state]);
-
-		return EC_SUCCESS;
-	}
-
-	if (!parse_bool(argv[1], &v))
-		return EC_ERROR_PARAM1;
-
-	power_request = v ? POWER_REQ_ON : POWER_REQ_OFF;
-	ccprintf("Requesting power %s\n", power_req_name[power_request]);
-	task_wake(TASK_ID_CHIPSET);
-
-	return EC_SUCCESS;
-}
-DECLARE_CONSOLE_COMMAND(power, command_power, "on/off", "Turn AP power on/off");

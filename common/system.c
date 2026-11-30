@@ -13,7 +13,6 @@
 #include "console.h"
 #include "cpu.h"
 #include "cros_board_info.h"
-#include "dma.h"
 #include "extpower.h"
 #include "flash.h"
 #include "gpio.h"
@@ -30,6 +29,7 @@
 #endif
 #include "cros_version.h"
 #include "panic.h"
+#include "printf.h"
 #include "sysjump.h"
 #include "system.h"
 #include "system_boot_time.h"
@@ -40,6 +40,12 @@
 #include "usb_pd_tcpm.h"
 #include "util.h"
 #include "watchdog.h"
+
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_REGISTER(system, LOG_LEVEL_INF);
 
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_SYSTEM, outstr)
@@ -121,7 +127,7 @@ static void ap_sku_id_restore_state(void)
 		AP_SKUID_SYSJUMP_TAG, &version, &size);
 
 	if (prev_ap_sku_id && version == AP_SKUID_HOOK_VERSION &&
-	    size == sizeof(prev_ap_sku_id)) {
+	    size == sizeof(ap_sku_id)) {
 		memcpy(&ap_sku_id, prev_ap_sku_id, sizeof(ap_sku_id));
 	}
 }
@@ -288,55 +294,93 @@ void system_clear_reset_flags(uint32_t flags)
 	reset_flags &= ~flags;
 }
 
-static void print_reset_flags(uint32_t flags)
+void stringify_reset_flags(uint32_t flags, char *output_buf, int buf_len)
 {
 	int count = 0;
 	int i;
+	int offset = 0;
 	static const char *const reset_flag_descs[] = {
 #include "reset_flag_desc.inc"
 	};
 
+	if (buf_len <= 0) {
+		return;
+	}
+
 	if (!flags) {
-		CPUTS("unknown");
+		strzcpy(output_buf, "unknown", buf_len);
 		return;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(reset_flag_descs); i++) {
 		if (flags & BIT(i)) {
-			if (count++)
-				CPUTS(" ");
+			if (count++) {
+				strzcpy(&output_buf[offset], " ",
+					buf_len - offset);
+				offset += strlen(&output_buf[offset]);
+			}
 
-			CPRINTF("%s", reset_flag_descs[i]);
+			strzcpy(&output_buf[offset], reset_flag_descs[i],
+				buf_len - offset);
+			offset += strlen(&output_buf[offset]);
+
+			if (offset >= buf_len - 1) {
+				return;
+			}
 		}
 	}
 
 	if (flags >= BIT(i)) {
-		if (count)
-			CPUTS(" ");
+		if (count) {
+			strzcpy(&output_buf[offset], " ", buf_len - offset);
+			offset += strlen(&output_buf[offset]);
+		}
 
-		CPUTS("no-desc");
+		strzcpy(&output_buf[offset], "no-desc", buf_len - offset);
 	}
 }
 
 void system_print_reset_flags(void)
 {
-	print_reset_flags(reset_flags);
+	/*
+	 * Reset flags string is 100 bytes and allocated on the stack.
+	 * On a shipping device this function is only called once during
+	 * init with a shallow call stack.
+	 * The other use is from the sysinfo shell command which is also
+	 * a shallow call stack to this function.
+	 */
+	char reset_flags_string[MAX_RESET_FLAG_STRLEN];
+
+	stringify_reset_flags(reset_flags, reset_flags_string,
+			      MAX_RESET_FLAG_STRLEN);
+	CPRINTF("%s", reset_flags_string);
 }
 
 void system_print_banner(void)
 {
+	uint32_t flags = system_get_reset_flags();
+
 	/* be less verbose if we boot for USB resume to meet spec timings */
-	if (!(system_get_reset_flags() & EC_RESET_FLAG_USB_RESUME)) {
-		CPUTS("\n");
-		if (system_jumped_to_this_image())
-			CPRINTS("UART initialized after sysjump");
-		else
-			CPUTS("\n--- UART initialized after reboot ---\n");
-		CPRINTF("[Image: %s, %s]\n", system_get_image_copy_string(),
-			system_get_build_info());
-		CPUTS("[Reset cause: ");
-		system_print_reset_flags();
-		CPUTS("]\n");
+	if (!(flags & EC_RESET_FLAG_USB_RESUME)) {
+		char temp_str[MAX_RESET_FLAG_STRLEN];
+
+		/* Use LOG_PRINTK so the banner message is sent as is without
+		 * extra formatting at the beginning.  This also ensures the
+		 * banner cannot be disabled by changing the logging level.
+		 */
+		LOG_PRINTK("\n");
+		if (system_jumped_to_this_image()) {
+			snprintf_timestamp_now(temp_str, sizeof(temp_str));
+			LOG_PRINTK("[%s UART initialized after sysjump]\n",
+				   temp_str);
+		} else {
+			LOG_PRINTK("\n--- UART initialized after reboot ---\n");
+		}
+		LOG_PRINTK("[Image: %s, %s]\n", system_get_image_copy_string(),
+			   system_get_build_info());
+
+		stringify_reset_flags(flags, temp_str, MAX_RESET_FLAG_STRLEN);
+		LOG_PRINTK("[Reset cause: %s]\n", temp_str);
 	}
 }
 
@@ -439,68 +483,8 @@ test_mockable void system_disable_jump(void)
 	disable_jump = 1;
 
 #ifdef CONFIG_MPU
-	if (system_is_locked()) {
-#ifndef CONFIG_ZEPHYR
-		int ret;
-		enum ec_image __attribute__((unused)) copy;
-
-		CPRINTS("MPU type: %08x", mpu_get_type());
-		/*
-		 * Protect data RAM from code execution
-		 */
-		ret = mpu_protect_data_ram();
-		if (ret == EC_SUCCESS) {
-			CPRINTS("data RAM locked. Exclusion %p-%p",
-				&__iram_text_start, &__iram_text_end);
-		} else {
-			CPRINTS("Failed to lock data RAM (%d)", ret);
-			return;
-		}
-
-#if defined(CONFIG_EXTERNAL_STORAGE) || !defined(CONFIG_FLASH_PHYSICAL)
-		/*
-		 * Protect code RAM from being overwritten
-		 */
-		ret = mpu_protect_code_ram();
-		if (ret == EC_SUCCESS) {
-			CPRINTS("code RAM locked.");
-		} else {
-			CPRINTS("Failed to lock code RAM (%d)", ret);
-			return;
-		}
-#else
-		/*
-		 * Protect inactive image (ie. RO if running RW, vice versa)
-		 * from code execution.
-		 */
-		switch (system_get_image_copy()) {
-		case EC_IMAGE_RO:
-			ret = mpu_lock_rw_flash();
-			copy = EC_IMAGE_RW;
-			break;
-		case EC_IMAGE_RW:
-			ret = mpu_lock_ro_flash();
-			copy = EC_IMAGE_RO;
-			break;
-		default:
-			copy = EC_IMAGE_UNKNOWN;
-			ret = !EC_SUCCESS;
-		}
-		if (ret == EC_SUCCESS) {
-			CPRINTS("%s image locked", ec_image_to_string(copy));
-		} else {
-			CPRINTS("Failed to lock %s image (%d)",
-				ec_image_to_string(copy), ret);
-			return;
-		}
-#endif /* !CONFIG_EXTERNAL_STORAGE */
-#endif /* !CONFIG_ZEPHYR */
-
-		/* All regions were configured successfully, enable MPU */
-		mpu_enable();
-	} else {
-		CPRINTS("System is unlocked. Skip MPU configuration");
-	}
+	/* All regions were configured successfully, enable MPU */
+	mpu_enable();
 #endif /* CONFIG_MPU */
 }
 
@@ -579,11 +563,15 @@ const char *ec_image_to_string(enum ec_image copy)
 	return image_names[copy < ARRAY_SIZE(image_names) ? copy : 0];
 }
 
-__overridable void board_pulse_entering_rw(void)
+test_export_static void pulse_entering_rw(void)
 {
-	gpio_set_level(GPIO_ENTERING_RW, 1);
-	crec_usleep(MSEC);
-	gpio_set_level(GPIO_ENTERING_RW, 0);
+	const struct gpio_dt_spec *spec = gpio_get_dt_spec(GPIO_ENTERING_RW);
+
+	if (spec != NULL) {
+		gpio_pin_set_dt(spec, 1);
+		k_busy_wait(USEC_PER_MSEC);
+		gpio_pin_set_dt(spec, 0);
+	}
 }
 
 /**
@@ -606,30 +594,12 @@ test_mockable_static void jump_to_image(uintptr_t init_addr)
 	 * drop it again so we don't leak power through the pulldown in the
 	 * Silego.
 	 */
-	board_pulse_entering_rw();
-
-	/*
-	 * Since in EFS2, USB/PD won't be enabled in RO or if it's enabled in
-	 * RO, EC won't jump to RW, pd_prepare_sysjump is not needed. Even if
-	 * PD is enabled because the device is not write protected, EFS2 jumps
-	 * to RW before PD tasks start. So, there is no states to clean up.
-	 *
-	 *  Even if EFS2 is enabled, late sysjump can happen when secdata
-	 *  kernel is missing or a communication error happens. So, we need to
-	 *  check whether PD tasks have started (instead of VBOOT_EFS2, which
-	 *  is static).
-	 */
-	if (IS_ENABLED(CONFIG_USB_PD_ALT_MODE_DFP) && task_start_called())
-		/* Note: must be before i2c module is locked down */
-		pd_prepare_sysjump();
+	pulse_entering_rw();
 
 #ifdef CONFIG_I2C_CONTROLLER
 	/* Prepare I2C module for sysjump */
 	i2c_prepare_sysjump();
 #endif
-
-	/* Flush UART output */
-	cflush();
 
 	/* Fill in preserved data between jumps */
 	jdata->reserved0 = 0;
@@ -639,40 +609,20 @@ test_mockable_static void jump_to_image(uintptr_t init_addr)
 	jdata->jump_tag_total = 0; /* Reset tags */
 	jdata->struct_size = sizeof(struct jump_data);
 
-	/*
-	 * Disable interrupts before running sysjump hooks. This guarantees
-	 * that all teardown hooks (e.g., MPU disabling or peripheral resets)
-	 * execute atomically in a non-preemptible context to prevent race
-	 * conditions during image transition.
-	 *
-	 * Note: HOOK_SYSJUMP handlers run with interrupts disabled and must
-	 * not depend on interrupt-driven driver I/O or kernel sleeps.
-	 */
-	interrupt_disable_all();
-
-	/* Call other hooks; these may add tags
-	 *
-	 * Note: HOOK_SYSJUMP handlers run with interrupts disabled and in a
-	 * non-preemptible context. Handlers MUST NOT:
-	 *   - Sleep or yield thread execution (e.g., k_msleep, crec_msleep,
-	 *     task_wait_event). Use busy-waits (k_busy_wait / udelay) instead.
-	 *   - Perform interrupt-driven driver I/O (e.g., blocking I2C/SPI
-	 *     transactions expecting IRQ completion).
-	 *   - Acquire mutexes or block on synchronization primitives
-	 *     (e.g., mutex_lock, k_mutex_lock, k_sem_take).
-	 *   - Rely on deferred functions or timer interrupts.
-	 */
+	/* Call other hooks; these may add tags */
 	hook_notify(HOOK_SYSJUMP);
+
+	/* Flush UART output */
+	cflush();
+
+	/* Disable interrupts before jump */
+	interrupt_disable_all();
 
 	/* Ensure the next image starts with a fresh watchdog timer */
 	watchdog_reload();
 
 	chip_pre_system_jump();
-
-#ifdef CONFIG_DMA_CROS
-	/* Disable all DMA channels to avoid memory corruption */
-	dma_disable_all();
-#endif /* CONFIG_DMA_CROS */
+	arch_pre_system_jump();
 
 	/* Jump to the reset vector */
 	resetvec = (void (*)(void))init_addr;
@@ -948,6 +898,18 @@ static void init_jump_data(void)
 	jdata = get_jump_data();
 
 	/*
+	 * If a sysjump target resets before init_jump_data() clears
+	 * jdata->magic, stale jump_data remains in RAM when RO boots.
+	 * Discard jump_data if RO booted from a reset (excluding POWER_ON
+	 * and RESET_PIN, which some chip drivers set even on a sysjump).
+	 */
+	if (IS_ENABLED(CONFIG_CROS_EC_RO) &&
+	    (reset_flags & (EC_RESET_FLAG_WATCHDOG | EC_RESET_FLAG_SOFT |
+			    EC_RESET_FLAG_HARD | EC_RESET_FLAG_HIBERNATE))) {
+		goto clear_jump_data;
+	}
+
+	/*
 	 * Check jump data if this is a jump between images.
 	 */
 	if (jdata->magic == JUMP_DATA_MAGIC && jdata->version >= 1) {
@@ -1209,7 +1171,7 @@ static int handle_pending_reboot(struct ec_params_reboot_ec *p)
 			 * Give enough time to apply CC Open and brown out if
 			 * we are running with out a battery.
 			 */
-			crec_msleep(20);
+			k_msleep(20);
 		}
 
 		/* Reset external PD chips. */
@@ -1238,7 +1200,7 @@ static int handle_pending_reboot(struct ec_params_reboot_ec *p)
 		 */
 		if (IS_ENABLED(CONFIG_HIBERNATE)) {
 			CPRINTS("Waiting 1s before hibernating...");
-			crec_msleep(1000);
+			k_msleep(1000);
 			CPRINTS("system hibernating");
 			system_hibernate(hibernate_seconds,
 					 hibernate_microseconds);
@@ -1760,8 +1722,11 @@ DECLARE_CONSOLE_COMMAND(sysrq, command_sysrq, "[key]",
 #ifdef CONFIG_CMD_RESET_FLAGS
 static int command_rflags(int argc, const char **argv)
 {
-	print_reset_flags(chip_read_reset_flags());
-	ccprintf("\n");
+	char reset_flags_string[MAX_RESET_FLAG_STRLEN];
+
+	stringify_reset_flags(chip_read_reset_flags(), reset_flags_string,
+			      MAX_RESET_FLAG_STRLEN);
+	ccprintf("%s\n", reset_flags_string);
 	return EC_SUCCESS;
 }
 DECLARE_CONSOLE_COMMAND(rflags, command_rflags, NULL,
@@ -2165,6 +2130,10 @@ __overridable int board_write_poweron_conf(const uint8_t *poweron_conf)
 #endif /* CONFIG_POWERON_CONF_LEN */
 
 __overridable void chip_pre_system_jump(void)
+{
+}
+
+__overridable void arch_pre_system_jump(void)
 {
 }
 

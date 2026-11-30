@@ -224,7 +224,7 @@ config EMUL_FPC1145
 
 config EMUL_FT98XX
 	bool "FT98XX fingerprint sensor emulator"
-	depends on ZTEST && DT_HAS_FOCALTECH_FT98XX_ENABLED && ARCH_POSIX
+	depends on ZTEST && DT_HAS_FOCALTECH_FT9849_ENABLED && ARCH_POSIX
 	default y
 	help
 	  This option enables the FT98XX fingerprint sensor emulator.
@@ -389,6 +389,8 @@ config EMUL_LSM6DSO
 	bool "lsm6dso emulator"
 	default y
 	depends on DT_HAS_CROS_LSM6DSO_EMUL_ENABLED
+	select EMUL_COMMON_I2C
+	select SENSOR
 	help
 	  Enable the LSM6DSO accelerometer and gyroscope emulator.
 

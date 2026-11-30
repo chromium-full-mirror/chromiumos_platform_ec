@@ -1,16 +1,26 @@
-# EC Firmware Docker for Dagwood Testing
+# EC Firmware Docker Environment (`ec-builder`)
 
 This directory contains the Docker and scripting configuration to set up an
 isolated, automated build and test environment for building ChromiumOS EC
 firmware and running tests on the Dagwood test fixture.
 
-The docker build is set up to clone all repositories needed to build EC
-firmware images and run the twister based tests.
+The Docker build clones all repositories needed to build EC firmware images and
+run Twister-based tests.
 
 When entering the container, `entrypoint.sh` populates `/workspace` from the
 repositories cached in the image on first run and leaves existing checkouts
 untouched on subsequent entries. Pass `--update` to pull the latest upstream
 changes.
+
+## Documentation
+
+*   **`README.md`** (this file): Building and running the `ec-builder`
+    container, `zmake` builds, and host-based Twister tests.
+*   **[`DAGWOOD.md`](./DAGWOOD.md)**: Building and flashing Dagwood fixture
+    firmware and running hardware-in-the-loop (HIL) EC Add-In Card (AIC) tests.
+*   **[`SATLAB.md`](./SATLAB.md)**: Provisioning a Satlab test station,
+    deploying and persisting `ec-builder`, and automated Artifact Registry
+    publishing.
 
 ---
 
@@ -21,8 +31,8 @@ The workspace directory structure matches standard expectations of ChromiumOS
 *   `Dockerfile`: Builds the optimized Ubuntu-based environment with compiler
     pre-requisites.
 *   `entrypoint.sh`: Runs on container startup to populate/update checkouts,
-    initialize python virtual environments, auto-install `.vpython3`
-    dependencies, and export Coreboot SDK environment variables dynamically.
+    initialize python virtual environments, and auto-install `.vpython3`
+    dependencies.
 *   `workspace/`: Bind mount source for the container. Tracked, but empty, so
     that a fresh checkout owns it; everything below it is ignored.
 *   `workspace/src/platform/ec/`: The Chromium OS EC firmware source.
@@ -74,6 +84,11 @@ Or using the helper script:
 > tell who started it, so it runs everything as root instead. To recover, run
 > `sudo chown -R "$(id -u):$(id -g)" workspace`.
 
+> **Only `--rm` containers are supported.** `run_docker.sh` always passes
+> `--rm`. Each time a container starts, the entrypoint creates a user for the
+> owner of `workspace/`, so a stopped container cannot be started again: it
+> exits with `useradd: user 'hostuser' already exists`.
+
 > **Updating Repositories**: Container startup skips remote git checks by
 > default so existing checkouts launch immediately and local state is left
 > untouched. Pass `--update` to pull the latest upstream changes across all
@@ -84,23 +99,26 @@ Or using the helper script:
 
 ### 3. Hardware Access (Flashing and Device Testing)
 The plain `docker run` above is enough for building. Flashing and device
-testing additionally need the host's USB devices and serial ports, which
-`run_docker.sh` configures automatically. To do the same from a raw
-`docker run`, add:
+testing additionally need the host's USB devices, serial ports, and `udev`
+hotplug events, which `run_docker.sh` configures automatically. To do the same
+from a raw `docker run`, add:
 
 ```bash
 docker run -it --rm \
+  --net=host \
   --device-cgroup-rule="c *:* rmw" \
   -v $(pwd)/workspace:/workspace \
   -v /dev:/dev \
+  -v /run/udev:/run/udev:ro \
   ec-builder
 ```
 
-Bind mounting `/dev` keeps devices visible across hotplug and
-re-enumeration, so a board that resets into its bootloader and returns
-under a different `ttyACM` number stays usable. The cgroup rule is
-required because Docker denies `open()` on devices outside a small
-default allowlist; limiting it to character devices leaves block devices
+Bind mounting `/dev` keeps device nodes visible across hotplug and
+re-enumeration, while `--net=host` and `-v /run/udev:/run/udev:ro` allow
+`libusb` (via `libudev` netlink events) to detect when a board resets into its
+USB DFU bootloader and returns under a different USB address or `ttyACM` number.
+The cgroup rule is required because Docker denies `open()` on devices outside a
+small default allowlist; limiting it to character devices leaves block devices
 (disks) inaccessible. `--privileged` is not needed.
 
 ---
@@ -121,76 +139,25 @@ To build a specific board configuration (e.g., `skyrim`):
 zmake --checkout /workspace build skyrim
 ```
 
-Because zmake is not running inside a full cros_sdk checkout, you must always
-specify the `--checkout /workspace` option when running `zmake` commands.
+Because `zmake` is not running inside a full `cros_sdk` checkout, you must
+always specify the `--checkout /workspace` option when running `zmake` commands.
 
 The final firmware image will be populated on your host filesystem at
 `workspace/src/platform/ec/build/zephyr/skyrim/output/ec.bin`.
 
-### Run Twister Tests
-
-#### 1. Host-based Emulation Testing
+### Run Host-Based Twister Emulation Tests
 To run host-based emulation tests using Zephyr's Twister inside the container:
 
 1. Navigate to the EC platform directory:
    ```bash
    cd /workspace/src/platform/ec
    ```
-2. Run the tests using `python3 ./twister` (prefixing with `python3` is required
-   to bypass the `vpython3` shebang):
+2. Run the tests:
    ```bash
-   python3 ./twister -ivc -s hibernate_z5.default
+   ./twister -ivc -s hibernate_z5.default
    ```
 
-#### 2. Real Device Testing on Dagwood (using Helper Script)
-To run tests against a Dagwood board and EC Add-in-card (AIC) connected to the
-host, you can use the `run_dagwood_tests.py` helper script. It automatically
-handles device forwarding and configures twister with the required parameters
-(toolchain, flash command, etc.).
-
-Test results are available on your host filesystem at
-`workspace/src/platform/ec/twister-out/`.
-
-##### Realtek (RTS5912) Example
-For Realtek boards, the container automatically builds and pre-installs the
-`rtkupdate` utility and the `rts5915_flash_upload.bin` monitor binary on
-startup.
-
-To run all EC-AIC tests on `realtek/rts5912`:
-```bash
-./run_dagwood_tests.py -p realtek/rts5912
-```
-
-##### Nuvoton (NPCX9) Example
-For Nuvoton boards, the container automatically builds and pre-installs the
-`uartupdatetool` utility and the `npcx_monitor.bin` monitor binary on
-startup.
-
-To run all EC-AIC tests on `npcx9/npcx9m7f`:
-```bash
-./run_dagwood_tests.py -p npcx9/npcx9m7f
-```
-
-##### Customizing the Run
-You can override the defaults using the script options:
-
-*   **Specify one or more test directories**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -T zephyr/test/ec-aic -T zephyr/test/another-test
-    ```
-*   **Run one or more specific test scenarios**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -s aic.i2c -s another.scenario
-    ```
-*   **Specify a different serial port**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -d /dev/ttyACM0
-    ```
-
-For help on options:
-```bash
-./run_dagwood_tests.py -h
-```
+*(For running on-device tests on a Dagwood fixture, see [`DAGWOOD.md`](./DAGWOOD.md).)*
 
 ### Direct Command Execution (Without Entering Container)
 You can trigger builds or run tests directly from your host machine:
@@ -206,24 +173,22 @@ docker run --rm \
 ```bash
 docker run --rm \
   -v $(pwd)/workspace:/workspace \
-  ec-builder bash -c "cd /workspace/src/platform/ec && python3 ./twister -ivc -s hibernate_z5.default"
+  ec-builder bash -c "cd /workspace/src/platform/ec && ./twister -ivc -s hibernate_z5.default"
 ```
 
-### Building and Flashing Dagwood Firmware (OpenOCD & ST-Link)
-The container includes `openocd` and the `hal_stm32` Zephyr module to build
-and flash the Dagwood fixture MCU firmware directly using an attached ST-Link
-debugger:
+---
 
-1. **Inside the container**:
-   ```bash
-   cd /workspace/src/platform/dagwood
-   # Build and flash via OpenOCD & ST-Link:
-   ./build_from_chroot.py -f
-   # Or flash existing build without rebuilding:
-   ./build_from_chroot.py --flash-only
-   ```
+## Local Development vs. CI
 
-2. **Direct from host via `run_docker.sh`**:
-   ```bash
-   ./run_docker.sh bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f"
-   ```
+For local development, build the Docker image locally and run it without
+passing `--update`. Because the container mounts the persistent local
+`workspace/` directory rather than the outer checkout, incremental development
+via Docker requires making (or syncing) code changes in `workspace/` and
+copying build outputs out of `workspace/`. Skipping `--update` keeps existing
+checkouts and local edits untouched for fast, offline startup.
+
+CI workflows can download a prebuilt Docker image independently of the host
+SDK checkout and always pass `--update`. On initial run, this populates the
+workspace checkouts from the image cache and then fetches the latest upstream
+changes before running builds or tests. See [`SATLAB.md`](./SATLAB.md) for
+deploying and running `ec-builder` on Satlab bots.

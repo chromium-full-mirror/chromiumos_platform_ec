@@ -32,12 +32,12 @@ LOG_MODULE_REGISTER(shim_flash, LOG_LEVEL_ERR);
 K_MUTEX_DEFINE(flash_lock);
 
 #ifdef CONFIG_EXTERNAL_STORAGE
-void crec_flash_lock_mapped_storage(int lock)
+test_mockable void crec_flash_lock_mapped_storage(int lock)
 {
 	if (lock)
-		mutex_lock(&flash_lock);
+		k_mutex_lock(&flash_lock, K_FOREVER);
 	else
-		mutex_unlock(&flash_lock);
+		k_mutex_unlock(&flash_lock);
 }
 #endif
 
@@ -396,7 +396,7 @@ static void flash_shared_enable_ec_access(void)
 	/* EC to get access to SPI flash  */
 	gpio_pin_set_dt(&spi_oe, 0);
 	/* delay before EC access the external SPI flash */
-	k_busy_wait(10 * USEC_PER_MSEC);
+	k_msleep(10);
 }
 DECLARE_HOOK(HOOK_SYSJUMP, flash_shared_enable_ec_access, HOOK_PRIO_FIRST);
 

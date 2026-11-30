@@ -12,7 +12,7 @@
 #include "../adc.dtsi"
 #include "../common.dtsi"
 #include "battery.dtsi"
-#include <mensa/overlay.dtsi>
+#include "lightbar.dtsi"
 
 /* mensa project DTS includes */
 
@@ -27,6 +27,20 @@
 #include "temp_sensors.dtsi"
 
 /* mensa overrides follow... */
+
+/ {
+	named-usbc-port {
+		usbc_port0: port0 {
+			compatible = "named-usbc-port";
+		};
+		usbc_port1: port1 {
+			compatible = "named-usbc-port";
+		};
+		usbc_port2: port2 {
+			compatible = "named-usbc-port";
+		};
+	};
+};
 
 &binman {
 	wp-ro {

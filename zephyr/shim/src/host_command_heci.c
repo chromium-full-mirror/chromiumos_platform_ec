@@ -3,6 +3,7 @@
  * found in the LICENSE file.
  */
 
+#include "chipset.h"
 #include "common.h"
 #include "hooks.h"
 #include "host_command.h"
@@ -40,30 +41,35 @@ struct cros_ec_ishtp_msg_hdr {
 } __ec_align4;
 
 #define CROS_EC_ISHTP_MSG_HDR_SIZE sizeof(struct cros_ec_ishtp_msg_hdr)
-#define CROS_EC_ISHTP_RX_BUF_SIZE 260
+/*
+ * Increase request and response buffer size
+ * Most host command messages fit in 256 bytes in total, on par with EC.
+ * The BT passthrough commands carry a full-size HCI packet, so their
+ * params and response structs are 264 bytes (see BT_MAX_COMMAND_SIZE and
+ * BT_MAX_EVENT_SIZE in ec_commands.h). Each buffer has to fit the 4-byte
+ * ISHTP header, the 8-byte host packet header and the 264-byte struct,
+ * which is 276 bytes. Here 280 bytes is chosen.
+ */
+#define CROS_EC_ISHTP_RX_BUF_SIZE 280
 #define HECI_CROS_EC_REQUEST_MAX \
 	(CROS_EC_ISHTP_RX_BUF_SIZE - CROS_EC_ISHTP_MSG_HDR_SIZE)
-/*
- * Increase response_buffer size
- * some host command response messages use bigger space; so increase
- * the buffer size on par with EC, which is 256 bytes in total.
- * The size has to meet
- * HECI_CROS_EC_RESPONSE_BUF_SIZE >= CROS_EC_ISHTP_MSG_HDR_SIZE + 256.
- * Here 260 bytes is chosen.
- */
-#define HECI_CROS_EC_RESPONSE_BUF_SIZE 260
+#define HECI_CROS_EC_RESPONSE_BUF_SIZE 280
 #define HECI_CROS_EC_RESPONSE_MAX \
 	(HECI_CROS_EC_RESPONSE_BUF_SIZE - CROS_EC_ISHTP_MSG_HDR_SIZE)
-BUILD_ASSERT(HECI_CROS_EC_RESPONSE_BUF_SIZE >=
-	     CROS_EC_ISHTP_MSG_HDR_SIZE + 256);
+BUILD_ASSERT(HECI_CROS_EC_REQUEST_MAX >=
+	     sizeof(struct ec_host_request) +
+		     sizeof(struct ec_param_bt_command));
+BUILD_ASSERT(HECI_CROS_EC_RESPONSE_MAX >=
+	     sizeof(struct ec_host_response) +
+		     sizeof(struct ec_response_bt_read_event));
 struct cros_ec_ishtp_msg {
 	struct cros_ec_ishtp_msg_hdr hdr;
 	uint8_t data[0];
 } __ec_align4;
 
 enum heci_cros_ec_channel {
-	CROS_EC_COMMAND = 1, /* initiated from AP */
-	CROS_MKBP_EVENT, /* initiated from EC */
+	HECI_CROS_EC_COMMAND = 1, /* initiated from AP */
+	HECI_CROS_MKBP_EVENT, /* initiated from EC */
 };
 static uint8_t response_buffer[HECI_CROS_EC_RESPONSE_BUF_SIZE] __aligned(4);
 static struct host_packet heci_packet;
@@ -80,17 +86,38 @@ static uint32_t heci_cros_ec_conn_id;
 
 int heci_send_mkbp_event(uint32_t *timestamp)
 {
-	struct cros_ec_ishtp_msg evt;
+	struct cros_ec_ishtp_msg evt = { 0 };
 	struct mrd_t m = { 0 };
 
-	evt.hdr.channel = CROS_MKBP_EVENT;
+	/*
+	 * Do not attempt to send MKBP events over HECI while the AP is
+	 * suspended (S0ix/S3). When the AP is in S0ix, it cannot ACK the
+	 * ISH2HOST doorbell, which would block the caller (e.g. SYSWORKQ via
+	 * force_mkbp_if_events) in ipm_sedi_send() for 1000 ms while holding
+	 * dev_lock and device_write_lock. Return EC_ERROR_BUSY so MKBP defers
+	 * cleanly until the AP resumes.
+	 */
+	if (chipset_in_state(CHIPSET_STATE_ANY_SUSPEND)) {
+		return EC_ERROR_BUSY;
+	}
+
+	evt.hdr.channel = HECI_CROS_MKBP_EVENT;
 	evt.hdr.status = 0;
 	m.buf = &evt;
 	m.len = sizeof(evt);
 
 	*timestamp = __hw_clock_source_read();
-	return heci_send(heci_cros_ec_conn_id, &m) ? EC_SUCCESS :
-						     EC_ERROR_UNKNOWN;
+
+	/*
+	 * Non-blocking send: if host flow control credit is 0, do not block or
+	 * starve host commands. Return EC_ERROR_BUSY so common/mkbp_event.c
+	 * defers and retries cleanly via its 1-second timer.
+	 */
+	if (!heci_send_nowait(heci_cros_ec_conn_id, &m)) {
+		return EC_ERROR_BUSY;
+	}
+
+	return EC_SUCCESS;
 }
 
 static void heci_send_hostcmd_response(struct host_packet *pkt)
@@ -99,7 +126,7 @@ static void heci_send_hostcmd_response(struct host_packet *pkt)
 		(struct cros_ec_ishtp_msg *)response_buffer;
 	struct mrd_t m = { 0 };
 
-	out->hdr.channel = CROS_EC_COMMAND;
+	out->hdr.channel = HECI_CROS_EC_COMMAND;
 	out->hdr.status = 0;
 	/* id is already set in the receiving method */
 
@@ -118,7 +145,7 @@ static void cros_ec_ishtp_process_msg(uint8_t *msg, const size_t msg_size)
 	struct cros_ec_ishtp_msg *in = (void *)msg;
 	struct cros_ec_ishtp_msg *out = (void *)response_buffer;
 
-	if (in->hdr.channel != CROS_EC_COMMAND) {
+	if (in->hdr.channel != HECI_CROS_EC_COMMAND) {
 		LOG_ERR("Unknown HECI packet 0x%02x", in->hdr.channel);
 		return;
 	}
