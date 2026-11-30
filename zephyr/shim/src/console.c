@@ -300,27 +300,6 @@ int zshim_run_ec_console_command(const struct zephyr_console_command *command,
 	return ret;
 }
 
-BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(ec_console) <= 1,
-	     "at most one ec-console compatible node may be present");
-
-#define EC_CONSOLE_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(ec_console)
-#if DT_NODE_EXISTS(EC_CONSOLE_NODE)
-
-static const char *const disabled_channels[] =
-	DT_PROP(EC_CONSOLE_NODE, disabled);
-static const size_t disabled_channel_count =
-	DT_PROP_LEN(EC_CONSOLE_NODE, disabled);
-static int init_ec_console(void)
-{
-	for (size_t i = 0; i < disabled_channel_count; i++)
-		console_channel_disable(disabled_channels[i]);
-
-	return 0;
-}
-SYS_INIT(init_ec_console, PRE_KERNEL_1,
-	 CONFIG_PLATFORM_EC_CONSOLE_INIT_PRIORITY);
-#endif /* DT_NODE_EXISTS(EC_CONSOLE_NODE) */
-
 #if defined(CONFIG_LOG_MODE_MINIMAL) && \
 	!defined(CONFIG_PIGWEED_LOG_TOKENIZED_LIB)
 /* Tokenized logging backend handles updating the AP console buffer

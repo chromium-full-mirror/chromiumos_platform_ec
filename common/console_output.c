@@ -14,6 +14,8 @@
 
 #include <stdarg.h>
 
+#include <zephyr/devicetree.h>
+#include <zephyr/init.h>
 #include <zephyr/shell/shell.h>
 
 /* Default to all channels active */
@@ -21,6 +23,7 @@
 #define CC_DEFAULT CC_ALL
 #endif
 static uint32_t channel_mask = CC_DEFAULT;
+static uint32_t channel_mask_default = CC_DEFAULT;
 static uint32_t channel_mask_saved = CC_DEFAULT;
 
 /*
@@ -76,6 +79,28 @@ bool console_channel_is_disabled(int channel)
 	return false;
 }
 
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(ec_console) <= 1,
+	     "at most one ec-console compatible node may be present");
+
+#define EC_CONSOLE_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(ec_console)
+
+#if DT_NODE_EXISTS(EC_CONSOLE_NODE)
+static int init_ec_console(void)
+{
+	static const char *const disabled_channels[] =
+		DT_PROP(EC_CONSOLE_NODE, disabled);
+
+	for (size_t i = 0; i < ARRAY_SIZE(disabled_channels); i++) {
+		console_channel_disable(disabled_channels[i]);
+	}
+	channel_mask_default = channel_mask;
+
+	return 0;
+}
+SYS_INIT(init_ec_console, PRE_KERNEL_1,
+	 CONFIG_PLATFORM_EC_CONSOLE_INIT_PRIORITY);
+#endif /* DT_NODE_EXISTS(EC_CONSOLE_NODE) */
+
 void cflush(void)
 {
 	uart_flush_output();
@@ -90,7 +115,7 @@ static int command_ch(const struct shell *sh, size_t argc, char **argv)
 	int i;
 	char *e;
 
-	/* If one arg, save / restore, or set the mask */
+	/* If one arg, save / restore / reset, or set the mask */
 	if (argc == 2) {
 		if (strcasecmp(argv[1], "save") == 0) {
 			channel_mask_saved = channel_mask;
@@ -98,7 +123,9 @@ static int command_ch(const struct shell *sh, size_t argc, char **argv)
 		} else if (strcasecmp(argv[1], "restore") == 0) {
 			channel_mask = channel_mask_saved;
 			return 0;
-
+		} else if (strcasecmp(argv[1], "reset") == 0) {
+			channel_mask = channel_mask_default;
+			return 0;
 		} else {
 			/* Set the mask */
 			int index = console_channel_name_to_index(argv[1]);
@@ -138,8 +165,8 @@ static int command_ch(const struct shell *sh, size_t argc, char **argv)
 }
 SHELL_CMD_ARG_REGISTER(
 	chan, NULL,
-	SHELL_HELP("Save, restore, get or set console channel mask",
-		   "[ save | restore | <mask> | <name> ]"),
+	SHELL_HELP("Save, restore, reset, get or set console channel mask",
+		   "[ save | restore | reset | <mask> | <name> ]"),
 	command_ch, 1, 1);
 
 #ifdef CONFIG_HOSTCMD_CONSOLE_PRINT

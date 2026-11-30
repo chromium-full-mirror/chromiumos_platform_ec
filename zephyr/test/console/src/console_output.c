@@ -321,6 +321,19 @@ ZTEST_F(console_output, test_shell_output)
 	k_sleep(K_MSEC(1));
 }
 
+ZTEST_F(console_output, test_cmd_chan_reset)
+{
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan 0"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_true(console_channel_is_disabled(CC_SYSTEM));
+	zassert_true(console_channel_is_disabled(CC_CHARGER));
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan reset"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_false(console_channel_is_disabled(CC_SYSTEM));
+	zassert_false(console_channel_is_disabled(CC_CHARGER));
+}
+
 #define TEST_IRQ_LINE_1 27
 #define TEST_IRQ_LINE_2 28
 #define TEST_IRQ_LINE_3 29
