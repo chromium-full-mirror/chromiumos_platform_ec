@@ -75,6 +75,9 @@ struct usb_stream_config {
 	struct producer producer;
 };
 
+/* Empty the queue of data to go out via USB. */
+void usb_stream_clear_tx(struct usb_stream_config const *config);
+
 /*
  * These function tables are defined by the USB Stream driver and are used to
  * initialize the consumer and producer in the usb_stream_config.
