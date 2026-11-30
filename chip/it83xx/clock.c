@@ -32,6 +32,7 @@
 
 static timestamp_t sleep_mode_t0;
 static timestamp_t sleep_mode_t1;
+static uint32_t low_power_timer_t0;
 static int idle_doze_cnt;
 static int idle_sleep_cnt;
 static uint64_t total_idle_sleep_time_us;
@@ -381,6 +382,28 @@ void clock_refresh_console_in_use(void)
 	console_expire_time.val += console_in_use_timeout_sec * SECOND;
 }
 
+/*
+ * Read the 32.768 kHz low-power down-counter safely across the async clock
+ * domain. Because ETXCNTOR updates asynchronously to the CPU clock, a single
+ * read on a multi-bit borrow edge can sample a transient intermediate value.
+ *
+ * Caller must have interrupts disabled so all reads finish in well under one
+ * 32.768 kHz tick (~30.5 us), guaranteeing at most one clock edge:
+ * - If cnt1 == cnt2, no edge occurred and cnt1 is stable.
+ * - If cnt1 != cnt2, the borrow edge has settled and a third read returns the
+ *   stable new count.
+ */
+static inline uint32_t clock_read_low_power_timer(void)
+{
+	uint32_t cnt1 = IT83XX_ETWD_ETXCNTOR(LOW_POWER_EXT_TIMER);
+	uint32_t cnt2 = IT83XX_ETWD_ETXCNTOR(LOW_POWER_EXT_TIMER);
+
+	if (cnt1 != cnt2)
+		cnt1 = IT83XX_ETWD_ETXCNTOR(LOW_POWER_EXT_TIMER);
+
+	return cnt1;
+}
+
 static void clock_event_timer_clock_change(enum ext_timer_clock_source clock,
 					   uint32_t count)
 {
@@ -405,6 +428,8 @@ static void clock_htimer_enable(void)
 
 static int clock_allow_low_power_idle(void)
 {
+	timestamp_t now;
+
 	/*
 	 * Avoiding using low frequency clock run the same count as awaken in
 	 * sleep mode, so don't go to sleep mode before timer reload count.
@@ -434,13 +459,13 @@ static int clock_allow_low_power_idle(void)
 	 * if clock almost reach overflow, we don't go to sleep mode for
 	 * avoiding miss overflow count.
 	 */
-	sleep_mode_t0 = get_time();
-	if ((sleep_mode_t0.le.lo > (0xffffffff - SLEEP_FTIMER_SKIP_USEC)) ||
-	    (sleep_mode_t0.le.lo < SLEEP_FTIMER_SKIP_USEC))
+	now = get_time();
+	if ((now.le.lo > (0xffffffff - SLEEP_FTIMER_SKIP_USEC)) ||
+	    (now.le.lo < SLEEP_FTIMER_SKIP_USEC))
 		return 0;
 
 	/* If we are waked up by console, then keep awake at least 5s. */
-	if (sleep_mode_t0.val < console_expire_time.val)
+	if (now.val < console_expire_time.val)
 		return 0;
 
 	return 1;
@@ -593,9 +618,12 @@ void clock_sleep_mode_wakeup_isr(void)
 
 	if (IT83XX_ECPM_PLLCTRL == EC_PLL_DEEP_DOZE) {
 		clock_ec_pll_ctrl(EC_PLL_DOZE);
-		/* update free running timer */
-		c = LOW_POWER_TIMER_MASK -
-		    IT83XX_ETWD_ETXCNTOR(LOW_POWER_EXT_TIMER);
+		/*
+		 * Elapsed ticks on the free-running 24-bit down-counter,
+		 * masked to handle wraparound from 0 back to 0xffffff.
+		 */
+		c = (low_power_timer_t0 - clock_read_low_power_timer()) &
+		    LOW_POWER_TIMER_MASK;
 		st_us = TIMER_32P768K_CNT_TO_US(c);
 		sleep_mode_t1.val = sleep_mode_t0.val + st_us;
 		__hw_clock_source_set(sleep_mode_t1.le.lo);
@@ -624,6 +652,12 @@ void __keep __idle_init(void)
 	/* init hw timer and clock source is 32.768 KHz */
 	ext_timer_ms(LOW_POWER_EXT_TIMER, EXT_PSR_32P768K_HZ, 1, 0, 0xffffffff,
 		     1, 1);
+	/*
+	 * ETXRST takes up to ~76 us to sync into the 32.768 kHz clock domain.
+	 * Wait once here so ETXCNTOR reflects the reset count before __idle()
+	 * snapshots it.
+	 */
+	udelay(100);
 
 	/*
 	 * Print when the idle task starts.  This is the lowest priority task,
@@ -655,9 +689,6 @@ void __ram_code_ilm0 __idle(void)
 #endif
 		/* Check if the EC can enter deep doze mode or not */
 		if (DEEP_SLEEP_ALLOWED && clock_allow_low_power_idle()) {
-			/* reset low power mode hw timer */
-			IT83XX_ETWD_ETXCTRL(LOW_POWER_EXT_TIMER) |= BIT(1);
-			sleep_mode_t0 = get_time();
 #ifdef CONFIG_HOSTCMD_X86
 			/* enable lpc access wui */
 			task_enable_irq(IT83XX_IRQ_WKINTAD);
@@ -666,6 +697,9 @@ void __ram_code_ilm0 __idle(void)
 			uart_enter_dsleep();
 			/* enable hw timer for deep doze / sleep mode wake-up */
 			clock_htimer_enable();
+			/* snapshot timers right before entering deep doze */
+			low_power_timer_t0 = clock_read_low_power_timer();
+			sleep_mode_t0 = get_time();
 			/* deep doze mode */
 			clock_ec_pll_ctrl(EC_PLL_DEEP_DOZE);
 			idle_sleep_cnt++;
