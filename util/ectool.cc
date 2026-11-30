@@ -11724,6 +11724,97 @@ int cmd_pd_write_log(int argc, char *argv[])
 	return ec_command(EC_CMD_PD_WRITE_LOG_ENTRY, 0, &p, sizeof(p), NULL, 0);
 }
 
+static int parse_typec_control_command(const char *arg, uint8_t *cmd)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "exitmodes")) {
+		*cmd = TYPEC_CONTROL_COMMAND_EXIT_MODES;
+		return 0;
+	}
+	if (!strcasecmp(arg, "clearevents")) {
+		*cmd = TYPEC_CONTROL_COMMAND_CLEAR_EVENTS;
+		return 0;
+	}
+	if (!strcasecmp(arg, "entermode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_ENTER_MODE;
+		return 0;
+	}
+	if (!strcasecmp(arg, "tbtufpreply")) {
+		*cmd = TYPEC_CONTROL_COMMAND_TBT_UFP_REPLY;
+		return 0;
+	}
+	if (!strcasecmp(arg, "usbmuxmode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_USB_MUX_SET;
+		return 0;
+	}
+	if (!strcasecmp(arg, "bistsharemode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_BIST_SHARE_MODE;
+		return 0;
+	}
+	if (!strcasecmp(arg, "vdmreq")) {
+		*cmd = TYPEC_CONTROL_COMMAND_SEND_VDM_REQ;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*cmd = val;
+	return 0;
+}
+
+static int parse_typec_enter_mode(const char *arg, uint8_t *mode)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "dp")) {
+		*mode = TYPEC_MODE_DP;
+		return 0;
+	}
+	if (!strcasecmp(arg, "tbt")) {
+		*mode = TYPEC_MODE_TBT;
+		return 0;
+	}
+	if (!strcasecmp(arg, "usb4")) {
+		*mode = TYPEC_MODE_USB4;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*mode = val;
+	return 0;
+}
+
+static int parse_typec_partner_type(const char *arg, uint8_t *partner_type)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "sop")) {
+		*partner_type = TYPEC_PARTNER_SOP;
+		return 0;
+	}
+	if (!strcasecmp(arg, "sop-prime")) {
+		*partner_type = TYPEC_PARTNER_SOP_PRIME;
+		return 0;
+	}
+	if (!strcasecmp(arg, "sop-prime-prime")) {
+		*partner_type = TYPEC_PARTNER_SOP_PRIME_PRIME;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*partner_type = val;
+	return 0;
+}
+
 int cmd_typec_control(int argc, char *argv[])
 {
 	struct ec_params_typec_control p;
@@ -11736,22 +11827,23 @@ int cmd_typec_control(int argc, char *argv[])
 			"Usage: %s <port> <command> [args]\n"
 			"  <port> is the type-c port to query\n"
 			"  <command> is one of:\n"
-			"    0: Exit modes\n"
-			"    1: Clear events\n"
+			"    exitmodes (0): Exit modes\n"
+			"    clearevents (1): Clear events\n"
 			"        args: <event mask>\n"
-			"    2: Enter mode\n"
-			"        args: <0: DP, 1:TBT, 2:USB4>\n"
-			"    3: Set TBT UFP Reply\n"
+			"    entermode (2): Enter mode\n"
+			"        args: <dp (0), tbt (1), usb4 (2)>\n"
+			"    tbtufpreply (3): Set TBT UFP Reply\n"
 			"        args: <0: NAK, 1: ACK>\n"
-			"    4: Set USB mux mode\n"
+			"    usbmuxmode (4): Set USB mux mode\n"
 			"        args: <mux_index> <mux_mode>\n"
 			"        <mux_mode> is one of: dp, dock, usb, tbt,\n"
 			"                              usb4, none, safe\n"
-			"    5: Enable bist share mode\n"
+			"    bistsharemode (5): Enable bist share mode\n"
 			"        args: <0: DISABLE, 1: ENABLE>\n"
-			"    6: Send VDM REQ\n"
+			"    vdmreq (6): Send VDM REQ\n"
 			"        args: <tx_type vdm_hdr [vdo...]>\n"
-			"        <tx_type> is 0 - SOP, 1 - SOP', 2 - SOP''\n",
+			"        <tx_type> is sop (0), sop-prime (1),\n"
+			"                     sop-prime-prime (2)\n",
 			argv[0]);
 		return -1;
 	}
@@ -11762,8 +11854,7 @@ int cmd_typec_control(int argc, char *argv[])
 		return -1;
 	}
 
-	p.command = strtol(argv[2], &endptr, 0);
-	if (endptr && *endptr) {
+	if (parse_typec_control_command(argv[2], &p.command)) {
 		fprintf(stderr, "Bad command\n");
 		return -1;
 	}
@@ -11787,13 +11878,10 @@ int cmd_typec_control(int argc, char *argv[])
 			return -1;
 		}
 
-		conversion_result = strtol(argv[3], &endptr, 0);
-		if ((endptr && *endptr) || conversion_result > UINT8_MAX ||
-		    conversion_result < 0) {
+		if (parse_typec_enter_mode(argv[3], &p.mode_to_enter)) {
 			fprintf(stderr, "Bad mode\n");
 			return -1;
 		}
-		p.mode_to_enter = conversion_result;
 		break;
 	case TYPEC_CONTROL_COMMAND_TBT_UFP_REPLY:
 		if (argc < 4) {
@@ -11865,13 +11953,11 @@ int cmd_typec_control(int argc, char *argv[])
 			return -1;
 		}
 
-		conversion_result = strtol(argv[3], &endptr, 0);
-		if ((endptr && *endptr) || conversion_result > UINT8_MAX ||
-		    conversion_result < 0) {
+		if (parse_typec_partner_type(argv[3],
+					     &p.vdm_req_params.partner_type)) {
 			fprintf(stderr, "Bad SOP* type\n");
 			return -1;
 		}
-		p.vdm_req_params.partner_type = conversion_result;
 
 		int vdm_index;
 		for (vdm_index = 0; vdm_index < argc - 4; vdm_index++) {
@@ -11907,8 +11993,9 @@ int cmd_typec_discovery(int argc, char *argv[])
 			"Usage: %s <port> <type>\n"
 			"  <port> is the type-c port to query\n"
 			"  <type> is one of:\n"
-			"    0: SOP\n"
-			"    1: SOP prime\n",
+			"    sop (0): SOP\n"
+			"    sop-prime (1): SOP prime\n"
+			"    sop-prime-prime (2): SOP prime prime\n",
 			argv[0]);
 		return -1;
 	}
@@ -11919,8 +12006,7 @@ int cmd_typec_discovery(int argc, char *argv[])
 		return -1;
 	}
 
-	p.partner_type = strtol(argv[2], &e, 0);
-	if (e && *e) {
+	if (parse_typec_partner_type(argv[2], &p.partner_type)) {
 		fprintf(stderr, "Bad type\n");
 		return -1;
 	}
