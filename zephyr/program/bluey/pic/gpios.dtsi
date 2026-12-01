@@ -189,9 +189,9 @@
 		compatible = "unused-gpios";
 
 		unused-gpios =
-			<&gpiob 6 0>,
-			<&gpioc 2 0>,
-			<&gpioc 3 0>,
+			<&gpiob 6 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 2 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpioe 0 0>,
 			<&gpiof 0 0>;
 	};
