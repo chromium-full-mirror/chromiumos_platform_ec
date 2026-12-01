@@ -1244,9 +1244,40 @@ ZTEST_USER(flash, test_hostcmd_flash_read__rollback)
 }
 #endif
 
+static int write_hook_calls;
+
+static void count_write_hook(void)
+{
+	write_hook_calls++;
+}
+
+ZTEST_USER(flash, test_emul_write_hook)
+{
+	const uint32_t offset = 0x10000;
+	const uint32_t first_word = 0x5A5A5A5A;
+	const uint32_t second_word = 0xA5A5A5A5;
+	uint32_t output = 0;
+
+	write_hook_calls = 0;
+	cros_flash_emul_set_write_hook(count_write_hook);
+
+	zassert_ok(write_flash_helper32(offset, first_word));
+	zassert_equal(write_hook_calls, 1);
+	zassert_ok(read_flash_helper32(offset, &output));
+	zassert_equal(output, first_word);
+
+	/* Removing the hook stops further calls. */
+	cros_flash_emul_set_write_hook(NULL);
+	zassert_ok(
+		write_flash_helper32(offset + sizeof(first_word), second_word));
+	zassert_equal(write_hook_calls, 1);
+}
+
 static void flash_reset(void *data)
 {
 	ARG_UNUSED(data);
+
+	cros_flash_emul_set_write_hook(NULL);
 
 	/* Set the GPIO WP_L to default */
 	zassert_ok(gpio_wp_l_set(0));
