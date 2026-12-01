@@ -22,7 +22,7 @@ import socket
 import subprocess
 import tty
 import types
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 import unittest
 from unittest import mock
 
@@ -54,11 +54,18 @@ class _FakeConsole:
     """In-memory console stream backed by _FakeClock."""
 
     clock: _FakeClock
-    writes: list[bytes] = dataclasses.field(default_factory=list)
+    events: list[tuple[Literal["read", "write"], bytes]] = dataclasses.field(
+        default_factory=list
+    )
     _queue: collections.deque[tuple[float, bytes | None]] = dataclasses.field(
         default_factory=collections.deque, init=False
     )
     _buf: bytearray = dataclasses.field(default_factory=bytearray, init=False)
+
+    @property
+    def writes(self) -> list[bytes]:
+        """Return all byte chunks written to the console, in order."""
+        return [data for kind, data in self.events if kind == "write"]
 
     def prebuffer(self, *args: bytes) -> None:
         """Buffer bytes already unread in the console before reading."""
@@ -91,7 +98,12 @@ class _FakeConsole:
                 self._queue.appendleft((delay - timeout, item))
             elif item is not None:
                 self.clock.now += delay
-                self._buf.extend(item)
+                if item:
+                    self.events.append(("read", item))
+                    self._buf.extend(item)
+                else:
+                    # EOF is sticky on a real stream.
+                    self._queue.appendleft((0.0, b""))
                 return list(rlist), [], []
 
         self.clock.now += timeout
@@ -105,7 +117,7 @@ class _FakeConsole:
 
     def write(self, data: bytes) -> int:
         """Record console input bytes and return the byte count."""
-        self.writes.append(data)
+        self.events.append(("write", data))
         return len(data)
 
     def flush(self) -> None:
@@ -1142,12 +1154,14 @@ class RunDeviceTestsTest(unittest.TestCase):
             run_device_tests.ImageType.RW
         ),
         logs: list[bytes] | None = None,
+        probe_interval: datetime.timedelta = datetime.timedelta(seconds=1),
         deadline: float = 10.0,
     ) -> bool:
         return run_device_tests.wait_for_boot(
             self.console,
             target_image,
             [] if logs is None else logs,
+            probe_interval=probe_interval,
             deadline=deadline,
         )
 
@@ -1189,15 +1203,44 @@ class RunDeviceTestsTest(unittest.TestCase):
         self.assertTrue(booted)
         self.assertEqual(logs, scripted_lines)
 
-    def test_wait_for_boot_returns_false_on_console_disconnect(self) -> None:
-        self.console.feed(b"")
+    def test_wait_for_boot_reassembles_line_split_across_probe_timeout(
+        self,
+    ) -> None:
+        self.console.feed(
+            b"[Ima",
+            None,
+            b"ge: RW, dartmonkey]\r\n",
+            b"Copy:   RW\r\n",
+            b"[0.001 Inits done]\r\n",
+        )
         logs: list[bytes] = []
 
-        with self.assertLogs(level="ERROR"):
+        booted = self._wait_for_boot(logs=logs)
+
+        self.assertTrue(booted)
+        self.assertEqual(
+            logs,
+            [
+                b"[Image: RW, dartmonkey]\r\n",
+                b"Copy:   RW\r\n",
+                b"[0.001 Inits done]\r\n",
+            ],
+        )
+
+    def test_wait_for_boot_returns_false_on_console_disconnect(self) -> None:
+        self.console.feed(b"partial without newline", b"")
+        logs: list[bytes] = []
+
+        with self.assertLogs(level="ERROR") as error_logs:
             booted = self._wait_for_boot(logs=logs)
 
         self.assertFalse(booted)
-        self.assertEqual(logs, [])
+        self.assertEqual(self.clock.now, 0.0)
+        self.assertEqual(self.console.writes, [])
+        self.assertEqual(logs, [b"partial without newline"])
+        self.assertTrue(
+            any("Console disconnected" in msg for msg in error_logs.output)
+        )
 
     def test_wait_for_boot_times_out_when_target_image_never_boots(
         self,
@@ -1213,6 +1256,135 @@ class RunDeviceTestsTest(unittest.TestCase):
 
         self.assertFalse(booted)
         self.assertEqual(self.clock.now, 105.0)
+        self.assertEqual(self.console.writes, [b"\nsysinfo\n"] * 4)
+
+    def test_wait_for_boot_clamps_probe_read_to_remaining_deadline(
+        self,
+    ) -> None:
+        self.clock.now = 100.0
+
+        with self.assertLogs(level="ERROR"):
+            booted = self._wait_for_boot(
+                probe_interval=datetime.timedelta(seconds=3),
+                deadline=105.0,
+            )
+
+        self.assertFalse(booted)
+        self.assertEqual(self.clock.now, 105.0)
+        self.assertEqual(self.console.writes, [b"\nsysinfo\n"])
+
+    def test_wait_for_boot_falls_back_to_sysinfo_probe(self) -> None:
+        self.console.feed(
+            None,
+            b"Copy:   RO\r\n",
+            b"Note: Copy:   RW\r\n",
+            b"Copy:   RW extra\r\n",
+            None,
+            b"\xff> Copy:   RW\r\n",
+        )
+
+        booted = self._wait_for_boot(
+            probe_interval=datetime.timedelta(milliseconds=500)
+        )
+
+        self.assertTrue(booted)
+        self.assertEqual(self.clock.now, 2.0)
+        self.assertEqual(
+            self.console.events,
+            [
+                ("write", b"\nsysinfo\n"),
+                ("read", b"Copy:   RO\r\n"),
+                ("read", b"Note: Copy:   RW\r\n"),
+                ("read", b"Copy:   RW extra\r\n"),
+                ("write", b"\nsysinfo\n"),
+                ("read", b"\xff> Copy:   RW\r\n"),
+            ],
+        )
+
+    def test_wait_for_boot_probes_after_non_target_banner(self) -> None:
+        self.console.feed(
+            b"[Image: RO, helipilot]\r\n",
+            b"[0.001 Inits done]\r\n",
+            None,
+            b"uart:~$ Copy:   RW\r\n",
+        )
+
+        booted = self._wait_for_boot()
+
+        self.assertTrue(booted)
+        self.assertEqual(self.clock.now, 1.0)
+        self.assertEqual(
+            self.console.events,
+            [
+                ("read", b"[Image: RO, helipilot]\r\n"),
+                ("read", b"[0.001 Inits done]\r\n"),
+                ("write", b"\nsysinfo\n"),
+                ("read", b"uart:~$ Copy:   RW\r\n"),
+            ],
+        )
+
+    def test_wait_for_boot_ro_falls_back_to_sysinfo_probe(self) -> None:
+        self.console.feed(None, b"Copy:   RW\r\n", None, b"Copy:   RO\r\n")
+
+        booted = self._wait_for_boot(
+            target_image=run_device_tests.ImageType.RO,
+            probe_interval=datetime.timedelta(seconds=3),
+        )
+
+        self.assertTrue(booted)
+        self.assertEqual(self.clock.now, 6.0)
+        self.assertEqual(
+            self.console.events,
+            [
+                ("write", b"\nsysinfo\n"),
+                ("read", b"Copy:   RW\r\n"),
+                ("write", b"\nsysinfo\n"),
+                ("read", b"Copy:   RO\r\n"),
+            ],
+        )
+
+    def test_wait_for_boot_tracks_latest_banner_and_ignores_sysinfo_copy(
+        self,
+    ) -> None:
+        scripted_lines = [
+            b"[Image: RW, helipilot]\r\n",
+            b"Copy:   RW\r\n",
+            b"[Image: RO, helipilot]\r\n",
+            b"[0.000333 Inits done]\r\n",
+            b"[Image: RW, helipilot]\r\n",
+            b"[3.076290 Inits done]\r\n",
+        ]
+        self.console.feed(None, *scripted_lines)
+        logs: list[bytes] = []
+
+        booted = self._wait_for_boot(
+            logs=logs, probe_interval=datetime.timedelta(seconds=3)
+        )
+
+        self.assertTrue(booted)
+        self.assertEqual(
+            self.console.events,
+            [
+                ("write", b"\nsysinfo\n"),
+                *[("read", line) for line in scripted_lines],
+            ],
+        )
+        self.assertEqual(logs, scripted_lines)
+
+    def test_wait_for_boot_resets_probe_schedule_on_banner(self) -> None:
+        self.console.feed(
+            b"[Image: RW, dartmonkey]\r\n",
+            b"[0.500 Inits done]\r\n",
+            delay=datetime.timedelta(milliseconds=600),
+        )
+
+        booted = self._wait_for_boot(
+            probe_interval=datetime.timedelta(seconds=1),
+        )
+
+        self.assertTrue(booted)
+        self.assertAlmostEqual(self.clock.now, 1.2)
+        self.assertEqual(self.console.writes, [])
 
 
 if __name__ == "__main__":
