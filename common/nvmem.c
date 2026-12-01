@@ -61,9 +61,6 @@
 /* NvMem user buffer start offset table */
 static uint32_t nvmem_user_start_offset[NVMEM_NUM_USERS];
 
-/* A/B partion that is most up to date */
-static int nvmem_act_partition;
-
 /* NvMem cache memory structure */
 struct nvmem_mutex_ {
 	task_id_t task;
@@ -94,7 +91,7 @@ static enum ec_error_list nvmem_save(void)
 
 	rv = new_nvmem_save();
 
-	nvmem_unlock_cache(rv == EC_SUCCESS);
+	nvmem_unlock_cache();
 
 	return rv;
 }
@@ -405,11 +402,8 @@ void nvmem_clear_cache(void)
 	nvmem_save();
 }
 
-void nvmem_unlock_cache(int init_act_partition)
+void nvmem_unlock_cache(void)
 {
-	if (init_act_partition)
-		nvmem_act_partition = NVMEM_NOT_INITIALIZED;
-
 	nvmem_mutex.write_in_progress = 0;
 	nvmem_release_cache();
 }

@@ -388,7 +388,7 @@ enum ec_error_list ec_efs_corrupt_hash(void)
 	object_handle = HR_NV_INDEX + NV_INDEX_KERNEL;
 	NvGetIndexInfo(object_handle, &nvIndex);
 	NvWriteIndexData(object_handle, &nvIndex, 0, secdata_size, &secdata);
-	nvmem_unlock_cache(1);
+	nvmem_unlock_cache();
 
 	/* Reload the corrupted ECRW-hash from kernel secdata. */
 	ec_efs_refresh();

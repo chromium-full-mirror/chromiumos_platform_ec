@@ -214,11 +214,8 @@ void nvmem_wipe_cache(void);
 
 /*
  * Unlock nvmem mutex lock.
- *
- * @param init_act_partition: boolean to request to initialize active nvmem
- *                            partition status or not.
  */
-void nvmem_unlock_cache(int init_act_partition);
+void nvmem_unlock_cache(void);
 
 #ifdef __cplusplus
 }
