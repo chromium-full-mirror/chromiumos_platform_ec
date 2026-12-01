@@ -6,6 +6,9 @@
  */
 
 / {
+	aliases {
+		gpio-wp = &gpio_ec_wp_od;
+	};
 
 	named-adc-channels {
 		compatible = "named-adc-channels";
@@ -35,164 +38,238 @@
 	named-gpios {
 		compatible = "named-gpios";
 
-		gpio_acok_od: acok_od {
-			// signal name was manually overriden from "bga_pine5"
+		/********* GPIO group A *********/
+		/* GPA0: NC                     */
+		/* GPA1: ec_kb_bl_r_pwm         */
+		gpio_led_1_l: led_1_l {
+			gpios = <&gpioa 2 GPIO_OUTPUT_HIGH>;
+		};
+		gpio_led_2_l: led_2_l {
+			gpios = <&gpioa 3 GPIO_OUTPUT_HIGH>;
+		};
+		gpio_led_3_l: led_3_l {
+			gpios = <&gpioa 4 GPIO_OUTPUT_HIGH>;
+		};
+		/* GPA5: FAN_PWM_OD             */
+		gpio_led_4_l: led_4_l {
+			gpios = <&gpioa 6 GPIO_OUTPUT_HIGH>;
+		};
+		gpio_pdc_rst_ec: pdc_rst_ec {
+			gpios = <&gpioa 7 GPIO_OUTPUT>;
+		};
+
+		/********* GPIO group B *********/
+		/* GPB0: UART_EC_RX_GSC_DBG_TX  */
+		/* GPB1: UART_EC_TX_GSC_DBG_TX  */
+		/* GPB2: KSO_16                 */
+		gpio_ec_en_pwrmon: ec_en_pwrmon {
+			gpios = <&gpiob 3 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
+		};
+		/* GPB4: NC                     */
+		gpio_ec_wp_od: ec_wp_od {
+			gpios = <&gpiob 5 (GPIO_INPUT | GPIO_ACTIVE_HIGH)>;
+		};
+		gpio_ec_soc_wake_odl: ec_soc_wake_odl {
+			gpios = <&gpiob 6 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_HIGH)>;
+		};
+
+		/********* GPIO group C *********/
+		gpio_gsc_acok_od: gsc_acok_od {
 			gpios = <&gpioc 0 (GPIO_INPUT)>;
 			enum-name = "GPIO_AC_PRESENT";
 		};
-		gpio_all_sys_pwrgd_r: all_sys_pwrgd_r {
-			gpios = <&gpiod 5 (GPIO_INPUT)>;
+		/* GPC1: pd_ec i2c clk          */
+		/* GPC2: pd_ec i2c data         */
+		gpio_led_ec_do_argb_do_ls: led_ec_do_argb_do_ls {
+			gpios = <&gpioc 3 (GPIO_OUTPUT)>;
 		};
-		gpio_bat_det_r: bat_det_r {
-			gpios = <&gpioe 5 (GPIO_INPUT)>;
-			enum-name = "GPIO_BATT_PRES_ODL";
+		gpio_en_pp5000_fan: en_pp5000_fan {
+			gpios = <&gpioc 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
 		};
-		gpio_ccd_mode_odl: ccd_mode_odl {
-			// signal name was manually overriden from "bga_pinm1"
-			gpios = <&gpioe 6 (GPIO_INPUT)>;
+		/* GPC5: kso_17                 */
+		gpio_ec_en_edp_bl: ec_en_edp_bl {
+			gpios = <&gpioc 6 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_HIGH)>;
+			enum-name = "GPIO_ENABLE_BACKLIGHT";
 		};
-		gpio_cpu_c10_gate_r: cpu_c10_gate_r {
-			gpios = <&gpiob 2 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-		};
-		gpio_c_ec_snr_alrt1: c_ec_snr_alrt1 {
-			// signal name was manually overriden from "bga_pinc1"
-			gpios = <&gpiof 7 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-		};
-		gpio_c_ec_snr_alrt2: c_ec_snr_alrt2 {
-			// signal name was manually overriden from "bga_pinb1"
-			gpios = <&gpiof 6 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-		};
-		gpio_c_ec_wp_odl_r: c_ec_wp_odl_r {
-			gpios = <&gpiob 5 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
-		};
-		gpio_c_edp_bklt_en_r: c_edp_bklt_en_r {
-			gpios = <&gpioc 6 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_HIGH |
-						GPIO_OUTPUT_INIT_LOGICAL)>;
-		};
-		gpio_c_ioex_kbd_intr_r: c_ioex_kbd_intr_r {
-			gpios = <&gpioi 6 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
-		};
-		gpio_ec_fan_pwr_disable_n_r: ec_fan_pwr_disable_n_r {
-			gpios = <&gpioc 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
-		};
-		gpio_tablet_mode_l: tablet-mode {
-			gpios = <&gpiod 1 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-			enum-name = "GPIO_TABLET_MODE_L";
-		};
-		gpio_ec_soc_int_odl: ec_soc_int_odl {
-			gpios = <&gpioj 4 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_HIGH)>;
-			enum-name = "GPIO_EC_INT_L";
-		};
-		gpio_ec_voldn_btn_odl: ec_voldn_btn_odl {
-			// signal name was manually overriden from "vol_dn_ec_r"
-			gpios = <&gpioa 0 (GPIO_INPUT)>;
-			enum-name = "GPIO_VOLUME_DOWN_L";
-		};
-		gpio_ec_volup_btn_odl: ec_volup_btn_odl {
-			// signal name was manually overriden from "volume_up_r"
-			gpios = <&gpioa 4 (GPIO_INPUT)>;
-			enum-name = "GPIO_VOLUME_UP_L";
-		};
-		gpio_en_pp5000_usba: en_pp5000_usba {
-			// signal name was manually overriden from "c_en_pp5000_typea_r"
-			gpios = <&gpiof 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
-		};
-		/* Power sequencing signal needed by temp sensor driver */
-		gpio_en_s5_rails: en_s5_rails {
-			gpios = <&gpioi 7 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
-			no-auto-init;
-		};
+		/* GPC7: EC_I2C_PWRMON_SCL      */
+
+		/********* GPIO group D *********/
+		/* GPD0: EC_I2C_PWRMON_SDA      */
+		/* GPD1: NC                     */
 		gpio_espi_soc_rst_l: espi_soc_rst_l {
 			gpios = <&gpiod 2 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-		};
-		gpio_fmiso_r: fmiso_r {
-			gpios = <&gpiog 5 (GPIO_INPUT | GPIO_PULL_UP)>;
-		};
-		gpio_fmosi_r: fmosi_r {
-			gpios = <&gpiog 4 (GPIO_INPUT | GPIO_PULL_DOWN)>;
-		};
-		gpio_fsce_l_r: fsce_l_r {
-			gpios = <&gpiog 3 (GPIO_INPUT | GPIO_PULL_UP)>;
-		};
-		gpio_fsck_r: fsck_r {
-			gpios = <&gpiog 7 (GPIO_INPUT | GPIO_PULL_DOWN)>;
-		};
-		gpio_gpf2: gpf2 {
-			// signal name was manually overriden from "bga_pina10"
-			gpios = <&gpiof 2 (GPIO_INPUT)>;
-		};
-		gpio_gpg0: gpg0 {
-			gpios = <&gpiog 0 (GPIO_INPUT)>;
-		};
-		gpio_gpg2_r: gpg2_r {
-			gpios = <&gpiog 2 (GPIO_INPUT)>;
-		};
-		gpio_gpg6_r: gpg6_r {
-			gpios = <&gpiog 6 (GPIO_INPUT)>;
-		};
-		gpio_gsc_ec_pwr_btn_odl: gsc_ec_pwr_btn_odl {
-			// signal name was manually overriden from "bga_pinb4"
-			gpios = <&gpioe 4 (GPIO_INPUT)>;
-			enum-name = "GPIO_POWER_BUTTON_L";
-		};
-		gpio_io_exp_int_mecc_r: io_exp_int_mecc_r {
-			gpios = <&gpioh 5 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
-		};
-		gpio_led_1: led_1 {
-			gpios = <&gpioa 2 (GPIO_OUTPUT)>;
-		};
-		gpio_led_2: led_2 {
-			gpios = <&gpioa 3 (GPIO_OUTPUT)>;
 		};
 		gpio_lid_open: lid_open {
 			gpios = <&gpiod 3 (GPIO_INPUT)>;
 			enum-name = "GPIO_LID_OPEN";
 		};
-		gpio_pm_pwrbtn_n_r: pm_pwrbtn_n_r {
-			gpios = <&gpioe 3 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_ACTIVE_LOW)>;
+		gpio_en_slp_z: en_slp_z {
+			gpios = <&gpiod 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
+			no-auto-init;
+		};
+		gpio_all_sys_pwrgd_r: all_sys_pwrgd_r {
+			gpios = <&gpiod 5 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
+		};
+		/* GPD6: EC_FAN_TACH            */
+		gpio_ec_gsc_packet_mode: ec_gsc_packet_mode {
+			gpios = <&gpiod 7 GPIO_OUTPUT>;
+			enum-name = "GPIO_PACKET_MODE_EN";
+		};
+
+		/********* GPIO group E *********/
+		/* GPE0: EC_I2C_CHARGER_SCL     */
+		/* GPE1: NC                     */
+		/* GPE2: NC                     */
+		gpio_ec_soc_pwr_btn_odl: ec_soc_pwr_btn_odl {
+			gpios = <&gpioe 3 (GPIO_ODR_HIGH | GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
 			enum-name = "GPIO_PCH_PWRBTN_L";
 		};
-		gpio_prochot_odl: prochot_odl {
-			gpios = <&gpioi 0 (GPIO_ODR_HIGH)>;
+		gpio_gsc_ec_pwr_btn_odl: gsc_ec_pwr_btn_odl {
+			gpios = <&gpioe 4 (GPIO_INPUT)>;
+			enum-name = "GPIO_POWER_BUTTON_L";
 		};
-		gpio_rst_push_n_d_r: rst_push_n_d_r {
-			gpios = <&gpioj 7 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_ACTIVE_LOW | GPIO_OUTPUT_INIT_HIGH)>;
+		/* GPE5: NC                     */
+		/* GPE6: NC                     */
+		/* GPE7: EC_I2C_CHARGER_SDA     */
+
+		/********* GPIO group F *********/
+		gpio_pwr_rsmrst_pwrgd: pwr_rsmrst_pwrgd {
+			gpios = <&gpiof 0 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
 		};
-		gpio_smc_wake_sci_n_r: smc_wake_sci_n_r {
-			gpios = <&gpiob 6 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_HIGH)>;
+		gpio_ec_soc_sys_pwrok: ec_soc_sys_pwrok {
+			gpios = <&gpiof 1 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
 		};
-		gpio_std_adpt_cntrl_gpio_r: std_adp_cntrl: std_adpt_cntrl_gpio_r {
-			gpios = <&gpioa 7 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
+		/* GPF2: NC                     */
+		gpio_usb_pd2_int_odl: usb_pd2_int_odl {
+			gpios = <&gpiof 3 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
+			no-auto-init;
 		};
-		gpio_std_adp_prsnt_r: std_adp_prsnt: std_adp_prsnt_r {
-			gpios = <&gpioa 6 (GPIO_INPUT)>;
+		gpio_en_pp5000_usba: en_pp5000_usba {
+			gpios = <&gpiof 4 (GPIO_OUTPUT_LOW)>;
 		};
-		gpio_virtual_battery_r: virtual_battery_r {
-			gpios = <&gpiod 7 (GPIO_INPUT | GPIO_PULL_UP)>;
-		};
-		gpio_wc_usbc_pd_alrt_aic1_r: wc_usbc_pd_alrt_aic1_r {
+		gpio_usb_pd1_int_odl: usb_pd1_int_odl {
 			gpios = <&gpiof 5 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
+			no-auto-init;
 		};
-		gpio_wc_usbc_pd_alrt_aic2_r: wc_usbc_pd_alrt_aic2_r {
-			gpios = <&gpioj 6 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
+		/* GPF6: NC                     */
+		gpio_accel_wake_int_odl: accel_wake_int_odl {
+			gpios = <&gpiof 7 (GPIO_INPUT)>;
+		};
+
+		/********* GPIO group G *********/
+		/* GPG0: NC                     */
+		/* GPG1: NC                     */
+		gpio_ec_spare_strap_gpg2: ec_spare_strap_gpg2 {
+			gpios = <&gpiog 2 (GPIO_INPUT)>;
+		};
+		gpio_en_pp5000_led_x: en_pp5000_led_x {
+			gpios = <&gpiog 3 (GPIO_OUTPUT_LOW)>;
+		};
+		/* GPG4: NC */
+		/* GPG5: NC */
+		gpio_pp3300_ec_z1: pp3300_ec_z1 {
+			gpios = <&gpiog 6 (GPIO_INPUT)>;
+		};
+		/* GPG7: NC                     */
+
+		/********* GPIO group H *********/
+		/* GPH0: amp_mute_odl           */
+		/* GPH1: ISH_EC_I2C_SENSOR_SCL  */
+		/* GPH2: ISG_EC_I2C_SENSOR_SDA  */
+		gpio_ec_slp_s3_l: ec_slp_s3_l {
+			gpios = <&gpioh 3 (GPIO_INPUT | GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
+		};
+		gpio_ec_slp_s4_l: ec_slp_s4_l {
+			gpios = <&gpioh 4 (GPIO_INPUT | GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
+		};
+		gpio_ec_soc_rtcrst: ec_soc_rtcrst {
+			gpios = <&gpioh 5 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
+		};
+		gpio_ec_ish_int_odl: ec_ish_int_odl {
+			gpios = <&gpioh 6 (GPIO_ODR_HIGH | GPIO_VOLTAGE_1P8)>;
+		};
+
+		/********* GPIO group I *********/
+		gpio_ec_forcepr_odl: ec_forcepr_odl {
+			gpios = <&gpioi 0 (GPIO_OUTPUT_HIGH | GPIO_OPEN_DRAIN | GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
+		};
+		/* GPI1: CHG_AMON adc           */
+		/* GPI2: VR NTC                 */
+		/* GPI3: SSD NTC                */
+		/* GPI4: DRAM NTC               */
+		/* GPI5: FAN NTC                */
+		/* GPI6: NC                     */
+		gpio_en_s5_rails: en_s5_rails {
+			gpios = <&gpioi 7 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
+			no-auto-init;
+		};
+
+		/********* GPIO group J *********/
+		gpio_ec_soc_rsmrst_l: ec_soc_rsmrst_l {
+			gpios = <&gpioj 0 (GPIO_OUTPUT | GPIO_ACTIVE_LOW)>;
+			no-auto-init;
+		};
+		gpio_ec_plt_pwrok: plt_pwrok_ec_r {
+			gpios = <&gpioj 1 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
+			no-auto-init;
+		};
+		/* GPJ3: EC_SOC_REC_SWITCH_OD	*/
+		/* GPJ4: NC                     */
+		gpio_sys_slp_s0ix_l: sys_slp_s0ix_l {
+			gpios = <&gpioj 5 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
+		};
+		gpio_fp_btn_ign: fp_btn_ign {
+			gpios = <&gpioj 6 (GPIO_INPUT)>;
+		};
+		gpio_sys_rst_odl: sys_rst_odl {
+			gpios = <&gpioj 7 (GPIO_ODR_HIGH | GPIO_ACTIVE_LOW | GPIO_VOLTAGE_1P8)>;
+			no-auto-init;
+		};
+
+		/********* GPIO group M *********/
+		/* GPM0: ESPI_SOC_IO0           */
+		/* GPM1: ESPI_SOC_IO1           */
+		/* GPM2: ESPI_SOC_IO2           */
+		/* GPM3: ESPI_SOC_IO3           */
+		/* GPM4: ESPI_SOC_CLK           */
+		/* GPM5: ESPI_SOC_CS_L          */
+		gpio_ec_soc_int_odl: ec_soc_int_odl {
+			gpios = <&gpiom 6 (GPIO_ODR_HIGH | GPIO_ACTIVE_LOW)>;
+			enum-name = "GPIO_EC_INT_L";
+		};
+
+		/* The legacy system code requires GPIO_ENTERING_RW symbol */
+		ec-entering-rw {
+			enum-name = "GPIO_ENTERING_RW";
 		};
 	};
 
 	unused-pins {
 		compatible = "unused-gpios";
+
 		unused-gpios =
-			/* BGA_PINA2 - unused 1.8V I2C bus - pull down to avoid
-			 * voltage level issues if this AIC is connected to a
-			 * different base RVP board */
-			<&gpiob 4 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			/* BGA_PINA5 - unused 1.8V I2C bus - pull down to avoid
-			 * voltage level issues if this AIC is connected to a
-			 * different base RVP board */
-			<&gpiob 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			/* BGA_PINM2 */
-			<&gpioc 7 (GPIO_INPUT | GPIO_PULL_UP)>,
-			/* BGA_PINN1 */
-			<&gpiod 0 (GPIO_INPUT | GPIO_PULL_UP)>;
+			<&gpioa 0 0>, /* SPARE GPA0 EC_VOLDN_BTN_R_ODL  */
+			<&gpiob 4 0>, /* SPARE GPB4 EC_SPARE_GPB4       */
+			<&gpiod 1 0>, /* SPARE GPD1 TABLE_MODE          */
+			<&gpioe 1 0>, /* SPARE GPE1 EC_I2C_PD_RSVD_SCL  */
+			<&gpioe 2 0>, /* SPARE GPE2 EC_I2C_PD_RSVD_SDA  */
+			<&gpioe 5 0>, /* SPARE GPE5 EC_SPARE_GPE5       */
+			<&gpioe 6 0>, /* SPARE GPE6 EC_SPARE_GPE6       */
+			<&gpiof 2 0>, /* SPARE GPF2 EC_SPARE_GPF2       */
+			<&gpiof 6 0>, /* SPARE GPF6 ec_accel_db_int_l   */
+			<&gpiog 0 0>, /* SPARE GPG0 EC_SPARE_GPG0       */
+			<&gpiog 1 0>, /* SPARE GPG1 EC_SPARE_GPG1       */
+			<&gpiog 4 0>, /* SPARE GPG4 EC_SPARE_GPG4       */
+			<&gpiog 5 0>, /* SPARE GPG5 EC_SPARE_GPG5       */
+			<&gpiog 7 0>, /* SPARE GPG7 EC_SPARE_GPG7       */
+			<&gpioi 6 0>, /* SPARE GPI6 EC_KB_BL_EN         */
+			<&gpioj 4 0>; /* SPARE GPJ4 EC_CAM_FW_WP#       */
 	};
 };
 
@@ -325,4 +402,7 @@
 		&kso9_sleep
 	>;
 	pinctrl-names = "default", "sleep";
+
+	/* KSO16: Reassign function to GPB2 */
+	kso16-gpios = <&gpiob 2 (GPIO_OPEN_DRAIN | GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 };

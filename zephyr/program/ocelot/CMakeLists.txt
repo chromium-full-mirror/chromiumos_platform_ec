@@ -94,7 +94,6 @@ endif()
 if(DEFINED CONFIG_BOARD_ONCILLA)
 	project(oncilla)
 	zephyr_library_sources("src/rvp_board_id.c")
-	zephyr_library_sources("src/rvp_board_power.c")
 	zephyr_library_sources("src/rvp_usbc_runtime.c")
 endif()
 
