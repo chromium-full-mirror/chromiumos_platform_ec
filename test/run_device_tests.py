@@ -271,6 +271,8 @@ class BoardConfig:
     rollback_region0_regex: re.Pattern[str]
     rollback_region1_regex: re.Pattern[str]
     mpu_regex: re.Pattern[str]
+    # Delay used by power_cycle() and fallback sysinfo probe interval in
+    # wait_for_boot().
     reboot_timeout: timedelta
     fp_power_supply: str
     mcu_power_supply: str
@@ -1854,21 +1856,22 @@ def readlines_until_timeout(file: BinaryIO, timeout: timedelta) -> list[bytes]:
 CONSOLE_DRAIN_CHUNK_SIZE_BYTES = 4096
 
 
-def _drain_console(console: BinaryIO) -> None:
-    """Discard any unread bytes currently buffered on console.
+def _drain_console(console: BinaryIO) -> bytes:
+    """Read and return any unread bytes currently buffered on console.
 
     The console stream must be unbuffered (buffering=0) and non-blocking so
     select.select() reflects all unread data and read() never blocks.
     """
-    drained_bytes = 0
+    drained = bytearray()
     with suppress(OSError):
         while select.select([console], [], [], 0)[0]:
             chunk = console.read(CONSOLE_DRAIN_CHUNK_SIZE_BYTES)
             if not chunk:
                 break
-            drained_bytes += len(chunk)
-    if drained_bytes:
-        logging.debug("Discarded %d stale console bytes", drained_bytes)
+            drained.extend(chunk)
+    if drained:
+        logging.debug("Drained %d buffered console bytes", len(drained))
+    return bytes(drained)
 
 
 def process_console_output_line(line: bytes, test: TestConfig):
@@ -2007,11 +2010,30 @@ def run_test(
         return False
 
     if test_cmd := _test_command(test, zephyr):
-        time.sleep(board_config.reboot_timeout.total_seconds())
+        if not wait_for_boot(
+            console,
+            ImageType.RW,
+            test.logs,
+            board_config.reboot_timeout,
+            deadline,
+        ):
+            logging.error("Initial RW boot failed")
+            return False
 
         if test.imagetype_to_use == ImageType.RO:
+            if drained := _drain_console(console):
+                test.logs.extend(drained.splitlines(keepends=True))
             console.write(b"\nreboot ro\n")
-            time.sleep(board_config.reboot_timeout.total_seconds())
+            console.flush()
+            if not wait_for_boot(
+                console,
+                ImageType.RO,
+                test.logs,
+                board_config.reboot_timeout,
+                deadline,
+            ):
+                logging.error("RO boot failed after 'reboot ro'")
+                return False
 
         console.write(test_cmd)
 

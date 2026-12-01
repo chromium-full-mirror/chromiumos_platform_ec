@@ -346,39 +346,78 @@ class RunDeviceTestsTest(unittest.TestCase):
         )
         self.assertEqual(self.clock.sleeps, [3.0, 3.0])
 
-    def test_run_test_ro_sleeps_for_reboot_timeout(self) -> None:
-        self.console.feed(b"Pass!\r\n")
-        test = run_device_tests.TestConfig(
-            test_name="abort",
-            imagetype_to_use=run_device_tests.ImageType.RO,
-        )
-
-        passed = run_device_tests.run_test(
-            test,
-            run_device_tests.HELIPILOT_CONFIG,
-            self.console,
-            zephyr=False,
-        )
-
-        self.assertTrue(passed)
-        self.assertEqual(self.clock.sleeps, [3.0, 3.0])
+    def _feed_boot(
+        self,
+        image: str = "RW",
+        *,
+        board: str = "helipilot",
+    ) -> list[bytes]:
+        lines = [
+            f"[Image: {image}, {board}]\r\n".encode(),
+            b"[0.001 Inits done]\r\n",
+        ]
+        self.console.feed(*lines)
+        return lines
 
     def _run_test(
         self,
         test: run_device_tests.TestConfig,
         *,
+        board: run_device_tests.BoardConfig = run_device_tests.HELIPILOT_CONFIG,
         zephyr: bool = False,
-        output: bytes = b"Pass!\r\n",
+        output: bytes | None = b"Pass!\r\n",
     ) -> bool:
-        self.console.feed(output)
+        if output is not None:
+            self.console.feed(output)
         return run_device_tests.run_test(
             test,
-            run_device_tests.HELIPILOT_CONFIG,
+            board,
             self.console,
             zephyr=zephyr,
         )
 
+    def test_run_test_ro_image_waits_for_rw_then_ro_boot(self) -> None:
+        rw_boot = [
+            b"[Image: RO, bloonchipper-0.0.0]\r\n",
+            b"[0.000592 Inits done]\r\n",
+            b"[Image: RW, bloonchipper-0.0.0]\r\n",
+            b"[0.000630 Inits done]\r\n",
+        ]
+        ro_boot = [
+            b"Rebooting!\r\n",
+            b"[Image: RO, bloonchipper-0.0.0]\r\n",
+            b"[Reset cause: soft stay-in-ro]\r\n",
+            b"[0.000610 Inits done]\r\n",
+        ]
+        result_line = b"TESTSUITE malloc succeeded\r\n"
+        self.console.feed(*rw_boot, *ro_boot)
+        test = run_device_tests.TestConfig(
+            test_name="malloc",
+            imagetype_to_use=run_device_tests.ImageType.RO,
+        )
+
+        passed = self._run_test(
+            test,
+            board=run_device_tests.BLOONCHIPPER_CONFIG,
+            zephyr=True,
+            output=result_line,
+        )
+
+        self.assertTrue(passed)
+        self.assertEqual(
+            self.console.events,
+            [
+                *[("read", line) for line in rw_boot],
+                ("write", b"\nreboot ro\n"),
+                *[("read", line) for line in ro_boot],
+                ("write", b"\nztest run-all\n"),
+                ("read", result_line),
+            ],
+        )
+
     def test_run_test_ro_ec_reboots_to_ro_and_runs_test(self) -> None:
+        self._feed_boot("RW")
+        self._feed_boot("RO")
         test = run_device_tests.TestConfig(
             test_name="abort",
             imagetype_to_use=run_device_tests.ImageType.RO,
@@ -391,6 +430,7 @@ class RunDeviceTestsTest(unittest.TestCase):
         )
 
     def test_run_test_rw_ec_with_args_joins_test_args(self) -> None:
+        self._feed_boot()
         test = run_device_tests.TestConfig(
             test_name="fp_transport",
             test_args=["spi", "dma"],
@@ -400,12 +440,14 @@ class RunDeviceTestsTest(unittest.TestCase):
         self.assertEqual(self.console.writes, [b"\nruntest spi dma\n"])
 
     def test_run_test_rw_zephyr_without_args_runs_all_suites(self) -> None:
+        self._feed_boot()
         test = run_device_tests.TestConfig(test_name="flash_protection_rw")
 
         self.assertTrue(self._run_test(test, zephyr=True))
         self.assertEqual(self.console.writes, [b"\nztest run-all\n"])
 
     def test_run_test_rw_zephyr_with_args_runs_matching_testcase(self) -> None:
+        self._feed_boot()
         test = run_device_tests.TestConfig(
             test_name="fp_transport",
             test_args=["spi", "dma"],
@@ -559,55 +601,42 @@ class RunDeviceTestsTest(unittest.TestCase):
 
     def test_run_test_preserves_subsecond_remaining_timeout(self) -> None:
         self.clock.now = 100.0
-        board = run_device_tests.HELIPILOT_CONFIG
-        remaining_timeout = datetime.timedelta(milliseconds=500)
+        self._feed_boot()
         self.console.feed(
             b"Pass!\r\n", delay=datetime.timedelta(milliseconds=400)
         )
         test = run_device_tests.TestConfig(
-            test_name="aes",
-            timeout=board.reboot_timeout + remaining_timeout,
+            test_name="aes", timeout=datetime.timedelta(milliseconds=500)
         )
 
-        passed = run_device_tests.run_test(
-            test, board, self.console, zephyr=False
-        )
-
-        self.assertTrue(passed)
+        self.assertTrue(self._run_test(test, output=None))
 
     def test_run_test_times_out_at_subsecond_deadline(self) -> None:
         self.clock.now = 100.0
-        board = run_device_tests.HELIPILOT_CONFIG
-        remaining_timeout = datetime.timedelta(milliseconds=500)
-        self.console.feed(b"Pass!\r\n", delay=remaining_timeout)
+        timeout = datetime.timedelta(milliseconds=500)
+        self._feed_boot()
+        self.console.feed(b"Pass!\r\n", delay=timeout)
+        test = run_device_tests.TestConfig(test_name="aes", timeout=timeout)
+
+        self.assertFalse(self._run_test(test, output=None))
+        # 100.0s initial clock + 0.5s test.timeout.
+        self.assertEqual(self.clock.now, 100.5)
+
+    def test_run_test_returns_false_on_main_loop_timeout(self) -> None:
+        boot_lines = self._feed_boot()
         test = run_device_tests.TestConfig(
-            test_name="aes",
-            timeout=board.reboot_timeout + remaining_timeout,
+            test_name="abort", timeout=datetime.timedelta(seconds=60)
         )
 
-        passed = run_device_tests.run_test(
-            test, board, self.console, zephyr=False
+        self.assertFalse(self._run_test(test, output=None))
+        self.assertEqual(self.clock.now, 60.0)
+        self.assertEqual(
+            self.console.events,
+            [
+                *[("read", line) for line in boot_lines],
+                ("write", b"\nruntest \n"),
+            ],
         )
-
-        self.assertFalse(passed)
-        # 100.0s initial clock + 3.0s HELIPILOT_CONFIG.reboot_timeout + 0.5s
-        # remaining_timeout.
-        self.assertEqual(self.clock.now, 103.5)
-
-    def test_run_test_times_out_at_deadline(self) -> None:
-        test = run_device_tests.TestConfig(
-            test_name="aes", timeout=datetime.timedelta(seconds=10)
-        )
-
-        passed = run_device_tests.run_test(
-            test,
-            run_device_tests.HELIPILOT_CONFIG,
-            self.console,
-            zephyr=False,
-        )
-
-        self.assertFalse(passed)
-        self.assertEqual(self.clock.now, 10.0)
 
     def test_run_test_production_app_skips_pre_test_setup(self) -> None:
         self.console.feed(
@@ -830,13 +859,14 @@ class RunDeviceTestsTest(unittest.TestCase):
         self.console.prebuffer(b"a" * chunk_size, b"tail")
 
         with self.assertLogs(level="DEBUG") as logs:
-            run_device_tests._drain_console(self.console)
+            drained = run_device_tests._drain_console(self.console)
 
+        self.assertEqual(drained, b"a" * chunk_size + b"tail")
         self.assertEqual(self.console.read(1), b"")
         self.assertEqual(self.clock.now, 0.0)
         self.assertTrue(
             any(
-                f"Discarded {chunk_size + 4} stale console bytes" in msg
+                f"Drained {chunk_size + 4} buffered console bytes" in msg
                 for msg in logs.output
             )
         )
@@ -1385,6 +1415,124 @@ class RunDeviceTestsTest(unittest.TestCase):
         self.assertTrue(booted)
         self.assertAlmostEqual(self.clock.now, 1.2)
         self.assertEqual(self.console.writes, [])
+
+    def test_run_test_waits_for_rw_inits_done_before_runtest(self) -> None:
+        # Simulate slow host wall-clock exceeding DARTMONKEY reboot_timeout=1.0
+        # while the MCU is still in RO before jumping to RW.
+        boot_lines = [
+            b"[Image: RO, dartmonkey_v2.0.2887]\r\n",
+            b"[0.000889 Inits done]\r\n",
+            b"[0.001554 Verifying RW image...]\r\n",
+            b"[1.553204 Jumping to image RW]\r\n",
+            b"[Image: RW, dartmonkey_v0.0.1]\r\n",
+            b"[Reset cause: reset-pin power-on sysjump]\r\n",
+            b"[1.554695 Inits done]\r\n",
+        ]
+        test_lines = [b"Pass: check 1\r\n", b"Pass!\r\n"]
+        self.console.feed(
+            *boot_lines, *test_lines, delay=datetime.timedelta(milliseconds=800)
+        )
+        test = run_device_tests.TestConfig(test_name="panic_data")
+
+        passed = self._run_test(
+            test, board=run_device_tests.DARTMONKEY_CONFIG, output=None
+        )
+
+        self.assertTrue(passed)
+        # Periodic sysinfo probes may interleave during the slow boot, but
+        # runtest must only be sent after RW finishes initializing.
+        self.assertEqual(
+            [e for e in self.console.events if e != ("write", b"\nsysinfo\n")],
+            [
+                *[("read", line) for line in boot_lines],
+                ("write", b"\nruntest \n"),
+                *[("read", line) for line in test_lines],
+            ],
+        )
+        self.assertEqual(self.console.writes[-1], b"\nruntest \n")
+        self.assertEqual(test.logs, [*boot_lines, *test_lines])
+        self.assertEqual(test.num_passes, 1)
+
+    def test_run_test_clamps_boot_probe_read_to_remaining_deadline(
+        self,
+    ) -> None:
+        self.clock.now = 100.0
+        test = run_device_tests.TestConfig(
+            test_name="aes", timeout=datetime.timedelta(seconds=5)
+        )
+
+        with self.assertLogs(level="ERROR") as logs:
+            self.assertFalse(self._run_test(test, output=None))
+        # 100.0s start + 5.0s timeout (clamped before second 3.0s probe).
+        self.assertEqual(self.clock.now, 105.0)
+        self.assertEqual(self.console.events, [("write", b"\nsysinfo\n")])
+        self.assertTrue(
+            any("Initial RW boot failed" in msg for msg in logs.output)
+        )
+
+    def test_run_test_ro_drains_buffered_output_before_reboot_ro(self) -> None:
+        self.console.prebuffer(
+            b"[Image: RW, dartmonkey]\r\n",
+            b"[0.001 Inits done]\r\n",
+            b"[Image: RO, stale]\r\n",
+            b"[0.002 Inits done]\r\n",
+        )
+        ro_lines = self._feed_boot("RO", board="dartmonkey")
+        test = run_device_tests.TestConfig(
+            test_name="malloc",
+            imagetype_to_use=run_device_tests.ImageType.RO,
+        )
+
+        self.assertTrue(self._run_test(test))
+        self.assertEqual(
+            test.logs,
+            [
+                b"[Image: RW, dartmonkey]\r\n",
+                b"[0.001 Inits done]\r\n",
+                b"[Image: RO, stale]\r\n",
+                b"[0.002 Inits done]\r\n",
+                *ro_lines,
+                b"Pass!\r\n",
+            ],
+        )
+        self.assertEqual(
+            self.console.events,
+            [
+                ("write", b"\nreboot ro\n"),
+                *[("read", line) for line in ro_lines],
+                ("write", b"\nruntest \n"),
+                ("read", b"Pass!\r\n"),
+            ],
+        )
+
+    def test_run_test_returns_false_on_ro_reboot_timeout(self) -> None:
+        rw_lines = self._feed_boot()
+        test = run_device_tests.TestConfig(
+            test_name="malloc",
+            imagetype_to_use=run_device_tests.ImageType.RO,
+            timeout=datetime.timedelta(seconds=2),
+        )
+
+        with self.assertLogs(level="ERROR") as logs:
+            passed = self._run_test(
+                test, board=run_device_tests.DARTMONKEY_CONFIG, output=None
+            )
+
+        self.assertFalse(passed)
+        self.assertEqual(self.clock.now, 2.0)
+        self.assertEqual(
+            self.console.events,
+            [
+                *[("read", line) for line in rw_lines],
+                ("write", b"\nreboot ro\n"),
+                ("write", b"\nsysinfo\n"),
+            ],
+        )
+        self.assertTrue(
+            any(
+                "RO boot failed after 'reboot ro'" in msg for msg in logs.output
+            )
+        )
 
 
 if __name__ == "__main__":
