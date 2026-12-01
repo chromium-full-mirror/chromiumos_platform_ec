@@ -33,6 +33,7 @@
 #include <stddef.h>
 
 #include <zephyr/fff.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 #include <algorithm>
@@ -923,6 +924,61 @@ static void generate_and_sign_challenge(
 		      EC_SUCCESS);
 }
 
+/* How long to wait for fp_task to open or close an enrollment. */
+constexpr uint32_t kEnrollmentStateTimeoutUs = 100 * USEC_PER_MSEC;
+
+ZTEST(fpsensor_auth_commands,
+      test_fp_command_establish_session_busy_while_enroll_open)
+{
+	std::array<uint8_t, SHA256_DIGEST_LENGTH> session_key{};
+	ec_params_fp_mode_v1 params = { .mode = FP_MODE_ENROLL_SESSION |
+						FP_MODE_ENROLL_IMAGE };
+	ec_response_fp_mode response{};
+	ec_params_fp_establish_session session_params{};
+
+	zassert_equal(establish_session(session_key), EC_SUCCESS);
+	set_test_fp_context();
+
+	/* Start an enrollment and let fp_task open it. */
+	generate_and_sign_challenge(session_key, kTestUserId,
+				    kSenderFingerGuard, kOpEnroll, params.mac);
+	zassert_equal(test_send_host_command(EC_CMD_FP_MODE, 1, &params,
+					     sizeof(params), &response,
+					     sizeof(response)),
+		      EC_RES_SUCCESS);
+	zassert_true(WAIT_FOR(fp_task_session_busy(), kEnrollmentStateTimeoutUs,
+			      k_msleep(1)));
+
+	/*
+	 * Cancel it, and try to establish a session before fp_task closes the
+	 * enrollment.
+	 */
+	params = { .mode = 0 };
+	zassert_equal(test_send_host_command(EC_CMD_FP_MODE, 1, &params,
+					     sizeof(params), &response,
+					     sizeof(response)),
+		      EC_RES_SUCCESS);
+	zassert_equal(response.mode, 0u);
+	/*
+	 * fp_task hasn't handled FP_MODE(0) yet, so only the open enrollment
+	 * can refuse the session.
+	 */
+	zassert_true(fp_task_session_busy());
+
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET;
+	zassert_equal(test_send_host_command(
+			      EC_CMD_FP_ESTABLISH_SESSION, 0, &session_params,
+			      sizeof(session_params), nullptr, 0),
+		      EC_RES_BUSY);
+	/* BUSY must not change any state. */
+	zassert_true(fingerprint_auth_enabled());
+
+	/* Once fp_task closed the enrollment, a session can be established. */
+	zassert_true(WAIT_FOR(!fp_task_session_busy(),
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+	zassert_equal(establish_session(), EC_SUCCESS);
+}
+
 ZTEST(fpsensor_auth_commands, test_fp_command_generate_challenge)
 {
 	ec_response_fp_generate_challenge challenge_response{};
@@ -1612,6 +1668,14 @@ ZTEST(fpsensor_auth_commands,
 	zassert_true((status & FP_CONTEXT_STATUS_SESSION_ESTABLISHED) == 0);
 }
 
+ZTEST(fpsensor_auth_commands,
+      test_fp_command_establish_session_deepsleep_allowed)
+{
+	/* FP_MODE_DEEPSLEEP is the only bit that stays set while idle. */
+	global_context.sensor_mode = FP_MODE_DEEPSLEEP;
+	zassert_equal(establish_session(), EC_SUCCESS);
+}
+
 ZTEST(fpsensor_auth_commands, test_fp_command_establish_session_busy)
 {
 	ec_status rv;
@@ -1623,13 +1687,18 @@ ZTEST(fpsensor_auth_commands, test_fp_command_establish_session_busy)
 		FP_MODE_RESET_SENSOR,
 		FP_MODE_ENCRYPT_TEMPLATE,
 		FP_MODE_DECRYPT_TEMPLATE,
+		FP_MODE_FINGER_DOWN,
+		FP_MODE_FINGER_UP,
+		FP_MODE_CAPTURE,
+		FP_MODE_SENSOR_MAINTENANCE,
+		FP_MODE_DEEPSLEEP | FP_MODE_FINGER_DOWN,
 	};
 
 	/* Pretend that the session nonce was generated. */
 	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET;
 
 	for (uint32_t mode : modes) {
-		/* Pretend that an operation on templates is running. */
+		/* Pretend that fp_task has a mode to handle. */
 		global_context.sensor_mode = mode;
 
 		rv = test_send_host_command(EC_CMD_FP_ESTABLISH_SESSION, 0,
@@ -1761,12 +1830,25 @@ static void before_fpsensor_auth_commands(void *fixture)
 #endif
 
 	/*
-	 * Reset fingerprint context, session secrets, and sensor mode for a
-	 * clean state.
+	 * Some tests set crypto modes directly, which would make FP_MODE(0)
+	 * below fail. Clear sensor_mode first, then if fp_task is busy or has
+	 * an open enrollment from a previous test, drain it before resetting
+	 * the sensor/context underneath it.
+	 */
+	global_context.sensor_mode = 0;
+	if (fp_task_session_busy()) {
+		uint32_t mode_output;
+		zassert_equal(fp_set_sensor_mode(0, &mode_output, std::nullopt),
+			      EC_RES_SUCCESS);
+		zassert_true(WAIT_FOR(!fp_task_session_busy(),
+				      kEnrollmentStateTimeoutUs, k_msleep(1)));
+	}
+
+	/*
+	 * Reset fingerprint context and session secrets for a clean state.
 	 */
 	fp_reset_and_clear_context();
 	reset_session();
-	global_context.sensor_mode = 0;
 }
 
 ZTEST_SUITE(fpsensor_auth_commands, nullptr, fpsensor_auth_commands_setup,

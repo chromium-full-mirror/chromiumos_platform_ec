@@ -1092,6 +1092,67 @@ ZTEST_USER(fpsensor_match, test_match_index_beyond_valid_templates_fails)
 	}
 }
 
+namespace
+{
+/* -1 isn't a valid EC status, so a fake that never ran can't pass. */
+struct PreemptedMatchResult {
+	int cancel = -1;
+	uint32_t mode_after_cancel = std::numeric_limits<uint32_t>::max();
+	int establish_session = -1;
+};
+PreemptedMatchResult preempted_match;
+
+/*
+ * Stands in for the matching algorithm, which runs on fp_task: cancels the
+ * match with FP_MODE(0) and tries to establish a session, like host commands
+ * preempting fp_task.
+ */
+int cancel_and_establish_session_in_match(const fingerprint_algorithm *, void *,
+					  uint32_t, const uint8_t *, bool,
+					  int32_t *match_index,
+					  uint32_t *update_bitmap)
+{
+	ec_params_fp_mode cancel_params = { .mode = 0 };
+	ec_response_fp_mode response = {
+		.mode = std::numeric_limits<uint32_t>::max(),
+	};
+	ec_params_fp_establish_session session_params{};
+
+	preempted_match.cancel =
+		ec_cmd_fp_mode(nullptr, &cancel_params, &response);
+	preempted_match.mode_after_cancel = response.mode;
+	preempted_match.establish_session =
+		ec_cmd_fp_establish_session(nullptr, &session_params);
+	*match_index = 0;
+	*update_bitmap = 0;
+	return FP_MATCH_RESULT_MATCH;
+}
+} // namespace
+
+ZTEST_USER(fpsensor_match, test_establish_session_busy_during_match)
+{
+	preempted_match = {};
+
+	load_example_templates(1);
+
+	/* Pretend that the session nonce was generated. */
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET;
+
+	mock_alg_match_fake.custom_fake = cancel_and_establish_session_in_match;
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	zassert_equal(preempted_match.cancel, EC_RES_SUCCESS);
+	/* The mode was cleared, so BUSY must come from fp_task's state. */
+	zassert_equal(preempted_match.mode_after_cancel, 0u);
+	zassert_equal(preempted_match.establish_session, EC_RES_BUSY);
+	/* BUSY must not reset the context: the template is still loaded. */
+	zassert_equal(global_context.templ_valid, 1);
+
+	/* fp_task is done with the match. */
+	zassert_false(fp_task_session_busy());
+}
+
 static void *fpsensor_setup(void)
 {
 	struct ec_params_fp_seed fp_seed_params = {
@@ -1179,4 +1240,11 @@ static void fpsensor_before(void *f)
 	fp_get_next_event((uint8_t *)&fp_events);
 }
 
-ZTEST_SUITE(fpsensor_match, NULL, fpsensor_setup, fpsensor_before, NULL, NULL);
+static void fpsensor_after(void *)
+{
+	/* Some tests pretend that a session nonce was generated. */
+	global_context.fp_encryption_status &= ~FP_CONTEXT_SESSION_NONCE_SET;
+}
+
+ZTEST_SUITE(fpsensor_match, nullptr, fpsensor_setup, fpsensor_before,
+	    fpsensor_after, nullptr);

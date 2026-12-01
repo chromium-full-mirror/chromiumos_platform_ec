@@ -163,6 +163,16 @@ void fp_reset_context(void);
  */
 void fp_reset_and_clear_context(void);
 
+/**
+ * Check whether fp_task could still write state that belongs to the current
+ * session, so the session must not be reset (e.g. by
+ * EC_CMD_FP_ESTABLISH_SESSION).
+ *
+ * @return true if fp_task is handling an event or an enrollment is open,
+ * false otherwise.
+ */
+bool fp_task_session_busy();
+
 /*
  * Get the next FP event.
  *

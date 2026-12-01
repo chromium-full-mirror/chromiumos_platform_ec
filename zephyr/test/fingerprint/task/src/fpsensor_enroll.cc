@@ -15,6 +15,7 @@
 #include <zephyr/ztest.h>
 #include <zephyr/ztest_assert.h>
 
+#include <cstdint>
 #include <drivers/fingerprint.h>
 #include <drivers/fingerprint_sim.h>
 #include <ec_commands.h>
@@ -23,6 +24,7 @@
 #include <fpsensor/fpsensor_auth_commands.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <limits>
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
@@ -130,6 +132,8 @@ ZTEST_USER(fpsensor_enroll, test_enroll_start_failure)
 
 	/* Make sure that 'enroll_finish' callback was NOT called. */
 	zassert_equal(mock_alg_enroll_finish_fake.call_count, 0);
+	/* A failed start doesn't leave the enrollment open. */
+	zassert_false(fp_task_session_busy());
 }
 
 ZTEST_USER(fpsensor_enroll, test_enroll_configure_detect)
@@ -532,6 +536,8 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step_finish_success)
 	zassert_equal(test_info_buffer->template_info.template_valid, 1);
 	/* Don't forget that template_dirty is a bitmask. */
 	zassert_equal(test_info_buffer->template_info.template_dirty, 0x1);
+	/* A completed enrollment is closed. */
+	zassert_false(fp_task_session_busy());
 }
 
 ZTEST_USER(fpsensor_enroll, test_enroll_max_capacity_reached)
@@ -595,6 +601,7 @@ ZTEST_USER(fpsensor_enroll, test_enroll_max_capacity_reached)
 		      "Enrollment session should have been deactivated");
 	zassert_equal(mock_alg_enroll_finish_fake.call_count, 1,
 		      "Algorithm enrollment state should be aborted");
+	zassert_false(fp_task_session_busy());
 }
 
 ZTEST_USER(fpsensor_enroll, test_enroll_positive_match_secret_classic_flow)
@@ -658,6 +665,211 @@ ZTEST_USER(fpsensor_enroll, test_enroll_positive_match_secret_auth_flow)
 	zassert_equal(global_context.templ_valid, 0);
 }
 
+namespace
+{
+
+/* How long to wait for fp_task to open or close an enrollment. */
+constexpr uint32_t kEnrollmentStateTimeoutUs = 100 * USEC_PER_MSEC;
+
+/* -1 isn't a valid EC status, so a fake that never ran can't pass. */
+struct PreemptedResult {
+	int cancel = -1;
+	uint32_t mode_after_cancel = std::numeric_limits<uint32_t>::max();
+	int establish_session = -1;
+};
+PreemptedResult preempted_result;
+
+/*
+ * Sends the host commands that can preempt fp_task: cancel with FP_MODE(0),
+ * then try to establish a session.
+ */
+void cancel_and_establish_session()
+{
+	ec_params_fp_mode cancel_params = { .mode = 0 };
+	ec_response_fp_mode response = {
+		.mode = std::numeric_limits<uint32_t>::max(),
+	};
+	ec_params_fp_establish_session session_params{};
+
+	preempted_result.cancel =
+		ec_cmd_fp_mode(nullptr, &cancel_params, &response);
+	preempted_result.mode_after_cancel = response.mode;
+	preempted_result.establish_session =
+		ec_cmd_fp_establish_session(nullptr, &session_params);
+}
+
+/* Enroll start hook: runs on fp_task while it opens an enrollment. */
+int cancel_and_establish_session_on_start(const fingerprint_algorithm *)
+{
+	cancel_and_establish_session();
+	return 0;
+}
+
+/* Enroll finish hook: requests a session while fp_task closes it. */
+int establish_session_on_finish(const fingerprint_algorithm *, void *)
+{
+	ec_params_fp_establish_session session_params{};
+
+	preempted_result.establish_session =
+		ec_cmd_fp_establish_session(nullptr, &session_params);
+	return 0;
+}
+
+/*
+ * Once nothing refuses the session, it resets the context and fails
+ * authenticating the zero-initialized enc_tpm_seed/tag in session_params.
+ */
+void assert_session_no_longer_refused()
+{
+	ec_params_fp_establish_session session_params{};
+
+	zassert_equal(ec_cmd_fp_establish_session(nullptr, &session_params),
+		      EC_RES_ERROR);
+	zassert_false(fp_tpm_seed_is_set());
+}
+
+/*
+ * The session requested while fp_task was busy was refused without changing
+ * any state, and is accepted once fp_task is done.
+ */
+void assert_preempted_session_refused()
+{
+	zassert_equal(preempted_result.establish_session, EC_RES_BUSY);
+	zassert_true(fp_tpm_seed_is_set());
+	assert_session_no_longer_refused();
+}
+
+/*
+ * Same, for a session requested right after cancelling with FP_MODE(0), which
+ * clears the mode at once.
+ */
+void assert_cancelled_and_session_refused()
+{
+	zassert_equal(preempted_result.cancel, EC_RES_SUCCESS);
+	zassert_equal(preempted_result.mode_after_cancel, 0u);
+	assert_preempted_session_refused();
+}
+
+} // namespace
+
+ZTEST_USER(fpsensor_enroll, test_establish_session_busy_while_enrollment_opens)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_ENROLL_SESSION | FP_MODE_ENROLL_IMAGE,
+	};
+	ec_response_fp_mode response{};
+
+	preempted_result = {};
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET |
+					       FP_ENC_STATUS_SEED_SET;
+	mock_alg_enroll_start_fake.custom_fake =
+		cancel_and_establish_session_on_start;
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_true(WAIT_FOR(mock_alg_enroll_finish_fake.call_count == 1 &&
+				      !fp_task_session_busy(),
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+
+	zassert_equal(mock_alg_enroll_start_fake.call_count, 1);
+	/*
+	 * The mode was cleared and the enrollment isn't open yet, so only
+	 * fp_task handling the mode change can refuse the session. fp_task
+	 * then handled the cancel and closed the enrollment.
+	 */
+	assert_cancelled_and_session_refused();
+}
+
+ZTEST_USER(fpsensor_enroll, test_establish_session_busy_while_enrollment_closes)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_ENROLL_SESSION | FP_MODE_ENROLL_IMAGE,
+	};
+	ec_response_fp_mode response{};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_true(WAIT_FOR(mock_alg_enroll_start_fake.call_count == 1,
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+
+	preempted_result = {};
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET |
+					       FP_ENC_STATUS_SEED_SET;
+	mock_alg_enroll_finish_fake.custom_fake = establish_session_on_finish;
+
+	/* Cancel it; fp_task closes it with fp_enrollment_finish(). */
+	params.mode = 0;
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_true(WAIT_FOR(!fp_task_session_busy(),
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+
+	zassert_equal(mock_alg_enroll_finish_fake.call_count, 1);
+	/* The session is refused until the enrollment is closed. */
+	assert_preempted_session_refused();
+}
+
+/*
+ * A session can't be established while fp_task captures an image, so a frame
+ * captured for the previous session can't be processed in the new one.
+ */
+ZTEST_USER(fpsensor_enroll, test_establish_session_busy_during_capture)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_CAPTURE |
+			(FP_CAPTURE_SIMPLE_IMAGE << FP_MODE_CAPTURE_TYPE_SHIFT),
+	};
+	ec_response_fp_mode response{};
+	fingerprint_sensor_state state{};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	k_msleep(1);
+
+	preempted_result = {};
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET |
+					       FP_ENC_STATUS_SEED_SET;
+
+	/* Put a finger on the sensor and preempt fp_task while it captures. */
+	fingerprint_get_state(fp_sim, &state);
+	state.finger_state = FINGERPRINT_FINGER_STATE_PRESENT;
+	state.acquire_image_hook = cancel_and_establish_session;
+	fingerprint_set_state(fp_sim, &state);
+	fingerprint_run_callback(fp_sim);
+	zassert_true(WAIT_FOR(preempted_result.establish_session != -1 &&
+				      !fp_task_session_busy(),
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+
+	assert_cancelled_and_session_refused();
+}
+
+/*
+ * Captures that don't need a finger are handled while fp_task processes the
+ * mode change, then fp_task goes back to waiting for an event without running
+ * the rest of the loop, so this also checks that it is no longer busy then.
+ */
+ZTEST_USER(fpsensor_enroll,
+	   test_establish_session_busy_during_no_finger_capture)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_CAPTURE |
+			(FP_CAPTURE_PATTERN0 << FP_MODE_CAPTURE_TYPE_SHIFT),
+	};
+	ec_response_fp_mode response{};
+	fingerprint_sensor_state state{};
+
+	preempted_result = {};
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET |
+					       FP_ENC_STATUS_SEED_SET;
+
+	fingerprint_get_state(fp_sim, &state);
+	state.acquire_image_hook = cancel_and_establish_session;
+	fingerprint_set_state(fp_sim, &state);
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	zassert_true(WAIT_FOR(preempted_result.establish_session != -1 &&
+				      !fp_task_session_busy(),
+			      kEnrollmentStateTimeoutUs, k_msleep(1)));
+
+	assert_cancelled_and_session_refused();
+}
+
 static void *fpsensor_setup(void)
 {
 	/* Start shimmed tasks. */
@@ -715,4 +927,20 @@ static void fpsensor_before(void *f)
 	fp_get_next_event((uint8_t *)&fp_events);
 }
 
-ZTEST_SUITE(fpsensor_enroll, NULL, fpsensor_setup, fpsensor_before, NULL, NULL);
+static void fpsensor_after(void *)
+{
+	fingerprint_sensor_state state{};
+
+	/*
+	 * fpsensor_before() sends FP_MODE(0) before resetting the fakes, so a
+	 * failed test must not leave a hook that sends host commands.
+	 */
+	mock_alg_enroll_start_fake.custom_fake = nullptr;
+	mock_alg_enroll_finish_fake.custom_fake = nullptr;
+	fingerprint_get_state(fp_sim, &state);
+	state.acquire_image_hook = nullptr;
+	fingerprint_set_state(fp_sim, &state);
+}
+
+ZTEST_SUITE(fpsensor_enroll, nullptr, fpsensor_setup, fpsensor_before,
+	    fpsensor_after, nullptr);
