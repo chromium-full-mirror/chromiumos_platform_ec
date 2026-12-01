@@ -19,6 +19,7 @@
 #include <fpsensor/fpsensor_image_frame_params.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <task.h>
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
@@ -556,6 +557,61 @@ ZTEST_USER(fpsensor_capture,
 	/* Confirm that FP_FRAME host command will return an error. */
 	zassert_equal(ec_cmd_fp_frame_v1(NULL, &frame_request, frame_buffer),
 		      EC_RES_INVALID_PARAM);
+}
+
+namespace
+{
+struct AcquireImageHookObservation {
+	int calls = 0;
+	task_id_t task_id = TASK_ID_INVALID;
+	bool detect_mode_on_entry = false;
+};
+AcquireImageHookObservation acquire_image_hook_observation;
+
+void record_acquire_image_hook()
+{
+	fingerprint_sensor_state state{};
+
+	fingerprint_get_state(fp_sim, &state);
+	acquire_image_hook_observation.calls++;
+	acquire_image_hook_observation.task_id = task_get_current();
+	acquire_image_hook_observation.detect_mode_on_entry = state.detect_mode;
+}
+} // namespace
+
+ZTEST_USER(fpsensor_capture, test_finger_capture_runs_acquire_image_hook)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_CAPTURE |
+			(FP_CAPTURE_SIMPLE_IMAGE << FP_MODE_CAPTURE_TYPE_SHIFT),
+	};
+	ec_response_fp_mode response{};
+	fingerprint_sensor_state state{};
+
+	acquire_image_hook_observation = {};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	k_msleep(1);
+
+	/* Put finger on the sensor and hook the acquisition. */
+	fingerprint_get_state(fp_sim, &state);
+	state.finger_state = FINGERPRINT_FINGER_STATE_PRESENT;
+	state.acquire_image_hook = record_acquire_image_hook;
+	fingerprint_set_state(fp_sim, &state);
+
+	fingerprint_run_callback(fp_sim);
+	k_msleep(1);
+
+	/* The hook ran once, on the fingerprint task, before the capture. */
+	zassert_equal(acquire_image_hook_observation.calls, 1);
+	zassert_equal(acquire_image_hook_observation.task_id, TASK_ID_FPSENSOR);
+	zassert_true(acquire_image_hook_observation.detect_mode_on_entry);
+
+	/* The capture completed after the hook returned. */
+	fingerprint_get_state(fp_sim, &state);
+	zassert_false(state.detect_mode);
+	zassert_equal(state.last_acquire_image_mode,
+		      FINGERPRINT_CAPTURE_TYPE_SIMPLE_IMAGE);
 }
 
 static void *fpsensor_setup(void)

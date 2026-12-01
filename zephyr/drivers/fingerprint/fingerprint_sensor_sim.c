@@ -134,6 +134,10 @@ static int fp_simulator_acquire_image(const struct device *dev,
 	uint32_t frame_size = 0;
 	uint32_t offset = 0;
 
+	if (data->state.acquire_image_hook != NULL) {
+		data->state.acquire_image_hook();
+	}
+
 	bool apply_image_offset =
 		(mode != FINGERPRINT_CAPTURE_TYPE_VENDOR_FORMAT &&
 		 mode != FINGERPRINT_CAPTURE_TYPE_QUALITY_TEST);
