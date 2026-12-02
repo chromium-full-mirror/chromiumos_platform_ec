@@ -504,7 +504,7 @@ class Renode(Platform):
         cmd = [
             "./util/renode-ec-launch",
             "--board",
-            board_config.name,
+            test_config.build_board or board_config.name,
             "--uart",
             str(uart_pty),
             "--gdb-port",

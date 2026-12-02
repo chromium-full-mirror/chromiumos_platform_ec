@@ -1534,6 +1534,87 @@ class RunDeviceTestsTest(unittest.TestCase):
             )
         )
 
+    def _flash_renode(
+        self,
+        board_config: run_device_tests.BoardConfig,
+        test_config: run_device_tests.TestConfig,
+    ) -> tuple[bool, list[str], str | None]:
+        launched_cmds: list[list[str]] = []
+
+        def fake_popen(cmd: list[str], **_kwargs: object) -> _FakeProcess:
+            launched_cmds.append(cmd)
+            uart_path = Path(cmd[cmd.index("--uart") + 1])
+            uart_path.symlink_to("/dev/null")
+            return _FakeProcess()
+
+        self.enterContext(
+            mock.patch.object(
+                subprocess, "Popen", autospec=True, side_effect=fake_popen
+            )
+        )
+
+        with run_device_tests.Renode() as platform:
+            uart_pty = platform.get_console(board_config)
+            flashed = platform.flash(
+                board_config=board_config,
+                image_path="/tmp/panic_data.bin",
+                flasher=run_device_tests.JTRACE,
+                remote_ip="",
+                remote_port=0,
+                test_config=test_config,
+                zephyr=False,
+            )
+
+        self.assertEqual(len(launched_cmds), 1)
+        return flashed, launched_cmds[0], uart_pty
+
+    def test_renode_flash_uses_test_build_board_when_set(self) -> None:
+        flashed, cmd, uart_pty = self._flash_renode(
+            run_device_tests.DARTMONKEY_CONFIG,
+            run_device_tests.TestConfig(
+                test_name="panic_data",
+                build_board="nami_fp",
+            ),
+        )
+
+        self.assertTrue(flashed)
+        self.assertEqual(
+            cmd,
+            [
+                "./util/renode-ec-launch",
+                "--board",
+                "nami_fp",
+                "--uart",
+                uart_pty,
+                "--gdb-port",
+                "0",
+                "--ec",
+                "panic_data",
+            ],
+        )
+
+    def test_renode_flash_falls_back_to_board_config_name(self) -> None:
+        flashed, cmd, uart_pty = self._flash_renode(
+            run_device_tests.DARTMONKEY_CONFIG,
+            run_device_tests.TestConfig(test_name="panic_data"),
+        )
+
+        self.assertTrue(flashed)
+        self.assertEqual(
+            cmd,
+            [
+                "./util/renode-ec-launch",
+                "--board",
+                "dartmonkey",
+                "--uart",
+                uart_pty,
+                "--gdb-port",
+                "0",
+                "--ec",
+                "panic_data",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
