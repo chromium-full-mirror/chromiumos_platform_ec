@@ -1168,8 +1168,7 @@ ZTEST(isl923x_hibernate, test_isl9238c_resume)
 
 	/* Part 1: Happy path */
 	control1_expected =
-		isl923x_emul_peek_reg(isl923x_emul, ISL923X_REG_CONTROL1) |
-		ISL923X_C1_ENABLE_PSYS;
+		isl923x_emul_peek_reg(isl923x_emul, ISL923X_REG_CONTROL1);
 	control2_expected =
 		isl923x_emul_peek_reg(isl923x_emul, ISL923X_REG_CONTROL2) &
 		~ISL923X_C2_COMPARATOR;
@@ -1198,8 +1197,7 @@ ZTEST(isl923x_hibernate, test_isl9238c_resume)
 		      control3_expected);
 
 	/* Part 2: Fail reading each register and check for error code */
-	int registers[] = { ISL923X_REG_CONTROL1, ISL923X_REG_CONTROL2,
-			    ISL9238_REG_CONTROL3 };
+	int registers[] = { ISL923X_REG_CONTROL2, ISL9238_REG_CONTROL3 };
 
 	for (int i = 0; i < ARRAY_SIZE(registers); i++) {
 		i2c_common_emul_set_read_fail_reg(COMMON_DATA, registers[i]);

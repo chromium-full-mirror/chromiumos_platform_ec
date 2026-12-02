@@ -704,9 +704,12 @@ static void isl923x_init(int chgnum)
 	if (raw_read16(chgnum, ISL923X_REG_CONTROL1, &reg))
 		goto init_fail;
 	/*
-	 * Disable amon/bmon by default.
+	 * Disable amon/bmon by default, and ensure PSYS is disabled when
+	 * unused (e.g., after a sysjump from an older RO image).
 	 */
 	reg |= ISL923X_C1_DISABLE_MON;
+	if (!IS_ENABLED(CONFIG_CHARGER_PSYS))
+		reg &= ~ISL923X_C1_ENABLE_PSYS;
 
 	if (raw_write16(chgnum, ISL923X_REG_CONTROL1, reg))
 		goto init_fail;
@@ -1185,10 +1188,11 @@ enum ec_error_list isl9238c_hibernate(int chgnum)
 
 enum ec_error_list isl9238c_resume(int chgnum)
 {
-	/* Revert everything in isl9238c_hibernate() */
-	RETURN_ERROR(raw_update16(chgnum, ISL923X_REG_CONTROL1,
-				  ISL923X_C1_ENABLE_PSYS, MASK_SET));
-
+	/*
+	 * Revert changes made in isl9238c_hibernate(), except PSYS which is
+	 * managed via HOOK_CHIPSET_RESUME/HOOK_CHIPSET_SUSPEND when
+	 * CONFIG_CHARGER_PSYS is enabled.
+	 */
 	RETURN_ERROR(raw_update16(chgnum, ISL923X_REG_CONTROL2,
 				  ISL923X_C2_COMPARATOR, MASK_CLR));
 
