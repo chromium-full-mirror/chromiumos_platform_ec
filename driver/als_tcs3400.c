@@ -248,10 +248,11 @@ __overridable void tcs3400_translate_to_xyz(struct motion_sensor_t *s,
 		crgb_data[i] = normalize_channel_data(s, crgb_data[i]);
 
 	/* IR removal */
-	ir = FP_TO_INT(fp_mul(INT_TO_FP(crgb_data[1] + crgb_data[2] +
-					crgb_data[3] - crgb_data[0]),
-			      rgb_drv_data->calibration.irt) /
-		       2);
+	ir = FP_TO_INT(
+		((fp_inter_t)rgb_drv_data->calibration.irt *
+		 (crgb_data[RED_CRGB_IDX] + crgb_data[GREEN_CRGB_IDX] +
+		  crgb_data[BLUE_CRGB_IDX] - crgb_data[CLEAR_CRGB_IDX])) /
+		2);
 
 	for (i = 0; i < ARRAY_SIZE(crgb_prime); i++) {
 		if (crgb_data[i] < ir)
