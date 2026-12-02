@@ -155,6 +155,10 @@ __overridable void tc_snk_power_off(int port)
 {
 }
 
+__overridable void tc_snk_prepare_hard_reset(int port)
+{
+}
+
 __overridable void pe_invalidate_explicit_contract(int port)
 {
 }

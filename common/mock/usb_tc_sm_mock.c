@@ -151,6 +151,10 @@ void tc_snk_power_off(int port)
 {
 }
 
+void tc_snk_prepare_hard_reset(int port)
+{
+}
+
 void tc_request_power_swap(int port)
 {
 }
