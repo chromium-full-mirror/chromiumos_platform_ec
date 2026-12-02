@@ -26,6 +26,13 @@ void pd_vbus_low(int port)
 	(void)port;
 }
 
+static enum battery_present mock_battery_present = BP_YES;
+
+__override enum battery_present battery_is_present(void)
+{
+	return mock_battery_present;
+}
+
 /* Charge supplier priority: lower number indicates higher priority. */
 const int supplier_priority[] = {
 	[CHARGE_SUPPLIER_TEST1] = 0, [CHARGE_SUPPLIER_TEST2] = 1,
@@ -115,6 +122,7 @@ static void initialize_charge_table(int current, int voltage, int ceil)
 	int i, j;
 	struct charge_port_info charge;
 
+	mock_battery_present = BP_YES;
 	charge_manager_set_override(OVERRIDE_OFF);
 	set_charge_port_to_reject(CHARGE_PORT_NONE);
 	charge.current = current;
@@ -852,6 +860,44 @@ static int test_available_current(void)
 	return EC_SUCCESS;
 }
 
+static int test_retain_port_battery_disconnected(void)
+{
+	struct charge_port_info charge = {
+		.current = 500,
+		.voltage = 5000,
+	};
+
+	initialize_charge_table(0, 5000, 5000);
+	TEST_ASSERT(active_charge_port == CHARGE_PORT_NONE);
+
+	charge_manager_update_charge(CHARGE_SUPPLIER_TEST2, 0, &charge);
+	wait_for_charge_manager_refresh();
+	TEST_ASSERT(active_charge_port == 0);
+	TEST_ASSERT(charge_manager_get_supplier() == CHARGE_SUPPLIER_TEST2);
+
+	/* With battery disconnected, retain active port on loss of supplier. */
+	mock_battery_present = BP_NO;
+	charge_manager_invalidate_suppliers(0);
+	wait_for_charge_manager_refresh();
+	TEST_ASSERT(active_charge_port == 0);
+	TEST_ASSERT(charge_manager_get_supplier() == CHARGE_SUPPLIER_NONE);
+
+	/* Subsequent port selection must not index charge_supplier (-1). */
+	TEST_ASSERT(charge_manager_get_selected_charge_port() == 0);
+	charge_manager_set_ceil(0, 0, 1000);
+	wait_for_charge_manager_refresh();
+	TEST_ASSERT(active_charge_port == 0);
+	TEST_ASSERT(charge_manager_get_supplier() == CHARGE_SUPPLIER_NONE);
+
+	/* Reconnecting battery allows switching back to CHARGE_PORT_NONE. */
+	mock_battery_present = BP_YES;
+	charge_manager_set_ceil(0, 0, 5000);
+	wait_for_charge_manager_refresh();
+	TEST_ASSERT(active_charge_port == CHARGE_PORT_NONE);
+
+	return EC_SUCCESS;
+}
+
 void run_test(int argc, const char **argv)
 {
 	test_reset();
@@ -867,6 +913,7 @@ void run_test(int argc, const char **argv)
 	RUN_TEST(test_unknown_dualrole_capability);
 	RUN_TEST(test_invalidate_suppliers_port);
 	RUN_TEST(test_available_current);
+	RUN_TEST(test_retain_port_battery_disconnected);
 
 	/* Some handlers are still running after the test ends. */
 	crec_sleep(2);

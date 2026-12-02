@@ -189,6 +189,11 @@ static int is_valid_port(int port)
 	return 1;
 }
 
+static bool is_valid_supplier(int supplier)
+{
+	return supplier >= 0 && supplier < CHARGE_SUPPLIER_COUNT;
+}
+
 static bool is_valid_override_port(int port)
 {
 	return (OVERRIDE_DONT_CHARGE <= port) && (port < CHARGE_PORT_COUNT);
@@ -853,8 +858,10 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 		 * Since PDC will reset PDOs when receive new SRC Caps.
 		 * Only keep current charge_supplier when the PDO is non zero.
 		 */
-		if (available_charge[charge_supplier][best_port].current != 0 ||
-		    available_charge[charge_supplier][best_port].voltage != 0)
+		if (is_valid_supplier(charge_supplier) &&
+		    (available_charge[charge_supplier][best_port].current !=
+			     0 ||
+		     available_charge[charge_supplier][best_port].voltage != 0))
 			best_supplier = charge_supplier;
 	}
 
