@@ -370,11 +370,15 @@ static int tcs3400_post_events(struct motion_sensor_t *s, uint32_t last_ts,
 	 * This routine will only get called from ALS sensor driver.
 	 */
 	struct motion_sensor_t *rgb_s = s + 1;
-	const uint8_t is_calibration =
-		TCS3400_RGB_DRV_DATA(rgb_s)->calibration_mode;
+	struct tcs3400_rgb_drv_data_t *rgb_drv_data =
+		TCS3400_RGB_DRV_DATA(rgb_s);
+	const uint8_t is_calibration = rgb_drv_data->calibration_mode;
+	const struct tcs_saturation_t *sat_p = &rgb_drv_data->saturation;
 	uint8_t buf[TCS_RGBC_DATA_SIZE]; /* holds raw data read from chip */
 	int32_t xyz_data[3] = { 0, 0, 0 };
 	uint16_t raw_data[CRGB_COUNT]; /* holds raw CRGB assembled from buf[] */
+	bool clear_saturated;
+	bool at_min_sensitivity;
 	int *last_v;
 	int32_t lux = 0;
 	int ret;
@@ -413,11 +417,22 @@ static int tcs3400_post_events(struct motion_sensor_t *s, uint32_t last_ts,
 	/* get lux value */
 	lux = is_calibration ? xyz_data[Y] : get_lux_from_xyz(s, xyz_data);
 
+	/*
+	 * If the clear channel remains saturated at minimum sensitivity
+	 * (minimum gain and shortest integration time), report UINT16_MAX
+	 * instead of dropping the event so the host is not left stuck at the
+	 * last pre-saturation lux reading.
+	 */
+	clear_saturated = (raw_data[CLEAR_CRGB_IDX] == TCS_SATURATION_LEVEL);
+	at_min_sensitivity = (sat_p->again == TCS_MIN_AGAIN) &&
+			     (sat_p->atime == TCS_MAX_ATIME);
+	if (!is_calibration && clear_saturated && at_min_sensitivity)
+		lux = UINT16_MAX;
+
 	/* if clear channel data changed, send illuminance upstream */
 	last_v = s->raw_xyz;
 	if (is_calibration ||
-	    ((raw_data[CLEAR_CRGB_IDX] != TCS_SATURATION_LEVEL) &&
-	     (last_v[X] != lux))) {
+	    ((!clear_saturated || at_min_sensitivity) && (last_v[X] != lux))) {
 		if (is_spoof(s))
 			last_v[X] = s->spoof_xyz[X];
 		else
