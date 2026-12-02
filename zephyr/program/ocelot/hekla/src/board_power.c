@@ -88,7 +88,6 @@ static void board_s0ix_rails_cb(struct ap_power_ev_callback *cb,
 		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 0);
 		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl_ls_en),
 				0);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_ssd_pln), 0);
 		break;
 	case AP_POWER_RESUME:
 		/* S0ix/S3 -> S0: turn on board VRs */
@@ -96,7 +95,6 @@ static void board_s0ix_rails_cb(struct ap_power_ev_callback *cb,
 				1);
 		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 1);
 		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_touchpad_en), 1);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_ssd_pln), 1);
 		break;
 	default:
 		break;
