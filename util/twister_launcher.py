@@ -11,7 +11,9 @@ parameters that may be used, please consult the Twister documentation.
 """
 
 import argparse
+import contextlib
 import json
+import logging
 import os
 import pathlib
 from pathlib import Path
@@ -24,6 +26,21 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+sys.path.insert(
+    1, str(Path(__file__).resolve().parents[1] / "zephyr" / "zmake")
+)
+
+# pylint: disable=wrong-import-position,import-error
+from zmake.repository_prep import fix_lcov_info_paths
+from zmake.repository_prep import fix_symlinks
+from zmake.repository_prep import prepared_workspace
+from zmake.repository_prep import remap_to_shadow
+from zmake.repository_prep import RepositoryPrepError
+
+
+# pylint: enable=wrong-import-position,import-error
 
 
 # Paths under the EC base dir that contain tests. This is used to define
@@ -52,8 +69,12 @@ DAGWOOD_PLATFORMS = {"it8xxx2/it82002aw", "npcx9/npcx9m7f", "realtek/rts5912"}
 
 # Additional upstream test paths that we want to run on dagwood.
 DAGWOOD_TEST_PATHS = [
+    Path("tests/kernel/context"),
+    Path("tests/kernel/sleep"),
     Path("tests/kernel/sys_timer"),
     Path("tests/kernel/tickless"),
+    Path("tests/kernel/timer/timeout_churn"),
+    Path("tests/kernel/timer/timer_api"),
 ]
 
 # These tests require a board specific overlay upstream. The dagwood platform
@@ -95,6 +116,19 @@ def find_checkout() -> Path:
     except (IndexError, AssertionError):
         # Not in the chroot or matching directory structure
         return None
+
+
+def find_shadow_checkouts():
+    """Return (origin, shadow) checkout roots if in a shadow workspace."""
+    origin = os.environ.get("ZMAKE_ORIGIN_CHECKOUT")
+    shadow = find_checkout()
+    if not origin or not shadow:
+        return None, None
+    origin_path = Path(origin).resolve()
+    shadow_path = shadow.resolve()
+    if origin_path == shadow_path:
+        return None, None
+    return origin_path, shadow_path
 
 
 def find_paths():
@@ -258,52 +292,8 @@ def get_coreboot_toolchain_flags(ec_base):
     return out
 
 
-def main():
-    """Run Twister using defaults for the EC project."""
-
-    # Get paths for the build.
-    (
-        ec_base,
-        zephyr_base,
-        zephyr_modules_dir,
-        pigweed_dir,
-        zephyr_modules_private_dir,
-    ) = find_paths()
-    zephyr_base = zephyr_base.resolve()
-
-    zephyr_modules = []
-
-    # Add all third_pary modules
-    for module_name in THIRD_PARTY_MODULES:
-        module_path = zephyr_modules_dir / module_name
-        if module_path.exists():
-            zephyr_modules.append(module_path.resolve())
-    for module_name in THIRD_PARTY_PRIVATE_MODULES:
-        module_path = zephyr_modules_private_dir / module_name
-        if module_path.exists():
-            zephyr_modules.append(module_path.resolve())
-
-    # Add the EC dir as a module if not already included (resolve all paths to
-    # account for symlinked or relative paths)
-    if ec_base.resolve() not in zephyr_modules:
-        zephyr_modules.append(ec_base)
-
-    if pigweed_dir.resolve() not in zephyr_modules:
-        zephyr_modules.append(pigweed_dir)
-
-    # Twister CLI args
-    twister_cli = [
-        sys.executable,
-        str(zephyr_base / "scripts" / "twister"),  # Executable path
-        "--ninja",
-        f"-x=DTS_ROOT={str( ec_base / 'zephyr')}",
-        f"-x=SYSCALL_INCLUDE_DIRS={str(ec_base / 'zephyr' / 'include' / 'drivers')}",
-        f"-x=ZEPHYR_BASE={zephyr_base}",
-        f"-x=ZEPHYR_MODULES={';'.join([str(p) for p in zephyr_modules])}",
-        f"-x=Python3_EXECUTABLE={sys.executable}",
-        f"-x=PW_ROOT={str(pigweed_dir)}",
-    ]
-
+def _parse_args(argv=None):
+    """Parse launcher CLI flags while leaving remaining args for Twister."""
     # `-T` flags (used for specifying test directories to build and run)
     # require special handling. When run without `-T` flags, Twister will
     # search for tests in `zephyr_base`. This is undesirable and we want
@@ -360,8 +350,63 @@ def main():
         "--coverage",
         action="store_true",
     )
+    parser.add_argument("--no-shadow", action="store_true", default=False)
+    return parser.parse_known_args(argv)
 
-    intercepted_args, other_args = parser.parse_known_args()
+
+def _run_twister(intercepted_args, other_args) -> int:
+    """Run Twister using defaults for the EC project."""
+
+    # Get paths for the build.
+    (
+        ec_base,
+        zephyr_base,
+        zephyr_modules_dir,
+        pigweed_dir,
+        zephyr_modules_private_dir,
+    ) = find_paths()
+    origin_checkout, shadow_checkout = find_shadow_checkouts()
+    if intercepted_args.zephyr_base:
+        zephyr_base = Path(intercepted_args.zephyr_base)
+        if shadow_checkout:
+            zephyr_base = Path(
+                remap_to_shadow(zephyr_base, origin_checkout, shadow_checkout)
+            )
+    zephyr_base = zephyr_base.resolve()
+
+    zephyr_modules = []
+
+    # Add all third_pary modules
+    for module_name in THIRD_PARTY_MODULES:
+        module_path = zephyr_modules_dir / module_name
+        if module_path.exists():
+            zephyr_modules.append(module_path.resolve())
+    for module_name in THIRD_PARTY_PRIVATE_MODULES:
+        module_path = zephyr_modules_private_dir / module_name
+        if module_path.exists():
+            zephyr_modules.append(module_path.resolve())
+
+    # Add the EC dir as a module if not already included (resolve all paths to
+    # account for symlinked or relative paths)
+    if ec_base.resolve() not in zephyr_modules:
+        zephyr_modules.append(ec_base)
+
+    if pigweed_dir.resolve() not in zephyr_modules:
+        zephyr_modules.append(pigweed_dir)
+
+    # Twister CLI args
+    twister_cli = [
+        sys.executable,
+        str(zephyr_base / "scripts" / "twister"),  # Executable path
+        "--ninja",
+        f"-x=DTS_ROOT={str( ec_base / 'zephyr')}",
+        f"-x=SYSCALL_INCLUDE_DIRS={str(ec_base / 'zephyr' / 'include' / 'drivers')}",
+        f"-x=ZEPHYR_BASE={zephyr_base}",
+        f"-x=ZEPHYR_MODULES={';'.join([str(p) for p in zephyr_modules])}",
+        f"-x=Python3_EXECUTABLE={sys.executable}",
+        f"-x=PW_ROOT={str(pigweed_dir)}",
+        "-x=CONFIG_DEPRECATED_KCONFIGS_AS_ERRORS=n",
+    ]
 
     # We allow help to run outside the sandbox.
     if intercepted_args.help:
@@ -392,6 +437,10 @@ def main():
     if intercepted_args.testsuite_root:
         # Pass user-provided -T args when present.
         for arg in intercepted_args.testsuite_root:
+            if shadow_checkout:
+                mapped = remap_to_shadow(arg, origin_checkout, shadow_checkout)
+                if Path(mapped).exists():
+                    arg = str(mapped)
             twister_cli.extend(["-T", arg])
     else:
         # Use this set of test suite roots when no -T args are present. This
@@ -431,7 +480,7 @@ def main():
         twister_cli.extend(
             [
                 "--quarantine-list",
-                str(Path(__file__).resolve().parent / "broken_tests.yaml"),
+                str(ec_base / "util" / "broken_tests.yaml"),
             ]
         )
 
@@ -475,6 +524,7 @@ def main():
         twister_cli.extend([f"-x=TOOLCHAIN_ROOT={toolchain_root}"])
         extra_env_vars = {
             "TOOLCHAIN_ROOT": toolchain_root,
+            "ZEPHYR_BASE": str(zephyr_base),
             # TODO(https://github.com/zephyrproject-rtos/zephyr/issues/59453):
             # This ought to be passed as a CMake variable but can't due to how
             # Zephyr calls verify-toolchain.cmake
@@ -534,6 +584,20 @@ def main():
             close_fds=False,  # For GNUMakefile jobserver
         )
 
+        if shadow_checkout:
+            out_path = Path(intercepted_args.outdir)
+            if out_path.resolve().is_relative_to(shadow_checkout):
+                if intercepted_args.coverage:
+                    fix_lcov_info_paths(
+                        out_path, origin_checkout, shadow_checkout
+                    )
+            else:
+                fix_symlinks(out_path, shadow_checkout, origin_checkout)
+                if intercepted_args.coverage:
+                    fix_lcov_info_paths(
+                        out_path, shadow_checkout, origin_checkout
+                    )
+
         if result.returncode == 0:
             print("TEST EXECUTION SUCCESSFUL")
         else:
@@ -543,8 +607,43 @@ def main():
         if is_tool("rdb") and intercepted_args.upload_cros_rdb:
             upload_results(ec_base, intercepted_args.outdir)
 
-        sys.exit(result.returncode)
+        return result.returncode
+
+
+def main(argv=None) -> int:
+    """Prepare workspace if needed and invoke Twister."""
+    intercepted_args, other_args = _parse_args(argv)
+    intercepted_args.outdir = os.path.abspath(intercepted_args.outdir)
+    intercepted_args.zephyr_base = os.environ.get("ZEPHYR_BASE")
+    logging.basicConfig(
+        format="%(levelname)s: %(message)s",
+        level=logging.INFO if intercepted_args.verbose else logging.WARNING,
+    )
+
+    with contextlib.ExitStack() as stack:
+        checkout = find_checkout()
+        workspace_prepared = os.environ.get(
+            "ZMAKE_WORKSPACE_PREPARED"
+        ) == "1" or (
+            checkout is not None
+            and any(
+                (checkout / rel / ".workspace_prepared").exists()
+                for rel in (".", "src", "src/platform/ec")
+            )
+        )
+        if (
+            checkout is not None
+            and not intercepted_args.help
+            and not workspace_prepared
+        ):
+            try:
+                stack.enter_context(
+                    prepared_workspace(intercepted_args, checkout=checkout)
+                )
+            except RepositoryPrepError:
+                return 1
+        return _run_twister(intercepted_args, other_args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

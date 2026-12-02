@@ -29,8 +29,6 @@ config PLATFORM_EC_LED_PWM
 	  is used by the LED PWM module to set the board LEDs in response to
 	  power and charging events.
 
-if PLATFORM_EC_LED_PWM
-
 config PLATFORM_EC_LED_PWM_TASK_DISABLED
 	bool "Disable common PWM LEDs Task"
 	help
@@ -42,7 +40,7 @@ config PLATFORM_EC_LED_PWM_TASK_DISABLED
 
 config PLATFORM_EC_CONSOLE_CMD_LEDTEST
 	bool "Console command: ledtest"
-	default y
+	default y if PLATFORM_EC_LED_PWM
 	help
 	  Enable the "ledtest" command. This command lets you override the
 	  automatic control of the platform LEDs. For example:
@@ -54,6 +52,8 @@ config PLATFORM_EC_CONSOLE_CMD_LEDTEST
 	  to automatic control:
 
 	    ledtest 0 disable
+
+if PLATFORM_EC_LED_PWM
 
 config PLATFORM_EC_LED_PWM_CHARGE_COLOR
 	int "Battery charging LED color"

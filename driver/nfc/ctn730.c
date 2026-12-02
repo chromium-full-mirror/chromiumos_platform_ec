@@ -15,6 +15,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 /*
  * Configuration
  */
@@ -149,7 +151,7 @@ static int _i2c_read(int i2c_port, uint8_t *in, int in_len)
 
 	rv = i2c_xfer(i2c_port, CTN730_I2C_ADDR, NULL, 0, in, in_len);
 	if (rv) {
-		crec_msleep(_wake_up_delay_ms);
+		k_msleep(_wake_up_delay_ms);
 		rv = i2c_xfer(i2c_port, CTN730_I2C_ADDR, NULL, 0, in, in_len);
 	}
 	if (rv)
@@ -175,7 +177,7 @@ static int _send_command(struct pchg *ctx, const struct ctn730_msg *cmd)
 		      sizeof(*cmd) + cmd->length, NULL, 0);
 
 	if (rv) {
-		crec_msleep(_wake_up_delay_ms);
+		k_msleep(_wake_up_delay_ms);
 		rv = i2c_xfer(i2c_port, CTN730_I2C_ADDR, (void *)cmd,
 			      sizeof(*cmd) + cmd->length, NULL, 0);
 	}
@@ -193,7 +195,7 @@ static int ctn730_reset(struct pchg *ctx)
 	 * especially if it's long (e.g. ~1 ms) since the PCHG state machine
 	 * may try to access the I2C bus, which is held low by ctn730.
 	 */
-	udelay(15);
+	k_busy_wait(15);
 	gpio_set_level(GPIO_WLC_NRST_CONN, 1);
 	return EC_SUCCESS_IN_PROGRESS;
 }
@@ -409,7 +411,7 @@ static int _process_payload_event(struct pchg *ctx, struct ctn730_msg *res)
 			 * ctn730 isn't immediately ready for i2c write after
 			 * normal mode initialization (b:178096436).
 			 */
-			crec_msleep(5);
+			k_msleep(5);
 		} else if (buf[0] == WLC_HOST_CTRL_RESET_EVT_DOWNLOAD_MODE) {
 			if (len != WLC_HOST_CTRL_RESET_EVT_DOWNLOAD_MODE_SIZE)
 				return EC_ERROR_INVAL;
@@ -660,7 +662,8 @@ static int ctn730_bist(struct pchg *ctx, uint8_t test_id)
  * @param buf_len Size of <buf>
  * @return        enum ec_error_list
  */
-static int _send_command_blocking(struct pchg *ctx, uint8_t *buf, int buf_len)
+static int _send_command_blocking(const struct shell *sh, struct pchg *ctx,
+				  uint8_t *buf, int buf_len)
 {
 	int i2c_port = ctx->cfg->i2c_port;
 	int irq_pin = ctx->cfg->irq_pin;
@@ -679,13 +682,13 @@ static int _send_command_blocking(struct pchg *ctx, uint8_t *buf, int buf_len)
 
 	/* Busy loop */
 	while (gpio_get_level(irq_pin) == 0 && !rv) {
-		udelay(1 * MSEC);
+		k_busy_wait(1 * MSEC);
 		rv = timestamp_expired(deadline, NULL);
 		watchdog_reload();
 	}
 
 	if (rv) {
-		ccprintf("Response timeout\n");
+		shell_print(sh, "Response timeout");
 		rv = EC_ERROR_TIMEOUT;
 		goto exit;
 	}
@@ -697,7 +700,7 @@ static int _send_command_blocking(struct pchg *ctx, uint8_t *buf, int buf_len)
 	_print_header(res);
 
 	if (sizeof(*res) + res->length > buf_len) {
-		ccprintf("RSP size exceeds buffer\n");
+		shell_print(sh, "RSP size exceeds buffer");
 		rv = EC_ERROR_OVERFLOW;
 		goto exit;
 	}
@@ -726,7 +729,7 @@ const struct pchg_drv ctn730_drv = {
 	.bist = ctn730_bist,
 };
 
-static int cc_ctn730(int argc, const char **argv)
+static int cc_ctn730(const struct shell *sh, size_t argc, const char **argv)
 {
 	int port;
 	char *end;
@@ -736,11 +739,11 @@ static int cc_ctn730(int argc, const char **argv)
 	int rv;
 
 	if (argc < 4)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	port = strtoi(argv[1], &end, 0);
 	if (*end || port < 0 || board_get_pchg_count() <= port)
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	cmd->message_type = CTN730_MESSAGE_TYPE_COMMAND;
 
@@ -748,7 +751,7 @@ static int cc_ctn730(int argc, const char **argv)
 		int tag = strtoi(argv[3], &end, 0);
 
 		if (*end || tag < 0 || 0x07 < tag)
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 
 		cmd->instruction = WLC_HOST_CTRL_DUMP_STATUS;
 		cmd->length = WLC_HOST_CTRL_DUMP_STATUS_CMD_SIZE;
@@ -757,7 +760,7 @@ static int cc_ctn730(int argc, const char **argv)
 		int id = strtoi(argv[3], &end, 0);
 
 		if (*end || id < 0)
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 
 		cmd->instruction = WLC_HOST_CTRL_BIST;
 		cmd->payload[0] = id;
@@ -772,23 +775,24 @@ static int cc_ctn730(int argc, const char **argv)
 			cmd->length = 1;
 			break;
 		default:
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 		}
 	} else {
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 	}
 
-	rv = _send_command_blocking(&pchgs[port], buf, sizeof(buf));
+	rv = _send_command_blocking(sh, &pchgs[port], buf, sizeof(buf));
 	if (rv)
-		return rv;
+		return ec_error_to_errno(rv);
 
-	ccprintf("STATUS_%s\n", _text_status_code(res->payload[0]));
+	shell_print(sh, "STATUS_%s", _text_status_code(res->payload[0]));
 	hexdump(res->payload, res->length);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(ctn730, cc_ctn730,
-			"<port> dump/bist <tag/id>"
-			"\n\t<port> dump <tag>"
-			"\n\t<port> bist <test_id>",
-			"Control ctn730");
+SHELL_CMD_ARG_REGISTER(ctn730, NULL,
+		       "Control ctn730\n"
+		       "Usage: ctn730 <port> dump/bist <tag/id>"
+		       "\n\t<port> dump <tag>"
+		       "\n\t<port> bist <test_id>",
+		       cc_ctn730, 4, 0);

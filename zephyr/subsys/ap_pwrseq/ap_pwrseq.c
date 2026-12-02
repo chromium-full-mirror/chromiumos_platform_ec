@@ -38,11 +38,10 @@ struct ap_pwrseq_data {
 		DT_NODE_HAS_PROP(node_id, application),                      \
 		(DT_FOREACH_PROP_ELEM(node_id, application,                  \
 				      AP_PWRSEQ_EACH_SUB_STATE_STR_DEFINE)), \
-		(COND_CODE_1(DT_NODE_HAS_PROP(node_id, chipset),             \
-			     (DT_FOREACH_PROP_ELEM(                          \
-				     node_id, chipset,                       \
-				     AP_PWRSEQ_EACH_SUB_STATE_STR_DEFINE)),  \
-			     ())))
+		(IF_ENABLED(DT_NODE_HAS_PROP(node_id, chipset),              \
+			    (DT_FOREACH_PROP_ELEM(                           \
+				    node_id, chipset,                        \
+				    AP_PWRSEQ_EACH_SUB_STATE_STR_DEFINE)))))
 
 static const char *const ap_pwrseq_state_str[AP_POWER_STATE_COUNT] = {
 	"UNINIT",
@@ -94,14 +93,9 @@ static void ap_pwrseq_send_exit_callback(const struct device *dev,
 static uint32_t ap_pwrseq_wait_event(const struct device *dev)
 {
 	struct ap_pwrseq_data *const data = dev->data;
-	uint32_t events;
 
-	events = k_event_wait(&data->evt, AP_PWRSEQ_EVENT_MASK, false,
-			      Z_FOREVER);
-	/* Clear all events posted */
-	k_event_clear(&data->evt, events);
-
-	return events & AP_PWRSEQ_EVENT_MASK;
+	return k_event_wait_safe(&data->evt, AP_PWRSEQ_EVENT_MASK, false,
+				 Z_FOREVER);
 }
 
 static void ap_pwrseq_thread(void *arg, void *unused1, void *unused2)

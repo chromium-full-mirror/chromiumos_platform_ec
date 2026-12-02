@@ -71,14 +71,14 @@ void print_flag(int port, int set_or_clear, int flag);
 		print_flag(port, 1, flag);          \
 		atomic_or(&tc[port].flags, (flag)); \
 	} while (0)
-#define TC_CLR_FLAG(port, flag)                             \
-	do {                                                \
-		print_flag(port, 0, flag);                  \
-		atomic_clear_bits(&tc[port].flags, (flag)); \
+#define TC_CLR_FLAG(port, flag)                       \
+	do {                                          \
+		print_flag(port, 0, flag);            \
+		atomic_and(&tc[port].flags, ~(flag)); \
 	} while (0)
 #else
 #define TC_SET_FLAG(port, flag) atomic_or(&tc[port].flags, (flag))
-#define TC_CLR_FLAG(port, flag) atomic_clear_bits(&tc[port].flags, (flag))
+#define TC_CLR_FLAG(port, flag) atomic_and(&tc[port].flags, ~(flag))
 #endif
 #define TC_CHK_FLAG(port, flag) (tc[port].flags & (flag))
 
@@ -348,19 +348,9 @@ static struct bit_name flag_bit_names[] = {
 BUILD_ASSERT(ARRAY_SIZE(flag_bit_names) == TC_FLAGS_COUNT);
 
 static struct bit_name event_bit_names[] = {
-	{ TASK_EVENT_SYSJUMP_READY, "SYSJUMP_READY" },
-	{ TASK_EVENT_IPC_READY, "IPC_READY" },
 	{ TASK_EVENT_PD_AWAKE, "PD_AWAKE" },
-	{ TASK_EVENT_PECI_DONE, "PECI_DONE" },
-	{ TASK_EVENT_I2C_IDLE, "I2C_IDLE" },
-#ifdef TASK_EVENT_PS2_DONE
-	{ TASK_EVENT_PS2_DONE, "PS2_DONE" },
-#endif
-	{ TASK_EVENT_DMA_TC, "DMA_TC" },
-	{ TASK_EVENT_ADC_DONE, "ADC_DONE" },
 	{ TASK_EVENT_RESET_DONE, "RESET_DONE" },
 	{ TASK_EVENT_WAKE, "WAKE" },
-	{ TASK_EVENT_MUTEX, "MUTEX" },
 	{ TASK_EVENT_TIMER, "TIMER" },
 	{ PD_EVENT_TX, "TX" },
 	{ PD_EVENT_CC, "CC" },
@@ -369,7 +359,6 @@ static struct bit_name event_bit_names[] = {
 	{ PD_EVENT_DEVICE_ACCESSED, "DEVICE_ACCESSED" },
 	{ PD_EVENT_POWER_STATE_CHANGE, "POWER_STATE_CHANGE" },
 	{ PD_EVENT_SEND_HARD_RESET, "SEND_HARD_RESET" },
-	{ PD_EVENT_SYSJUMP, "SYSJUMP" },
 };
 
 static void print_bits(int port, const char *desc, int value,
@@ -474,6 +463,8 @@ static void pd_update_dual_role_config(int port);
 /* Forward declare common, private functions */
 static void set_state_tc(const int port, const enum usb_tc_state new_state);
 test_export_static enum usb_tc_state get_state_tc(const int port);
+static enum usb_tc_state get_last_state_tc(const int port);
+static bool tc_state_is_attached(enum usb_tc_state state);
 static bool in_ct_state(int port);
 
 /* Enable variable for Try.SRC states */
@@ -621,8 +612,7 @@ static bool pd_comm_allowed_by_policy(void)
 static void tc_policy_pd_enable(int port, int en)
 {
 	if (en)
-		atomic_clear_bits(&tc[port].pd_disabled_mask,
-				  PD_DISABLED_BY_POLICY);
+		atomic_and(&tc[port].pd_disabled_mask, ~PD_DISABLED_BY_POLICY);
 	else
 		atomic_or(&tc[port].pd_disabled_mask, PD_DISABLED_BY_POLICY);
 
@@ -632,8 +622,8 @@ static void tc_policy_pd_enable(int port, int en)
 static void tc_enable_pd(int port, int en)
 {
 	if (en)
-		atomic_clear_bits(&tc[port].pd_disabled_mask,
-				  PD_DISABLED_NO_CONNECTION);
+		atomic_and(&tc[port].pd_disabled_mask,
+			   ~PD_DISABLED_NO_CONNECTION);
 	else
 		atomic_or(&tc[port].pd_disabled_mask,
 			  PD_DISABLED_NO_CONNECTION);
@@ -647,7 +637,7 @@ __maybe_unused static void tc_enable_try_src(int en)
 	if (en)
 		atomic_or(&pd_try_src, 1);
 	else
-		atomic_clear_bits(&pd_try_src, 1);
+		atomic_and(&pd_try_src, ~1);
 }
 
 /*
@@ -681,6 +671,35 @@ static void tc_detached(int port)
 	if (IS_ENABLED(CONFIG_USBC_SS_MUX))
 		usb_mux_set(port, USB_PD_MUX_NONE, USB_SWITCH_DISCONNECT,
 			    tc[port].polarity);
+
+	if (IS_ENABLED(CONFIG_CHARGE_MANAGER))
+		charge_manager_update_dualrole(port, CAP_UNKNOWN);
+}
+
+static void tc_debug_detach(const int port)
+{
+	enum usb_tc_state curr_state = get_state_tc(port);
+	enum usb_tc_state last_state = get_last_state_tc(port);
+
+	/*
+	 * Waking from LowPowerMode or toggling between Unattached states
+	 * never attaches a partner.
+	 */
+	if (last_state == TC_LOW_POWER_MODE ||
+	    last_state == TC_UNATTACHED_SNK || last_state == TC_UNATTACHED_SRC)
+		return;
+
+	/*
+	 * When exiting Attached.SNK or Attached.SRC, only debug detach if a
+	 * DTS partner was connected and we are not performing a Power Role
+	 * Swap.
+	 */
+	if ((curr_state == TC_ATTACHED_SNK || curr_state == TC_ATTACHED_SRC) &&
+	    (!TC_CHK_FLAG(port, TC_FLAGS_TS_DTS_PARTNER) ||
+	     TC_CHK_FLAG(port, TC_FLAGS_REQUEST_PR_SWAP)))
+		return;
+
+	tcpm_debug_detach(port);
 }
 
 static inline void pd_set_dual_role_and_event(int port,
@@ -1028,7 +1047,7 @@ void pd_set_suspend(int port, int suspend)
 					wait * SUSPEND_SLEEP_DELAY);
 				return;
 			}
-			crec_msleep(SUSPEND_SLEEP_DELAY);
+			k_msleep(SUSPEND_SLEEP_DELAY);
 		}
 	} else {
 		TC_CLR_FLAG(port, TC_FLAGS_REQUEST_SUSPEND);
@@ -1098,12 +1117,15 @@ void pd_vbus_low(int port)
 	TC_CLR_FLAG(port, TC_FLAGS_VBUS_NEVER_LOW);
 }
 
+static bool tc_state_is_attached(enum usb_tc_state state)
+{
+	return state == TC_ATTACHED_SRC || state == TC_ATTACHED_SNK ||
+	       state == TC_CT_UNATTACHED_SNK || state == TC_CT_ATTACHED_SNK;
+}
+
 int pd_is_connected(int port)
 {
-	return (IS_ATTACHED_SRC(port) ||
-		(get_state_tc(port) == TC_CT_UNATTACHED_SNK) ||
-		(get_state_tc(port) == TC_CT_ATTACHED_SNK) ||
-		IS_ATTACHED_SNK(port));
+	return tc_state_is_attached(get_state_tc(port));
 }
 
 bool pd_is_disconnected(int port)
@@ -1306,6 +1328,21 @@ static bool tc_perform_src_hard_reset(int port)
 }
 
 /*
+ * TCPCI requires the Sink to remove its sink connection upon reception of or
+ * prior to transmitting a Hard Reset. Invalidate every supplier, including
+ * those that only track VBUS presence, so charge_manager opens the sink path.
+ */
+void tc_snk_prepare_hard_reset(int port)
+{
+	if (!IS_ATTACHED_SNK(port))
+		return;
+
+	sink_stop_drawing_current(port);
+	if (IS_ENABLED(CONFIG_CHARGE_MANAGER))
+		charge_manager_invalidate_suppliers(port);
+}
+
+/*
  * Wait for recovery after a hard reset.  Call repeatedly until true is
  * returned, signaling that the hard reset is complete.
  */
@@ -1341,6 +1378,11 @@ static bool tc_perform_snk_hard_reset(int port)
 			/*
 			 * Partner dropped Vbus, reduce our current consumption
 			 * and await its return.
+			 *
+			 * Only relevant for a PD source that never sent Source
+			 * Capabilities. A PD source that already sent a message
+			 * would have stopped sinking earlier. A non-PD source
+			 * would never have reached vSafe0V.
 			 */
 			sink_stop_drawing_current(port);
 
@@ -1549,19 +1591,31 @@ void tc_state_init(int port)
 
 	/*
 	 * If this is non-EFS2 device, battery is not present or at some minimum
-	 * voltage and EC RO doesn't keep power-on reset flag after reset caused
-	 * by H1, then don't apply CC open because it will cause brown out.
-	 *
-	 * Please note that we are checking if CONFIG_BOARD_RESET_AFTER_POWER_ON
-	 * is defined now, but actually we need to know if it was enabled in
-	 * EC RO! It was assumed that if CONFIG_BOARD_RESET_AFTER_POWER_ON is
-	 * defined now it was defined in EC RO too.
+	 * voltage, then don't apply CC open because it will cause brown out.
 	 */
-	if (!IS_ENABLED(CONFIG_BOARD_RESET_AFTER_POWER_ON) &&
-	    !IS_ENABLED(CONFIG_VBOOT_EFS2) && IS_ENABLED(CONFIG_BATTERY) &&
+	if (!IS_ENABLED(CONFIG_VBOOT_EFS2) && IS_ENABLED(CONFIG_BATTERY) &&
 	    !pd_is_battery_capable()) {
 		first_state = TC_UNATTACHED_SNK;
 	}
+
+#if !defined(CONFIG_BATTERY) && defined(CONFIG_CHARGE_MANAGER) && \
+	CONFIG_DEDICATED_CHARGE_PORT_COUNT > 0
+	/*
+	 * A battery-less board with a dedicated charge port (e.g. a barrel
+	 * jack) may be running from Type-C power alone. Applying CC open would
+	 * make the Type-C source remove VBUS and cut system power.
+	 *
+	 * The charge manager may not have selected a supplier yet, so check
+	 * the current the dedicated supplier has reported instead. Board code
+	 * reports it from HOOK_INIT, which runs before the PD task starts. If
+	 * it reports no current or hasn't reported yet, assume Type-C power
+	 * and skip ErrorRecovery.
+	 */
+	if (charge_manager_get_available_current(CHARGE_SUPPLIER_DEDICATED,
+						 DEDICATED_CHARGE_PORT) <= 0) {
+		first_state = TC_UNATTACHED_SNK;
+	}
+#endif
 
 	if (first_state == TC_UNATTACHED_SNK) {
 		/* Turn off any previous sourcing */
@@ -1651,7 +1705,11 @@ test_export_static enum usb_tc_state get_state_tc(const int port)
 /* Get the previous TypeC state. */
 static enum usb_tc_state get_last_state_tc(const int port)
 {
-	return tc[port].ctx.previous - &tc_states[0];
+	/* Default to returning TC_STATE_COUNT if no state has been set */
+	if (tc[port].ctx.previous == NULL)
+		return TC_STATE_COUNT;
+	else
+		return tc[port].ctx.previous - &tc_states[0];
 }
 
 static void print_current_state(const int port)
@@ -1707,19 +1765,6 @@ void tc_event_check(int port, int evt)
 	if (IS_ENABLED(CONFIG_AP_POWER_CONTROL)) {
 		if (evt & PD_EVENT_POWER_STATE_CHANGE)
 			handle_new_power_state(port);
-	}
-
-	if (IS_ENABLED(CONFIG_USB_PD_ALT_MODE_DFP)) {
-		int i;
-
-		/*
-		 * Notify all ports of sysjump
-		 */
-		if (evt & PD_EVENT_SYSJUMP) {
-			for (i = 0; i < CONFIG_USB_PD_PORT_MAX_COUNT; i++)
-				dpm_set_mode_exit_request(i);
-			notify_sysjump_ready();
-		}
 	}
 
 	if (evt & PD_EVENT_UPDATE_DUAL_ROLE) {
@@ -1935,8 +1980,7 @@ static __maybe_unused int reset_device_and_notify(int port)
 	 * waking the TCPC, but it has also set PD_EVENT_TCPC_RESET again, which
 	 * would result in a second, unnecessary init.
 	 */
-	atomic_clear_bits(task_get_event_bitmap(task_get_current()),
-			  PD_EVENT_TCPC_RESET);
+	task_wait_event_mask(PD_EVENT_TCPC_RESET, 0);
 
 	waiting_tasks = atomic_clear(&tc[port].tasks_waiting_on_reset);
 
@@ -2000,8 +2044,7 @@ void pd_prevent_low_power_mode(int port, int prevent)
 	if (prevent)
 		atomic_or(&tc[port].tasks_preventing_lpm, current_task_mask);
 	else
-		atomic_clear_bits(&tc[port].tasks_preventing_lpm,
-				  current_task_mask);
+		atomic_and(&tc[port].tasks_preventing_lpm, ~current_task_mask);
 }
 #endif /* CONFIG_USB_PD_TCPC_LOW_POWER */
 
@@ -2167,7 +2210,13 @@ static void tc_unattached_snk_entry(const int port)
 	tc[port].cc_state = PD_CC_UNSET;
 
 	if (get_last_state_tc(port) != TC_UNATTACHED_SRC) {
-		tc_detached(port);
+		/*
+		 * Only run detach cleanup on initial entry or if a partner was
+		 * previously attached.
+		 */
+		if (get_last_state_tc(port) == TC_STATE_COUNT ||
+		    tc_state_is_attached(get_last_state_tc(port)))
+			tc_detached(port);
 		print_current_state(port);
 	}
 
@@ -2186,7 +2235,7 @@ static void tc_unattached_snk_entry(const int port)
 	 * require we set CC Open before changing power roles with a debug
 	 * accessory.
 	 */
-	tcpm_debug_detach(port);
+	tc_debug_detach(port);
 	typec_select_pull(port, TYPEC_CC_RD);
 	typec_select_src_current_limit_rp(
 		port, typec_get_default_current_limit_rp(port));
@@ -2200,9 +2249,6 @@ static void tc_unattached_snk_entry(const int port)
 	 * down.
 	 */
 	bc12_role_change_handler(port, prev_data_role, tc[port].data_role);
-
-	if (IS_ENABLED(CONFIG_CHARGE_MANAGER))
-		charge_manager_update_dualrole(port, CAP_UNKNOWN);
 
 	tc_set_partner_role(port, PPC_DEV_DISCONNECTED, OCP_CLEAR);
 
@@ -2739,10 +2785,7 @@ static void tc_attached_snk_exit(const int port)
 	/* Stop drawing power */
 	sink_stop_drawing_current(port);
 
-	if (TC_CHK_FLAG(port, TC_FLAGS_TS_DTS_PARTNER) &&
-	    !TC_CHK_FLAG(port, TC_FLAGS_REQUEST_PR_SWAP)) {
-		tcpm_debug_detach(port);
-	}
+	tc_debug_detach(port);
 
 	/* Clear flags after checking Vconn status */
 	TC_CLR_FLAG(port, TC_FLAGS_REQUEST_PR_SWAP | TC_FLAGS_POWER_OFF_SNK);
@@ -2763,7 +2806,13 @@ static void tc_unattached_src_entry(const int port)
 	tc[port].cc_state = PD_CC_UNSET;
 
 	if (get_last_state_tc(port) != TC_UNATTACHED_SNK) {
-		tc_detached(port);
+		/*
+		 * Only run detach cleanup on initial entry or if a partner was
+		 * previously attached.
+		 */
+		if (get_last_state_tc(port) == TC_STATE_COUNT ||
+		    tc_state_is_attached(get_last_state_tc(port)))
+			tc_detached(port);
 		print_current_state(port);
 	}
 
@@ -2782,7 +2831,7 @@ static void tc_unattached_src_entry(const int port)
 	 * require we set CC Open before changing power roles with a debug
 	 * accessory.
 	 */
-	tcpm_debug_detach(port);
+	tc_debug_detach(port);
 	typec_select_pull(port, TYPEC_CC_RP);
 	typec_select_src_current_limit_rp(
 		port, typec_get_default_current_limit_rp(port));
@@ -2799,9 +2848,6 @@ static void tc_unattached_src_entry(const int port)
 	bc12_role_change_handler(port, prev_data_role, tc[port].data_role);
 
 	tc_set_partner_role(port, PPC_DEV_DISCONNECTED, OCP_CLEAR);
-
-	if (IS_ENABLED(CONFIG_CHARGE_MANAGER))
-		charge_manager_update_dualrole(port, CAP_UNKNOWN);
 
 	CLR_FLAGS_ON_DISCONNECT(port);
 	tc[port].ps_reset_state = PS_STATE0;
@@ -3307,10 +3353,9 @@ static void tc_attached_src_exit(const int port)
 		if (TC_CHK_FLAG(port, TC_FLAGS_VCONN_ON) &&
 		    !TC_CHK_FLAG(port, TC_FLAGS_CTVPD_DETECTED))
 			set_vconn(port, 0);
-
-		if (TC_CHK_FLAG(port, TC_FLAGS_TS_DTS_PARTNER))
-			tcpm_debug_detach(port);
 	}
+
+	tc_debug_detach(port);
 
 	/* Clear CTVPD detected after checking for Vconn */
 	TC_CLR_FLAG(port, TC_FLAGS_CTVPD_DETECTED);
@@ -3554,6 +3599,15 @@ static void tc_try_src_exit(const int port)
  */
 static void tc_try_wait_snk_entry(const int port)
 {
+	/*
+	 * TryWait.SNK can be entered from Try.SRC (unattached) or on a Sink
+	 * detach from Attached.SRC when Try.SRC is enabled. Run detach cleanup
+	 * when transitioning from an attached state because the subsequent
+	 * transition to Unattached.SNK will see TryWait.SNK as the last state.
+	 */
+	if (tc_state_is_attached(get_last_state_tc(port)))
+		tc_detached(port);
+
 	print_current_state(port);
 
 	tc_enable_pd(port, 0);

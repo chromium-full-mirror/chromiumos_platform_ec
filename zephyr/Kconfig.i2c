@@ -49,6 +49,12 @@ config PLATFORM_EC_CONSOLE_CMD_I2C_PORTMAP
 	  display the mapping of the I2C ports defined by the named-i2c-ports
 	  node to the physical port and remote port indexes.
 
+config PLATFORM_EC_CONSOLE_CMD_I2C_PROTECT
+	bool "Console command: i2cprotect"
+	help
+	  Enable the 'i2cprotect' console command to protect I2C buses from
+	  passthrough access.
+
 config PLATFORM_EC_CONSOLE_CMD_I2C_SPEED
 	bool "Console command: i2cspeed"
 	help
@@ -80,8 +86,8 @@ config PLATFORM_EC_SMBUS_PEC
 
 config PLATFORM_EC_I2C_READ_SIZE_BUFFER
 	int "Buffer size for i2c_read_sized_block"
-	default 1
 	default 32 if PLATFORM_EC_SMBUS_PEC
+	default 1
 	help
 	  The buffer size for i2c_read_sized_block. Set this to 256 could ensure
 	  that i2c_read_sized_block only call i2c_xfer_unlocked twice each try.

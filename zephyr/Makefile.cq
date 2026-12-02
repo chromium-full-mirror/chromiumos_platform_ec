@@ -15,6 +15,9 @@ TWISTER_COMMAND=cd $(PLATFORM_EC) && ./twister --outdir \
 ifdef COVERAGE
 TWISTER_COMMAND+=--coverage --coverage-formats=lcov
 endif
+ifneq ($(TWISTER_SUBSET),)
+TWISTER_COMMAND+=--subset $(TWISTER_SUBSET)
+endif
 
 PLATFORM_EC=$(abspath ..)
 PLATFORM=$(abspath ../..)
@@ -22,9 +25,10 @@ THIRD_PARTY=$(abspath ../../../third_party)
 BUILD=$(PLATFORM_EC)/build
 
 CPUS?=1
-LCOV_PARALLEL=--parallel $(CPUS)
+LCOV_CPUS?=$(CPUS)
+LCOV_PARALLEL=--parallel $(LCOV_CPUS)
 
-# test/mock is not a generator or system path. However, listing it here
+# zephyr/mock is not a generator or system path. However, listing it here
 # removes it from consideration in CQ coverage math, which is the intent.
 GENERATED_AND_SYSTEM_PATTERNS='**/.cache/**' \
 	'**/lib/gcc/**' \
@@ -33,8 +37,9 @@ GENERATED_AND_SYSTEM_PATTERNS='**/.cache/**' \
 	'**/usr/include/**' \
 	'**/usr/lib/**' \
 	'$(PLATFORM_EC)/build/**' \
-	'$(PLATFORM_EC)/test/mock/**' \
+	'$(PLATFORM_EC)/common/mock/**' \
 	'$(PLATFORM_EC)/twister-out*/**' \
+	'$(PLATFORM_EC)/zephyr/mock/**' \
 	'$(THIRD_PARTY)/zephyrproject/zephyr/arch/x86/**'
 TEST_PATTERNS='**/*_benchmark.cc' \
 	'**/*_emul.c' \
@@ -43,7 +48,7 @@ TEST_PATTERNS='**/*_benchmark.cc' \
 	'**/*_test.c' \
 	'**/*_test.cc' \
 	'**/*_test.h' \
-	'$(PLATFORM_EC)/test/mock/**' \
+	'$(PLATFORM_EC)/common/mock/**' \
 	'$(PLATFORM_EC)/include/mock/**' \
 	'$(PLATFORM_EC)/include/test_util.h' \
 	'$(PLATFORM_EC)/include/tests/**' \
@@ -69,10 +74,21 @@ TEST_PATTERNS='**/*_benchmark.cc' \
 	'$(THIRD_PARTY)/zephyrproject/zephyr/subsys/emul/**' \
 	'$(THIRD_PARTY)/zephyrproject/zephyr/subsys/testsuite/**'
 
-.PHONY: test twister_host twister_llvm test_host_utils
+.PHONY: test test_host test_llvm twister_host twister_llvm test_host_utils
+
+ifeq ($(filter 1/%,$(TWISTER_SUBSET)),$(TWISTER_SUBSET))
+test_host: zmake_unit_tests test_host_utils \
+	zephyr_check_compliance_unittest run_device_tests_unittest
+
+test_llvm: zmake_unit_tests test_host_utils
 
 test: zmake_unit_tests
 test: test_host_utils
+endif
+
+test_host: twister_host twister_coreboot_sdk
+
+test_llvm: twister_llvm
 ifdef COVERAGE
 # List all of the files expected by firmware_builder.py
 test: $(PLATFORM_EC)/twister-out-llvm/coverage.info # EC_ZEPHYR_TESTS_LLVM
@@ -82,7 +98,7 @@ test: $(BUILD)/zephyr/lcov.info # ALL_MERGED
 test: $(BUILD)/zephyr/lcov_no_tests.info # ALL_FILTERED
 test: special_boards_info # BOARD_ metric info files only
 else
-test: twister_host twister_llvm twister_coreboot_sdk zephyr_check_compliance_unittest
+test: test_host test_llvm
 endif
 
 ifdef COVERAGE
@@ -99,6 +115,10 @@ test_host_utils:
 
 zephyr_check_compliance_unittest:
 	$(PLATFORM_EC)/util/zephyr_check_compliance_unittest.py
+
+.PHONY: run_device_tests_unittest
+run_device_tests_unittest:
+	$(PLATFORM_EC)/test/run_device_tests_unittest.py
 
 twister_host $(PLATFORM_EC)/twister-out-host/coverage.info: TOOLCHAIN=host/gnu
 twister_host $(PLATFORM_EC)/twister-out-host/coverage.info: TOOLCHAIN_PATH=host
@@ -123,10 +143,14 @@ $(BUILD)/zephyr/zephyr_merged.info: $(BUILD)/zephyr/all_tests.info $(BUILD)/zeph
 	--ignore-errors inconsistent,inconsistent --ignore-errors unused,unused --ignore-errors gcov,gcov \
 	-a $(BUILD)/zephyr/all_tests.info -a $(BUILD)/zephyr/all_builds.info
 
+# In sharded parent builds, merge-shards produces lcov.info directly without
+# all_builds.info or zephyr_merged.info.
+ifneq ($(wildcard $(BUILD)/zephyr/all_builds.info)-$(wildcard $(BUILD)/zephyr/lcov.info),-$(BUILD)/zephyr/lcov.info)
 $(BUILD)/zephyr/lcov.info: $(BUILD)/zephyr/zephyr_merged.info
 	$(PLATFORM_EC)/util/lcov_stencil.py \
 	$(foreach p, $(GENERATED_AND_SYSTEM_PATTERNS), --exclude-pattern $(p)) \
 	-o $@ $<
+endif
 
 $(BUILD)/zephyr/lcov_no_tests.info: $(BUILD)/zephyr/lcov.info
 	$(PLATFORM_EC)/util/lcov_stencil.py \
@@ -134,7 +158,7 @@ $(BUILD)/zephyr/lcov_no_tests.info: $(BUILD)/zephyr/lcov.info
 	-o $@ $<
 
 $(BUILD)/zephyr/lcov_rpt: $(BUILD)/zephyr/lcov.info
-	/usr/bin/genhtml $(LCOV_PARALLEL) --branch-coverage -q -o $@ \
+	/usr/bin/genhtml --branch-coverage -q -o $@ \
 	--ignore-errors inconsistent,inconsistent --ignore-errors unused \
 	-t 'All boards and tests merged' -s $^
 
@@ -142,11 +166,6 @@ lcov_rpt: $(BUILD)/zephyr/lcov_rpt
 special_boards_info: $(foreach b, $(SPECIAL_BOARDS), $(BUILD)/zephyr/$(b)_final.info)
 special_boards_rpt: $(foreach b, $(SPECIAL_BOARDS), $(BUILD)/zephyr/$(b)_rpt)
 special_boards: special_boards_info special_boards_rpt
-
-$(BUILD)/zephyr/%_merged.info: $(BUILD)/zephyr/%/output/zephyr.info $(BUILD)/zephyr/all_tests.info
-	/usr/bin/lcov -o $@ --rc branch_coverage=1 --rc no_exception_branch=1 \
-	--ignore-errors inconsistent,inconsistent --ignore-errors unused,unused --ignore-errors gcov,gcov \
-	-a $(BUILD)/zephyr/all_tests.info -a $<
 
 BOARD_EXCLUDE_PATTERNS='$(PLATFORM_EC)/zephyr/drivers/cros_displight/*' \
 	'$(PLATFORM_EC)/zephyr/drivers/cros_flash/*' \
@@ -176,10 +195,11 @@ BOARD_EXCLUDE_PATTERNS='$(PLATFORM_EC)/zephyr/drivers/cros_displight/*' \
 	'$(PLATFORM_EC)/driver/tcpm/it8xxx2.c' \
 	$(GENERATED_AND_SYSTEM_PATTERNS) $(TEST_PATTERNS)
 
-$(BUILD)/zephyr/%_stenciled.info: $(BUILD)/zephyr/%/output/zephyr.info $(BUILD)/zephyr/%_merged.info
+$(BUILD)/zephyr/%_stenciled.info: $(BUILD)/zephyr/lcov.info
 	$(PLATFORM_EC)/util/lcov_stencil.py \
+	--test-name $* \
 	$(foreach p, $(BOARD_EXCLUDE_PATTERNS), --exclude-pattern $(p)) \
-	-o $@ $^
+	-o $@ $<
 
 .PRECIOUS: $(BUILD)/zephyr/%_final.info
 $(BUILD)/zephyr/%_final.info: $(BUILD)/zephyr/%_stenciled.info
@@ -204,3 +224,7 @@ clobber:
 	else \
 		echo "ccache not found, skipping ccache clear."; \
 	fi
+
+# Prints the value of a variable, e.g. make -s -f Makefile.cq print-TEST_PATTERNS
+print-%:
+	@printf '%s\n' $(or $($*),$(error $* is empty))

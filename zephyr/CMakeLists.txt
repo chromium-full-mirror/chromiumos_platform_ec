@@ -86,6 +86,10 @@ if(DEFINED CONFIG_PLATFORM_EC)
   # by another third-party C codebase.
   zephyr_compile_definitions("CHROMIUM_EC")
 
+  # Add CONFIG_ZEPHYR, which is commonly used to guard code for use
+  # with Zephyr builds only.
+  zephyr_compile_definitions("CONFIG_ZEPHYR")
+
 
   include(fpu.cmake)
 
@@ -269,11 +273,11 @@ if(CONFIG_PLATFORM_EC_DSP_REMOTE_BODY_DETECTION AND NOT CONFIG_PLATFORM_EC_BODY_
    zephyr_library_sources("${PLATFORM_EC}/common/body_detect_client.c")
 endif()
 
-zephyr_library_sources_ifdef(CONFIG_BODY_DETECTION_ALOGIRTHM_V1
+zephyr_library_sources_ifdef(CONFIG_BODY_DETECTION_ALGORITHM_V1
                                                 "${PLATFORM_EC}/common/body_detection.c"
                                                 "${PLATFORM_EC}/common/body_detect_client.c"
                                                 "${PLATFORM_EC}/common/body_detect_common.c")
-zephyr_library_link_libraries_ifdef(CONFIG_BODY_DETECTION_ALOGIRTHM_V2
+zephyr_library_link_libraries_ifdef(CONFIG_BODY_DETECTION_ALGORITHM_V2
                                                 vsensor.body_detection)
 
 zephyr_library_sources_ifdef(CONFIG_NAMED_ADC_CHANNELS
@@ -420,6 +424,8 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FINGERPRINT_AUTH_METHOD_ASCP
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_auth_ascp.cc")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FINGERPRINT_BTN_IGN_OUT
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_btn_ign_out.cc")
+zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FP_VENDOR_DATA
+						"${PLATFORM_EC}/common/fpsensor/fpsensor_vendor_data.cc")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FP_LED
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_led.cc")
 
@@ -499,12 +505,8 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWER_BUTTON
                                                 "${PLATFORM_EC}/common/power_button.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ
                                                 "${PLATFORM_EC}/power/common.c")
-zephyr_library_sources_ifdef(CONFIG_CHIPSET_ALDERLAKE_SLG4BD44540
-                                                "${PLATFORM_EC}/power/alderlake_slg4bd44540.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_AMD
                                                 "${PLATFORM_EC}/power/amd_x86.c")
-zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_COMETLAKE
-                                                "${PLATFORM_EC}/power/cometlake.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_ICELAKE
                                                 "${PLATFORM_EC}/power/icelake.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_INTEL
@@ -520,8 +522,6 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_MT8189
                                                 "${PLATFORM_EC}/power/mt8186.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_MT8196
                                                 "${PLATFORM_EC}/power/mt8186.c")
-zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_MT8192
-                                                "${PLATFORM_EC}/power/mt8192.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_SC7180
                                                 "${PLATFORM_EC}/power/qcom.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ_SC7280
@@ -545,7 +545,7 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_RWSIG_VERIFY
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_ROLLBACK
                                                 "${PLATFORM_EC}/common/rollback.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_SBRK
-                                                "${PLATFORM_EC}/libc/sbrk.c")
+                                                "${PLATFORM_EC}/common/sbrk.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_SHA256_SW
                                                 "${PLATFORM_EC}/common/sha256.c")
 if (NOT DEFINED CONFIG_PLATFORM_EC_SHA256_HW_ZEPHYR)
@@ -714,8 +714,6 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USB_PD_TCPM_TCPCI
                                                 "${PLATFORM_EC}/driver/tcpm/tcpci.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USB_PD_TCPM_ITE_ON_CHIP
                                                 "${PLATFORM_EC}/driver/tcpm/ite_pd_intc.c")
-zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USB_PD_TCPM_DRIVER_IT83XX
-                                                "${PLATFORM_EC}/driver/tcpm/it83xx.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USB_PD_TCPM_DRIVER_IT8XXX2
                                                 "${PLATFORM_EC}/driver/tcpm/it8xxx2.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USB_PD_TCPM_FUSB302
@@ -806,7 +804,9 @@ add_dependencies(app ec_version_header)
 # Include the directory containing the generated header.
 zephyr_include_directories("${CMAKE_CURRENT_BINARY_DIR}/include")
 
-if (DEFINED CONFIG_PIGWEED_LOG_TOKENIZED_LIB)
+if (DEFINED CONFIG_PIGWEED_LOG_TOKENIZED_LIB AND
+    NOT DEFINED CONFIG_BOARD_NATIVE_POSIX AND
+    NOT DEFINED CONFIG_BOARD_NATIVE_SIM)
   # Using -m pw_tokenizer.database generates a runpy warning
   # https://pwbug.dev/269622559
   set_property(GLOBAL APPEND PROPERTY extra_post_build_commands

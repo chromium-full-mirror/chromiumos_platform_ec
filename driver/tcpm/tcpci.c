@@ -6,7 +6,6 @@
 /* Type-C port manager */
 
 #include "anx74xx.h"
-#include "atomic.h"
 #include "compile_time_macros.h"
 #include "console.h"
 #include "ec_commands.h"
@@ -26,6 +25,8 @@
 #include "usb_pd_tcpm.h"
 #include "usb_pe_sm.h"
 #include "util.h"
+
+#include <zephyr/sys/atomic.h>
 
 #define CPRINTF(format, args...) cprintf(CC_USBPD, format, ##args)
 #define CPRINTS(format, args...) cprints(CC_USBPD, format, ##args)
@@ -541,23 +542,21 @@ int tcpci_tcpc_drp_toggle(int port)
 {
 	int rv;
 	enum tcpc_cc_pull pull;
+	int role;
 
 	/*
-	 * Set auto drp toggle
-	 *
-	 *     Set RC.DRP=1b (DRP)
-	 *     Set RC.RpValue=00b (smallest Rp to save power)
-	 *     Set RC.CC1=(Rp) or (Rd)
-	 *     Set RC.CC2=(Rp) or (Rd)
-	 *
-	 * TCPCI r1 wants both lines to be set to Rd
-	 * TCPCI r2 wants both lines to be set to Rp
-	 *
-	 * Set the Rp Value to be the minimal to save power
+	 * TCPCI Rev 1.0 and Rev 2.0 v1.2, section 4.4.5.2 allow starting
+	 * autonomous DRP toggling (RC.DRP=1b, RC.RpValue=00b for minimum power)
+	 * with CC1/CC2 set to either Rp/Rp or Rd/Rd. Set the opposite of the
+	 * current CC1 pull so as to alternate CC termination when entering DRP
+	 * Autotoggle.
 	 */
-	pull = (tcpc_config[port].flags & TCPC_FLAGS_TCPCI_REV2_0) ?
-		       TYPEC_CC_RP :
-		       TYPEC_CC_RD;
+	if (tcpc_read(port, TCPC_REG_ROLE_CTRL, &role) == EC_SUCCESS &&
+	    TCPC_REG_ROLE_CTRL_CC1(role) == TYPEC_CC_RP) {
+		pull = TYPEC_CC_RD;
+	} else {
+		pull = TYPEC_CC_RP;
+	}
 
 	rv = tcpci_set_role_ctrl(port, TYPEC_DRP, TYPEC_RP_USB, pull);
 	if (rv)
@@ -1364,20 +1363,22 @@ void tcpci_tcpc_alert_with_value(int port, int alert_value)
 		 */
 		if (IS_ENABLED(CONFIG_USB_PD_DUAL_ROLE_AUTO_TOGGLE) &&
 		    !IS_ENABLED(CONFIG_USB_PD_EVENT_DRIVEN_CC_STATE)) {
-			enum tcpc_cc_voltage_status cc1;
-			enum tcpc_cc_voltage_status cc2;
+			int status;
+			int rv;
 
 			/*
-			 * Some TCPCs generate CC Alerts when
-			 * drp auto toggle is active and nothing
-			 * is connected to the port. So, get the
-			 * CC line status and only generate a
-			 * PD_EVENT_CC if something is connected.
+			 * Some TCPCs generate CC Alerts when drp auto toggle is
+			 * active and nothing is connected to the port. So, get
+			 * the CC line status and only generate a PD_EVENT_CC
+			 * if something is connected or if DRP auto toggle is
+			 * no longer actively looking for connection.
 			 */
-			tcpci_tcpm_get_cc(port, &cc1, &cc2);
-			if (cc1 != TYPEC_CC_VOLT_OPEN ||
-			    cc2 != TYPEC_CC_VOLT_OPEN)
-				/* CC status cchanged, wake task */
+			rv = tcpc_read(port, TCPC_REG_CC_STATUS, &status);
+			if (rv == EC_SUCCESS &&
+			    (!TCPC_REG_CC_STATUS_LOOK4CONNECTION(status) ||
+			     !cc_is_open(TCPC_REG_CC_STATUS_CC1(status),
+					 TCPC_REG_CC_STATUS_CC2(status))))
+				/* CC status changed, wake task */
 				pd_event |= PD_EVENT_CC;
 		} else {
 			/* CC status changed, wake task */
@@ -1579,7 +1580,7 @@ int tcpci_tcpm_init(int port)
 			break;
 		if (--tries <= 0)
 			return error ? error : EC_ERROR_TIMEOUT;
-		crec_msleep(10);
+		k_msleep(10);
 	}
 
 	/*
@@ -1689,7 +1690,7 @@ int tcpci_tcpm_mux_init(const struct usb_mux *me)
 			break;
 		if (--tries <= 0)
 			return error ? error : EC_ERROR_TIMEOUT;
-		crec_msleep(10);
+		k_msleep(10);
 	}
 
 	/* Turn off all alerts and acknowledge any pending IRQ */

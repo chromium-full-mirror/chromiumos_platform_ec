@@ -21,16 +21,24 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <zephyr/linker/devicetree_regions.h>
-
 #include <array>
 #include <optional>
 #include <span>
+
+#ifdef CONFIG_ZEPHYR
+#include <zephyr/linker/devicetree_regions.h>
+#include <zephyr/toolchain.h>
 
 #if DT_NODE_EXISTS(DT_CHOSEN(cros_fp_fingerprint_memory_frame))
 #define FP_FRAME_SECTION                                       \
 	__attribute__((__section__(LINKER_DT_NODE_REGION_NAME( \
 		DT_CHOSEN(cros_fp_fingerprint_memory_frame)))))
+#elif defined(CONFIG_NOCACHE_MEMORY)
+/*
+ * Use uncacheable memory region for the frame buffer to enable SPI DMA
+ * transfers, which are unsupported on cached memory.
+ */
+#define FP_FRAME_SECTION __nocache
 #endif
 
 #if DT_NODE_EXISTS(DT_CHOSEN(cros_fp_fingerprint_memory_template))
@@ -38,6 +46,7 @@
 	__attribute__((__section__(LINKER_DT_NODE_REGION_NAME( \
 		DT_CHOSEN(cros_fp_fingerprint_memory_template)))))
 #endif
+#endif /* CONFIG_ZEPHYR */
 
 /* if no special memory regions are defined, fallback on regular SRAM */
 #ifndef FP_FRAME_SECTION
@@ -136,7 +145,8 @@ __test_only void fp_task_simulate(void);
 #endif
 
 /*
- * Clear one fingerprint template.
+ * Clear one fingerprint template and its positive match salt.
+ * Does nothing if |idx| >= FP_MAX_FINGER_COUNT.
  *
  * @param idx the index of the template to clear.
  */

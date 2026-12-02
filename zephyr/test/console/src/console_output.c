@@ -124,6 +124,13 @@ static const char *cputs_system_message = "cputs(CC_SYSTEM) test output";
 static const char *shell_invalid_param = "Parameter 1 invalid";
 static const char *shell_help_output = "Usage:";
 
+static int command_test_legacy(int argc, const char **argv)
+{
+	return EC_ERROR_PARAM1;
+}
+DECLARE_CONSOLE_COMMAND(test_legacy, command_test_legacy, "[arg]",
+			"Legacy command for testing");
+
 /* Verify that filtering Zephyr log messages still allows legacy
  * EC output through.
  */
@@ -155,7 +162,7 @@ ZTEST_F(console_output, test_legacy_output_with_log_filtered)
 	memset(tx_content, 0, sizeof(tx_content));
 
 	zassert_equal(shell_execute_cmd(get_ec_shell(),
-					"chan not_a_valid_name"),
+					"test_legacy not_a_valid_name"),
 		      EC_ERROR_PARAM1);
 	k_sleep(K_MSEC(1));
 
@@ -167,7 +174,7 @@ ZTEST_F(console_output, test_legacy_output_with_log_filtered)
 	/* Running help on a legacy shell command should generate output. */
 	uart_emul_flush_tx_data(fixture->dev);
 	memset(tx_content, 0, sizeof(tx_content));
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan help"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "test_legacy help"));
 	k_sleep(K_MSEC(1));
 	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
 					 sizeof(tx_content));
@@ -314,6 +321,19 @@ ZTEST_F(console_output, test_shell_output)
 	k_sleep(K_MSEC(1));
 }
 
+ZTEST_F(console_output, test_cmd_chan_reset)
+{
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan 0"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_true(console_channel_is_disabled(CC_SYSTEM));
+	zassert_true(console_channel_is_disabled(CC_CHARGER));
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan reset"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_false(console_channel_is_disabled(CC_SYSTEM));
+	zassert_false(console_channel_is_disabled(CC_CHARGER));
+}
+
 #define TEST_IRQ_LINE_1 27
 #define TEST_IRQ_LINE_2 28
 #define TEST_IRQ_LINE_3 29
@@ -438,6 +458,39 @@ ZTEST_F(console_output, test_isr_output)
 	} else {
 		zassert_true(tx_bytes == 0);
 	}
+}
+
+ZTEST_F(console_output, test_console_panic)
+{
+	const struct shell *ec_sh = get_ec_shell();
+	struct shell_uart_common *sh_uart =
+		(struct shell_uart_common *)ec_sh->iface->ctx;
+
+	zassert_false(sh_uart->blocking_tx);
+	zephyr_console_panic();
+	zassert_true(sh_uart->blocking_tx);
+
+	(void)ec_sh->iface->api->enable(ec_sh->iface, false);
+}
+
+ZTEST_F(console_output, test_no_yield_output)
+{
+	uint8_t tx_content[SAMPLE_DATA_SIZE] = { 0 };
+	uint32_t tx_bytes;
+	unsigned int key;
+
+	uart_emul_flush_tx_data(fixture->dev);
+
+	key = irq_lock();
+	zassert_false(k_is_in_isr());
+	zassert_false(k_can_yield());
+	cputs(CC_SYSTEM, cputs_message);
+	irq_unlock(key);
+
+	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
+					 sizeof(tx_content));
+	zassert_true(tx_bytes >= strlen(cputs_message));
+	zassert_not_null(strstr((char *)tx_content, cputs_message));
 }
 
 void test_main(void)

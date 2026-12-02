@@ -20,6 +20,8 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/kernel.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_HOSTCMD, outstr)
 #define CPRINTF(format, args...) cprintf(CC_HOSTCMD, format, ##args)
@@ -33,6 +35,7 @@
 /* Stop printing repeated host commands "+" after this count */
 #define HCDEBUG_MAX_REPEAT_COUNT 5
 
+static timestamp_t cmd_received_time;
 static struct host_cmd_handler_args *pending_args;
 
 static enum {
@@ -95,7 +98,7 @@ test_mockable void host_send_response(struct host_cmd_handler_args *args)
 	 * When a EC_CMD_RESEND_RESPONSE arrives we will supply this response
 	 * to that command.
 	 */
-	if (!in_interrupt_context()) {
+	if (!k_is_in_isr()) {
 		if (command_pending) {
 			/*
 			 * We previously got EC_RES_IN_PROGRESS.  This must be
@@ -160,8 +163,12 @@ void host_command_received(struct host_cmd_handler_args *args)
 		args->result = host_command_process(args);
 #endif
 	} else {
+		uint32_t key = irq_lock();
+
 		/* Save the command */
+		cmd_received_time = get_time();
 		pending_args = args;
+		irq_unlock(key);
 
 		/* Wake up the task to handle the command */
 		task_set_event(TASK_ID_HOSTCMD, TASK_EVENT_CMD_PENDING);
@@ -339,12 +346,45 @@ const struct host_command *find_host_command(int command)
 	return zephyr_find_host_command(command);
 }
 
+static void host_command_rate_limit(timestamp_t cmd_start_time,
+				    timestamp_t *last_response_time,
+				    timestamp_t *last_recess_time)
+{
+	timestamp_t rest_deadline, recess_deadline;
+
+	/*
+	 * Reset rate limiting only if the host actually paused between the end
+	 * of the previous command (last_response_time) and the arrival of this
+	 * command (cmd_start_time). Preemption by higher priority tasks (such
+	 * as PD_C0) after the command is already pending still starves
+	 * lower-priority tasks like HOOKS (b/412985688).
+	 */
+	rest_deadline.val =
+		last_response_time->val + CONFIG_HOSTCMD_RATE_LIMITING_MIN_REST;
+	if (timestamp_expired(rest_deadline, &cmd_start_time))
+		*last_recess_time = cmd_start_time;
+
+	*last_response_time = get_time();
+	/*
+	 * Rate limiting: check how long we have gone without a significant rest
+	 * to avoid DoS from host. Sleep before sending the response so the host
+	 * is held off during the recess and lower-priority tasks can run.
+	 */
+	recess_deadline.val =
+		last_recess_time->val + CONFIG_HOSTCMD_RATE_LIMITING_PERIOD;
+	if (timestamp_expired(recess_deadline, last_response_time)) {
+		k_usleep(CONFIG_HOSTCMD_RATE_LIMITING_RECESS);
+		*last_response_time = get_time();
+		*last_recess_time = *last_response_time;
+	}
+}
+
 void host_command_task(void *u)
 {
-	timestamp_t t0, t1, t_recess;
+	timestamp_t cmd_start_time, last_response_time, last_recess_time;
 
-	t_recess.val = 0;
-	t1.val = 0;
+	last_recess_time.val = 0;
+	last_response_time.val = 0;
 
 	host_command_init();
 #ifdef CONFIG_SUPPRESSED_HOST_COMMANDS
@@ -355,27 +395,25 @@ void host_command_task(void *u)
 		/* Wait for the next command event */
 		int evt = task_wait_event(-1);
 
-		t0 = get_time();
-
 		/* Process it */
-		if ((evt & TASK_EVENT_CMD_PENDING) && pending_args) {
-			pending_args->result =
-				host_command_process(pending_args);
-			host_send_response(pending_args);
+		if (evt & TASK_EVENT_CMD_PENDING) {
+			uint32_t key = irq_lock();
+			struct host_cmd_handler_args *args = pending_args;
+
+			cmd_start_time = cmd_received_time;
+			pending_args = NULL;
+			irq_unlock(key);
+
+			if (args) {
+				args->result = host_command_process(args);
+
+				host_command_rate_limit(cmd_start_time,
+							&last_response_time,
+							&last_recess_time);
+
+				host_send_response(args);
+			}
 		}
-
-		/* reset rate limiting if we have slept enough */
-		if (t0.val - t1.val > CONFIG_HOSTCMD_RATE_LIMITING_MIN_REST)
-			t_recess = t0;
-
-		t1 = get_time();
-		/*
-		 * rate limiting : check how long we have gone without a
-		 * significant interruption to avoid DoS from host
-		 */
-		if (t1.val - t_recess.val > CONFIG_HOSTCMD_RATE_LIMITING_PERIOD)
-			/* Short recess */
-			crec_usleep(CONFIG_HOSTCMD_RATE_LIMITING_RECESS);
 	}
 }
 
@@ -414,7 +452,6 @@ static void dump_host_command_suppressed(int force)
 		hc_suppressed_cnt[i] = 0;
 	}
 	CPRINTF("]\n");
-	cflush();
 
 	/* Reset the timer */
 	suppressed_cmd_deadline.val = get_time().val + SUPPRESSED_CMD_INTERVAL;
@@ -485,7 +522,7 @@ uint16_t host_command_process(struct host_cmd_handler_args *args)
 	const struct host_command *cmd;
 	int rv;
 
-	if (hcdebug)
+	if (hcdebug && !k_is_in_isr())
 		host_command_debug_request(args);
 
 	/*
@@ -601,7 +638,8 @@ static int parse_params(const char *s, uint8_t *params)
 	return len;
 }
 
-static int command_host_command(int argc, const char **argv)
+static int command_host_command(const struct shell *sh, size_t argc,
+				char **argv)
 {
 	struct host_cmd_handler_args args;
 	char *cmd_params;
@@ -610,9 +648,9 @@ static int command_host_command(int argc, const char **argv)
 	int rv;
 
 	/* Use shared memory for command params space */
-	if (SHARED_MEM_ACQUIRE_CHECK(EC_PROTO2_MAX_PARAM_SIZE, &cmd_params)) {
-		ccputs("Can't acquire shared memory buffer.\n");
-		return EC_ERROR_UNKNOWN;
+	if (shared_mem_acquire(EC_PROTO2_MAX_PARAM_SIZE, &cmd_params)) {
+		shell_print(sh, "Can't acquire shared memory buffer.");
+		return -ENOMEM;
 	}
 
 	/* Assume no version or params unless proven otherwise */
@@ -620,22 +658,17 @@ static int command_host_command(int argc, const char **argv)
 	args.params_size = 0;
 	args.params = cmd_params;
 
-	if (argc < 2) {
-		shared_mem_release(cmd_params);
-		return EC_ERROR_PARAM_COUNT;
-	}
-
 	args.command = strtoi(argv[1], &e, 0);
 	if (*e) {
 		shared_mem_release(cmd_params);
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	}
 
 	if (argc > 2) {
 		args.version = strtoi(argv[2], &e, 0);
 		if (*e) {
 			shared_mem_release(cmd_params);
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 		}
 	}
 
@@ -643,7 +676,7 @@ static int command_host_command(int argc, const char **argv)
 		rv = parse_params(argv[3], cmd_params);
 		if (rv < 0) {
 			shared_mem_release(cmd_params);
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 		}
 		args.params_size = rv;
 	}
@@ -655,28 +688,30 @@ static int command_host_command(int argc, const char **argv)
 	res = host_command_process(&args);
 
 	if (res != EC_RES_SUCCESS)
-		ccprintf("Command returned %d\n", res);
+		shell_print(sh, "Command returned %d", res);
 	else if (args.response_size) {
 		char str_buf[hex_str_buf_size(args.response_size)];
 
 		snprintf_hex_buffer(str_buf, sizeof(str_buf),
 				    HEX_BUF(cmd_params, args.response_size));
-		ccprintf("Response: %s\n", str_buf);
+		shell_print(sh, "Response: %s", str_buf);
 	} else
-		ccprintf("Command succeeded; no response.\n");
+		shell_print(sh, "Command succeeded; no response.");
 
 	shared_mem_release(cmd_params);
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(hostcmd, command_host_command, "cmd ver param",
-			"Fake host command");
+SHELL_CMD_ARG_REGISTER(hostcmd, NULL,
+		       "cmd ver param\n"
+		       "Fake host command",
+		       command_host_command, 2, 2);
 #endif /* CONFIG_CMD_HOSTCMD */
 
 #ifdef CONFIG_CMD_HCDEBUG
-static int command_hcdebug(int argc, const char **argv)
+static int command_hcdebug(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc >= 3)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 	if (argc > 1) {
 		int i;
 
@@ -687,16 +722,17 @@ static int command_hcdebug(int argc, const char **argv)
 			}
 		}
 		if (i == HCDEBUG_MODES)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	}
 
-	ccprintf("Host command debug mode is %s\n",
-		 hcdebug_mode_names[hcdebug]);
+	shell_print(sh, "Host command debug mode is %s",
+		    hcdebug_mode_names[hcdebug]);
 	dump_host_command_suppressed(1);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(hcdebug, command_hcdebug,
-			"hcdebug [off | normal | every | params]",
-			"Set host command debug output mode");
+SHELL_CMD_ARG_REGISTER(hcdebug, NULL,
+		       "hcdebug [off | normal | every | params]\n"
+		       "Set host command debug output mode",
+		       command_hcdebug, 1, 1);
 #endif /* CONFIG_CMD_HCDEBUG */

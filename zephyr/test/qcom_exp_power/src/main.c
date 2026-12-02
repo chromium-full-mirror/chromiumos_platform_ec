@@ -530,6 +530,30 @@ ZTEST(qcom_exp_power, test_chipset_reset_success)
 	zassert_equal(power_get_state(), POWER_S0);
 }
 
+/* Test warm reset succeeds when AP_RST_L asserts after 2.1s */
+ZTEST(qcom_exp_power, test_chipset_reset_delayed_ap_rst)
+{
+	const struct device *gpio_dev = GPIO_DEVICE;
+	const char *buffer;
+	size_t buffer_size;
+
+	shell_backend_dummy_clear_output(get_ec_shell());
+	chipset_reset(CHIPSET_RESET_KB_WARM_REBOOT);
+	k_sleep(K_MSEC(2100));
+	gpio_emul_input_set(gpio_dev, PIN_AP_RST_L, 0);
+	k_sleep(K_MSEC(70));
+	gpio_emul_input_set(gpio_dev, PIN_AP_RST_L, 1);
+	k_sleep(K_MSEC(200));
+
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_true(strstr(buffer, "AP_RST asserted, checking PS_HOLD.") !=
+			     NULL,
+		     "Expected AP_RST assertion in output: %s", buffer);
+	zassert_true(strstr(buffer, "AP refuses to warm reset") == NULL,
+		     "Unexpected cold reset fallback: %s", buffer);
+	zassert_equal(power_get_state(), POWER_S0);
+}
+
 /* Test warm reset timeout fallback to cold reset */
 ZTEST(qcom_exp_power, test_chipset_reset_timeout)
 {

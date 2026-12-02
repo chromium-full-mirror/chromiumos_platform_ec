@@ -9,6 +9,9 @@
 #include "preserved_ring_buf.h"
 #include "util.h"
 
+#include <zephyr/irq.h>
+#include <zephyr/shell/shell.h>
+
 /* Panic log defaults to frozen */
 test_export_static bool panic_log_frozen = true;
 test_export_static bool panic_log_initialized = false;
@@ -94,19 +97,26 @@ DECLARE_HOOK(HOOK_INIT_EARLY, panic_log_init, HOOK_PRIO_DEFAULT - 1);
  * frozen. */
 void panic_log_write_char(const char c)
 {
-	if (panic_log_frozen)
-		return;
-	preserved_ring_buf_write(panic_log, c);
+	unsigned int key = irq_lock();
+
+	if (!panic_log_frozen)
+		preserved_ring_buf_write(panic_log, c);
+
+	irq_unlock(key);
 }
 
 /* Write a string to the panic log. String will be dropped if panic log is
  * frozen. */
 void panic_log_write_str(const char *str, const size_t size)
 {
-	if (panic_log_frozen)
-		return;
-	for (int i = 0; i < size; i++)
-		preserved_ring_buf_write(panic_log, str[i]);
+	unsigned int key = irq_lock();
+
+	if (!panic_log_frozen) {
+		for (size_t i = 0; i < size; i++)
+			preserved_ring_buf_write(panic_log, str[i]);
+	}
+
+	irq_unlock(key);
 }
 
 /* Returns the current state of panic log, before applying any requested changes
@@ -174,15 +184,16 @@ test_export_static void panic_log_corrupt(void)
 	panic_log->properties->checksum = -1;
 }
 
-static int command_panic_log(int argc, const char **argv)
+static int command_panic_log(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
 	if ((argc == 1) || (argc == 2 && !strcasecmp(argv[1], "info"))) {
 		bool orig_frozen = panic_log_freeze(true);
-		ccprintf("Valid: %d\n", panic_log_is_valid());
-		ccprintf("Frozen: %d\n", orig_frozen);
-		ccprintf("Length: %d\n", panic_log_len());
-		ccprintf("Capacity: %d\n", panic_log_capacity());
-		ccprintf("Version: %d\n", panic_log_version());
+		shell_print(sh, "Valid: %d", panic_log_is_valid());
+		shell_print(sh, "Frozen: %d", orig_frozen);
+		shell_print(sh, "Length: %d", panic_log_len());
+		shell_print(sh, "Capacity: %d", panic_log_capacity());
+		shell_print(sh, "Version: %d", panic_log_version());
 		panic_log_freeze(orig_frozen);
 	} else if (argc == 2 && !strcasecmp(argv[1], "dump")) {
 		bool orig_frozen = panic_log_freeze(true);
@@ -210,32 +221,34 @@ static int command_panic_log(int argc, const char **argv)
 		bool orig_frozen = panic_log_freeze(true);
 		panic_log_reset();
 		panic_log_freeze(orig_frozen);
-		ccprintf("Panic log reset, currently %s\n",
-			 orig_frozen ? "frozen" : "unfrozen");
+		shell_print(sh, "Panic log reset, currently %s",
+			    orig_frozen ? "frozen" : "unfrozen");
 	} else if (argc == 2 && !strcasecmp(argv[1], "freeze")) {
 		bool orig_frozen = panic_log_freeze(true);
 		if (orig_frozen) {
-			ccprintf("Panic log already frozen\n");
+			shell_print(sh, "Panic log already frozen");
 		} else {
-			ccprintf("Panic log frozen\n");
+			shell_print(sh, "Panic log frozen");
 		}
 	} else if (argc == 2 && !strcasecmp(argv[1], "unfreeze")) {
 		bool orig_frozen = panic_log_freeze(false);
 		if (!orig_frozen) {
-			ccprintf("Panic log already unfrozen\n");
+			shell_print(sh, "Panic log already unfrozen");
 		} else {
-			ccprintf("Panic log unfrozen\n");
+			shell_print(sh, "Panic log unfrozen");
 		}
 	} else if (argc == 2 && !strcasecmp(argv[1], "corrupt")) {
 		panic_log_corrupt();
-		ccprintf("Panic log corrupted\n");
+		shell_print(sh, "Panic log corrupted");
 	} else {
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	}
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(paniclog, command_panic_log,
-			"[info | dump | reset | freeze | unfreeze | corrupt]",
-			"Panic log");
+SHELL_CMD_ARG_REGISTER(
+	paniclog, NULL,
+	"Panic log\n"
+	"Usage: paniclog [info | dump | reset | freeze | unfreeze | corrupt]",
+	command_panic_log, 1, 1);
 
 #endif /* CONFIG_PANIC_LOG_DEBUG */

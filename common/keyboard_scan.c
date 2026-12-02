@@ -6,7 +6,6 @@
 /* Keyboard scanner module for Chrome EC */
 
 #include "adc.h"
-#include "atomic.h"
 #include "battery.h"
 #include "chipset.h"
 #include "clock.h"
@@ -33,6 +32,8 @@
 #include "util.h"
 
 #include <string.h>
+
+#include <zephyr/sys/atomic.h>
 
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_KEYSCAN, outstr)
@@ -163,8 +164,7 @@ void keyboard_scan_enable(int enable, enum kb_scan_disable_masks mask)
 	atomic_val_t old;
 	/* Access atomically */
 	if (enable) {
-		old = atomic_clear_bits((atomic_t *)&disable_scanning_mask,
-					mask);
+		old = atomic_and((atomic_t *)&disable_scanning_mask, ~mask);
 	} else {
 		old = atomic_or((atomic_t *)&disable_scanning_mask, mask);
 		clear_typematic_key();
@@ -220,7 +220,7 @@ static void ensure_keyboard_scanned(int old_polls)
 	 */
 	while ((kbd_polls == old_polls) &&
 	       (get_time().val - start_time < SCAN_TASK_TIMEOUT_US))
-		crec_usleep(keyscan_config.stable_scan_period_us);
+		k_usleep(keyscan_config.stable_scan_period_us);
 }
 
 #ifdef CONFIG_KEYBOARD_SCAN_ADC
@@ -300,8 +300,8 @@ static void simulate_key(int row, int col, int pressed)
 	 * That means it needs to have run and for enough time.
 	 */
 	ensure_keyboard_scanned(old_polls);
-	crec_usleep(pressed ? keyscan_config.debounce_down_us :
-			      keyscan_config.debounce_up_us);
+	k_usleep(pressed ? keyscan_config.debounce_down_us :
+			   keyscan_config.debounce_up_us);
 	ensure_keyboard_scanned(kbd_polls);
 }
 
@@ -316,8 +316,8 @@ static bool power_button_raw_pressed(void)
 /**
  * Read the raw keyboard matrix state.
  *
- * Used in pre-init, so must not make task-switching-dependent calls; udelay()
- * is ok because it's a spin-loop.
+ * Used in pre-init, so must not make task-switching-dependent calls;
+ * k_busy_wait() is ok because it's a spin-loop.
  *
  * @param state		Destination for new state (must be KEYBOARD_COLS_MAX
  *			long).
@@ -349,12 +349,12 @@ static int read_matrix(uint8_t *state, bool at_boot)
 
 		/* Select column, then wait a bit for it to settle */
 		keyboard_raw_drive_column(c);
-		udelay(keyscan_config.output_settle_us);
+		k_busy_wait(keyscan_config.output_settle_us);
 
 		/* Only add the extre delay when selecting or deselecting COL2
 		 */
 		if (c == COL2 || c == (COL2 + 1)) {
-			udelay(COL2_DELAY_US);
+			k_busy_wait(COL2_DELAY_US);
 		}
 
 		/* Read the row state */
@@ -804,7 +804,7 @@ static uint8_t keyboard_scan_column(int column)
 	uint8_t state;
 
 	keyboard_raw_drive_column(column);
-	udelay(keyscan_config.output_settle_us + COL2_DELAY_US);
+	k_busy_wait(keyscan_config.output_settle_us + COL2_DELAY_US);
 #ifdef CONFIG_KEYBOARD_SCAN_ADC
 	state = keyboard_read_adc_rows();
 #else
@@ -921,7 +921,7 @@ static void read_adc_boot_keys(uint8_t *state)
 
 		/* Select column, then wait a bit for it to settle */
 		keyboard_raw_drive_column(c);
-		udelay(keyscan_config.output_settle_us + COL2_DELAY_US);
+		k_busy_wait(keyscan_config.output_settle_us + COL2_DELAY_US);
 
 		if (adc_read_channel(ADC_KSI_00 + r) >
 		    keyscan_config.ksi_threshold_mv)
@@ -1120,8 +1120,8 @@ void keyboard_scan_task(void *u)
 				 * results.
 				 */
 				keyboard_raw_drive_column(KEYBOARD_COLUMN_ALL);
-				udelay(keyscan_config.output_settle_us +
-				       COL2_DELAY_US);
+				k_busy_wait(keyscan_config.output_settle_us +
+					    COL2_DELAY_US);
 				force_poll |= local_disable_scanning;
 			} else if (!local_disable_scanning) {
 				/*
@@ -1212,7 +1212,7 @@ void keyboard_scan_task(void *u)
 			if (wait_time < post_scan_clock_us)
 				wait_time = post_scan_clock_us;
 
-			crec_usleep(wait_time);
+			k_usleep(wait_time);
 		}
 
 		/*
@@ -1351,43 +1351,48 @@ EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_KEYBOARD_FACTORY_TEST,
 /*****************************************************************************/
 /* Console commands */
 #ifdef CONFIG_CMD_KEYBOARD
-static int command_ksstate(int argc, const char **argv)
+static int command_ksstate(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	if (argc > 1) {
 		if (!strcasecmp(argv[1], "force")) {
 			print_state_changes = 1;
 			keyboard_scan_enable(1, -1);
 		} else if (!parse_bool(argv[1], &print_state_changes)) {
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		}
 	}
 
 	print_state(debounced_state, "debounced ");
 	print_state(debouncing, "debouncing");
 
-	ccprintf("Keyboard scan disable mask: 0x%08x\n", disable_scanning_mask);
-	ccprintf("Keyboard scan state printing %s\n",
-		 print_state_changes ? "on" : "off");
+	shell_print(sh, "Keyboard scan disable mask: 0x%08x",
+		    disable_scanning_mask);
+	shell_print(sh, "Keyboard scan state printing %s",
+		    print_state_changes ? "on" : "off");
 #ifdef CONFIG_KEYBOARD_BOOT_KEYS
-	ccprintf("boot keys: 0x%08x\n", boot_key_value);
+	shell_print(sh, "boot keys: 0x%08x", boot_key_value);
 #endif
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(ksstate, command_ksstate, "ksstate [on | off | force]",
-			"Show or toggle printing keyboard scan state");
+SHELL_CMD_REGISTER(ksstate, NULL,
+		   SHELL_HELP("Show or toggle printing keyboard scan state",
+			      "ksstate [on | off | force]"),
+		   command_ksstate);
 
-static int command_keyboard_press(int argc, const char **argv)
+static int command_keyboard_press(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	if (argc == 1) {
 		int c, r;
 
-		ccputs("Simulated keys:\n");
+		shell_print(sh, "Simulated keys:");
 		for (c = 0; c < keyboard_cols; ++c) {
 			if (simulated_key[c] == 0)
 				continue;
 			for (r = 0; r < KEYBOARD_ROWS; ++r)
 				if (simulated_key[c] & BIT(r))
-					ccprintf("\t%d %d\n", c, r);
+					shell_print(sh, "\t%d %d", c, r);
 		}
 	} else if (argc == 2 && !strncmp(argv[1], "clear", 6)) {
 		int c, r;
@@ -1405,11 +1410,11 @@ static int command_keyboard_press(int argc, const char **argv)
 
 		c = strtoi(argv[1], &e, 0);
 		if (*e || c < 0 || c >= keyboard_cols)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		r = strtoi(argv[2], &e, 0);
 		if (*e || r < 0 || r >= KEYBOARD_ROWS)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (argc == 3) {
 			/* Simulate a press and release */
@@ -1418,16 +1423,17 @@ static int command_keyboard_press(int argc, const char **argv)
 		} else {
 			p = strtoi(argv[3], &e, 0);
 			if (*e || p < 0 || p > 1)
-				return EC_ERROR_PARAM3;
+				return -EINVAL;
 
 			simulate_key(r, c, p);
 		}
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(kbpress, command_keyboard_press, "[col row [0 | 1]]",
-			"Simulate keypress");
+SHELL_CMD_REGISTER(kbpress, NULL,
+		   SHELL_HELP("Simulate keypress", "[col row [0 | 1]]"),
+		   command_keyboard_press);
 #endif
 
 #ifdef TEST_BUILD

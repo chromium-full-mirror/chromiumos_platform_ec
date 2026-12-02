@@ -271,7 +271,28 @@ ZTEST_USER(temp_sensor, test_temp_sensor_pct2075_fail)
  */
 ZTEST_USER(temp_sensor, test_temps_print_good)
 {
+	const struct device *adc_dev = DEVICE_DT_GET(ADC_DEVICE_NODE);
+
 	check_console_cmd("temps", "K (= ", EC_SUCCESS, __FILE__, __LINE__);
+	zassert_ok(print_temps());
+
+	/* Trigger error on ADC channel 0 to cover default error branch */
+	zassert_ok(adc_emul_value_func_set(adc_dev, 0, adc_error_func, NULL));
+	check_console_cmd("temps", "Error", -EIO, __FILE__, __LINE__);
+	zassert_ok(adc_emul_const_value_set(adc_dev, 0, 1000));
+
+	/* Exercise f75303 console command */
+	check_console_cmd("f75303 -1 50", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 99 50", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 bad 50", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 0 -1", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 0 101", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 0 bad", NULL, -EINVAL, __FILE__, __LINE__);
+	check_console_cmd("f75303 0 50", "Force sensor 0 = 50C.", 0, __FILE__,
+			  __LINE__);
+	check_console_cmd("f75303 0 off",
+			  "Turn off fake temp mode for sensor 0.", 0, __FILE__,
+			  __LINE__);
 }
 
 /*
@@ -288,8 +309,7 @@ ZTEST_USER(temp_sensor, test_temps_print_unpowered)
 	zassert_ok(gpio_emul_input_set(gpio_dev, GPIO_EC_PG_PIN_TEMP_PORT, 0),
 		   NULL);
 
-	check_console_cmd("temps", "Not powered", EC_ERROR_NOT_POWERED,
-			  __FILE__, __LINE__);
+	check_console_cmd("temps", "Not powered", -EIO, __FILE__, __LINE__);
 }
 
 /* Test that we report temp sensor info up to the AP if asked */

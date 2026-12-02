@@ -150,7 +150,9 @@ static int set_reg(const struct emul *emul, int reg, uint16_t val)
 	}
 
 	if (update_alert != 0) {
-		__ASSERT_NO_MSG(tcpci_emul_alert_changed(emul) == 0);
+		int rv = tcpci_emul_alert_changed(emul);
+
+		__ASSERT_NO_MSG(rv == 0);
 	}
 
 	return 0;
@@ -641,11 +643,13 @@ int tcpci_emul_disconnect_partner(const struct emul *emul)
 	uint16_t term;
 	int rc;
 
+	i2c_common_emul_lock_data(&ctx->common, K_FOREVER);
 	tcpci_emul_disable_pd_msg_delivery(emul);
 	if (ctx->partner && ctx->partner->disconnect) {
 		ctx->partner->disconnect(emul, ctx->partner);
 	}
 	ctx->partner = NULL;
+	i2c_common_emul_unlock_data(&ctx->common);
 
 	/* Set both CC lines to open to indicate disconnect. */
 	rc = get_reg(emul, TCPC_REG_CC_STATUS, &val);

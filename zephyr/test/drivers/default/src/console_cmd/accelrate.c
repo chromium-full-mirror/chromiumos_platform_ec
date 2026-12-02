@@ -37,12 +37,10 @@ ZTEST_USER(console_cmd_accelrate, test_bad_arg_count)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrate");
-	zassert_equal(EC_ERROR_PARAM_COUNT, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrate 1 2 3 4");
-	zassert_equal(EC_ERROR_PARAM_COUNT, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrate, test_invalid_sensor_num)
@@ -50,16 +48,13 @@ ZTEST_USER(console_cmd_accelrate, test_invalid_sensor_num)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrate f");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrate -1");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrate 100");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrate, test_print_rate)
@@ -71,8 +66,7 @@ ZTEST_USER(console_cmd_accelrate, test_bad_rate_value)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelrate 0 f");
 
-	zassert_equal(EC_ERROR_PARAM2, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrate, test_set_ap_rate)

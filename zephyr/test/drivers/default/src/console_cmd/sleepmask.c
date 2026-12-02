@@ -31,7 +31,7 @@ ZTEST_USER(console_cmd_sleepmask, test_bad_args)
 {
 	const struct shell *shell_zephyr = get_ec_shell();
 
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(shell_zephyr, "sleepmask whoopsie"),
 		      NULL);
 }

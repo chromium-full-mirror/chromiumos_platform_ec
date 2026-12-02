@@ -323,6 +323,26 @@
 			gpios = <&gpio1 21 GPIO_OUTPUT_HIGH>;
 			enum-name = "GPIO_PCH_PWRBTN_L";
 		};
+		gpio_soc_edp_bl_en: soc_edp_bl_en {
+			gpios = <&gpio1 22 (GPIO_INPUT | GPIO_PULL_UP)>;
+		};
+		gpio_wlc_nrst_conn: wlc_nrst_conn {
+			gpios = <&gpio1 23 GPIO_OUTPUT_LOW>;
+			enum-name = "GPIO_WLC_NRST_CONN";
+		};
+		gpio_wpc_irq: wpc_irq {
+			gpios = <&gpio1 24 GPIO_INPUT>;
+			enum-name = "GPIO_WPC_IRQ";
+		};
+		gpio_qi_reset_l: qi_reset_l {
+			gpios = <&gpio1 25 GPIO_OUTPUT_HIGH>;
+			enum-name = "GPIO_QI_RESET_L";
+		};
+	};
+
+	power-button-keyboard {
+		compatible = "cros-ec,power-button-keyboard";
+		suppress-enable-pin = <&gpio_soc_edp_bl_en>;
 	};
 
 	gpio1: gpio@101 {
@@ -335,7 +355,7 @@
 		low-level;
 		gpio-controller;
 		#gpio-cells = <2>;
-		ngpios = <22>;
+		ngpios = <26>;
 	};
 
 	gpio-interrupts {
@@ -410,6 +430,8 @@
 		default_battery: lgc_ac17a8m {
 			compatible = "lgc,ac17a8m", "battery-smart";
 			has_manuf_info;
+			wakeup_ship_mode_reg_addr = <0x00>;
+			wakeup_ship_mode_reg_data = <0x0010 0x0010>;
 		};
 		ap16l5j {
 			compatible = "panasonic,ap16l5j", "battery-smart";
@@ -631,6 +653,11 @@
 			status = "okay";
 			power-good-pin = <&gpio_ec_pg_pin_temp>;
 			sensor = <&pct2075_emul>;
+		};
+		named_f75303_local: f75303-local {
+			status = "okay";
+			power-good-pin = <&gpio_ec_pg_pin_temp>;
+			sensor = <&f75303_local>;
 		};
 	};
 
@@ -1014,6 +1041,12 @@
 			compatible = "nxp,pct2075";
 			reg = <0x48>;
 		};
+
+		f75303_local: f75303-local@4d {
+			compatible = "cros-ec,temp-sensor-f75303", "cros,i2c-mock";
+			reg = <0x4d>;
+			temperature-type = "F75303_IDX_LOCAL";
+		};
 	};
 
 	clock: clock {
@@ -1256,6 +1289,13 @@
 		status = "okay";
 		reg = <0x9>;
 		battery = <&battery>;
+	};
+
+	ctn730_emul: ctn730@28 {
+		compatible = "nxp,ctn730", "cros,i2c-mock";
+		status = "okay";
+		reg = <0x28>;
+		irq-gpios = <&gpio1 24 GPIO_ACTIVE_HIGH>;
 	};
 };
 

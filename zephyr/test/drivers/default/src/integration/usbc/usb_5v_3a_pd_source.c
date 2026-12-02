@@ -5,10 +5,13 @@
 
 #include "battery.h"
 #include "battery_smart.h"
+#include "charge_manager.h"
+#include "charge_state.h"
 #include "dps.h"
 #include "emul/emul_isl923x.h"
 #include "emul/emul_smart_battery.h"
 #include "emul/tcpc/emul_tcpci_partner_src.h"
+#include "hooks.h"
 #include "system.h"
 #include "task.h"
 #include "test/drivers/test_state.h"
@@ -118,6 +121,47 @@ ZTEST(usb_attach_5v_3a_pd_source, test_typec_status)
 	zassert_equal(status.power_role, PD_ROLE_SINK,
 		      "Expected power role to be %d, but got %d", PD_ROLE_SINK,
 		      status.power_role);
+}
+
+/*
+ * Check that both versions of EC_CMD_TYPEC_STATUS report PDO counts that
+ * match the PDOs copied into the response.
+ */
+static void check_typec_status_pdo_counts(int port)
+{
+	struct ec_params_typec_status params = { .port = port };
+	struct ec_response_typec_status_v0 r0;
+	struct ec_response_typec_status_v1 r1;
+	struct host_cmd_handler_args args0 =
+		BUILD_HOST_COMMAND(EC_CMD_TYPEC_STATUS, 0, r0, params);
+	struct host_cmd_handler_args args1 =
+		BUILD_HOST_COMMAND(EC_CMD_TYPEC_STATUS, 1, r1, params);
+	uint8_t src_cnt = pd_get_src_cap_cnt(port);
+	uint8_t snk_cnt = pd_get_snk_cap_cnt(port);
+
+	zassert_ok(host_command_process(&args0));
+	zassert_equal(args0.response_size, sizeof(r0));
+	zassert_equal(r0.typec_status.source_cap_count, src_cnt);
+	zassert_equal(r0.typec_status.sink_cap_count, snk_cnt);
+	zassert_mem_equal(r0.source_cap_pdos, pd_get_src_caps(port),
+			  src_cnt * sizeof(uint32_t));
+	zassert_mem_equal(r0.sink_cap_pdos, pd_get_snk_caps(port),
+			  snk_cnt * sizeof(uint32_t));
+
+	zassert_ok(host_command_process(&args1));
+	zassert_equal(args1.response_size, sizeof(r1));
+	zassert_equal(r1.typec_status.source_cap_count, src_cnt);
+	zassert_equal(r1.typec_status.sink_cap_count, snk_cnt);
+	zassert_mem_equal(r1.source_cap_pdos, pd_get_src_caps(port),
+			  src_cnt * sizeof(uint32_t));
+	zassert_mem_equal(r1.sink_cap_pdos, pd_get_snk_caps(port),
+			  snk_cnt * sizeof(uint32_t));
+}
+
+ZTEST(usb_attach_5v_3a_pd_source, test_typec_status_pdo_counts)
+{
+	zassert_equal(pd_get_src_cap_cnt(0), 2);
+	check_typec_status_pdo_counts(0);
 }
 
 ZTEST(usb_attach_5v_3a_pd_source, test_power_info)
@@ -362,4 +406,44 @@ ZTEST_F(usb_attach_5v_3a_pd_source, test_dps_info)
 	/* PDMaxMV */
 	sprintf(format_buffer, "PDMaxMV:   %dmV", pd_get_max_voltage());
 	zassert_not_null(strstr(outbuffer, format_buffer));
+}
+
+ZTEST_F(usb_attach_5v_3a_pd_source, test_dps_battery_cutoff)
+{
+	control_battery_present(true);
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+	k_msleep(500);
+	zassert_equal(BP_YES, battery_is_present());
+	zassert_false(battery_is_cut_off());
+	zassert_false(battery_cutoff_in_progress());
+	zassert_equal(TEST_PORT, charge_manager_get_active_charge_port());
+
+	/* Wait for smart battery task cycle to mark battery responsive */
+	zassert_true(WAIT_FOR(battery_is_ready(), 1000000, k_msleep(50)));
+
+	/* Cut off battery while physical GPIO stays BP_YES */
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "cutoff"));
+	zassert_true(battery_cutoff_in_progress());
+	zassert_false(battery_is_ready());
+	zassert_true(WAIT_FOR(battery_is_cut_off(), 2105000, k_msleep(250)));
+	zassert_false(battery_is_ready());
+	zassert_equal(BP_YES, battery_is_present());
+
+	/* DPS must stop and stay stopped despite HOOK_BATTERY_SOC_CHANGE */
+	task_wake(TASK_ID_DPS);
+	k_sleep(K_MSEC(5000));
+	zassert_true(dps_get_flag() & DPS_FLAG_NO_BATTERY);
+	hook_notify(HOOK_BATTERY_SOC_CHANGE);
+	k_msleep(100);
+	zassert_true(dps_get_flag() & DPS_FLAG_NO_BATTERY);
+
+	/* Restore normal battery state for subsequent tests */
+	control_battery_present(true);
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+	zassert_true(WAIT_FOR(battery_is_ready(), 1000000, k_msleep(50)));
+	hook_notify(HOOK_BATTERY_SOC_CHANGE);
+	k_msleep(100);
+	zassert_false(dps_get_flag() & DPS_FLAG_NO_BATTERY);
 }

@@ -67,7 +67,8 @@ void activate_mkbp_with_events(uint32_t events_to_add);
 
 /**
  * @brief Force the event bits to zero, causing the event handling code to
- *        believe there are no pending events to service. This has no effect on
+ *        believe there are no pending events to service, and reset the
+ *        interrupt to the AP together with its retries. This has no effect on
  *        any event sources' internal queues or logic.
  */
 __test_only void mkbp_event_clear_all(void);

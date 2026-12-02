@@ -13,7 +13,6 @@ tests:
     - CONFIG_PLATFORM_EC_LID_ANGLE_UPDATE=y
     - CONFIG_PLATFORM_EC_USB_PD_DPS=y
     - CONFIG_PLATFORM_EC_I2C_PASSTHRU_RESTRICTED=y
-    - CONFIG_PLATFORM_EC_CONSOLE_CMD_TCPC_DUMP=y
     - CONFIG_PLATFORM_EC_HOSTCMD_CONSOLE_EVENT=y
     extra_conf_files:
     - prj.conf
@@ -32,7 +31,6 @@ tests:
     - CONFIG_PLATFORM_EC_LID_ANGLE_UPDATE=y
     - CONFIG_PLATFORM_EC_USB_PD_DPS=y
     - CONFIG_PLATFORM_EC_I2C_PASSTHRU_RESTRICTED=y
-    - CONFIG_PLATFORM_EC_CONSOLE_CMD_TCPC_DUMP=y
     - CONFIG_PLATFORM_EC_USB_PD_DP21_MODE=y
     extra_conf_files:
     - prj.conf
@@ -51,7 +49,6 @@ tests:
     - CONFIG_PLATFORM_EC_LID_ANGLE_UPDATE=y
     - CONFIG_PLATFORM_EC_USB_PD_DPS=y
     - CONFIG_PLATFORM_EC_I2C_PASSTHRU_RESTRICTED=y
-    - CONFIG_PLATFORM_EC_CONSOLE_CMD_TCPC_DUMP=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -155,37 +152,6 @@ tests:
     - ec_host_cmd.conf
     extra_dtc_overlay_files:
     - default/boards/native_sim.overlay
-  drivers.default.console_cmds.gpio_keys:
-    tags:
-    - host_cmd
-    timeout: 360
-    extra_configs:
-    - CONFIG_LINK_TEST_SUITE_DEFAULT_CONSOLE_CMDS=y
-    - CONFIG_PLATFORM_EC_BATTERY_CUT_OFF=y
-    - CONFIG_PLATFORM_EC_POWER_BUTTON=n
-    - CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE=4096
-    extra_conf_files:
-    - prj.conf
-    - default/prj.conf
-    extra_dtc_overlay_files:
-    - default/boards/native_sim.overlay
-    - default/boards/power_button.dtsi
-  drivers.default.console_cmds.gpio_keys.ec_host_cmd:
-    tags:
-    - host_cmd
-    timeout: 360
-    extra_configs:
-    - CONFIG_LINK_TEST_SUITE_DEFAULT_CONSOLE_CMDS=y
-    - CONFIG_PLATFORM_EC_BATTERY_CUT_OFF=y
-    - CONFIG_PLATFORM_EC_POWER_BUTTON=n
-    - CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE=4096
-    extra_conf_files:
-    - prj.conf
-    - default/prj.conf
-    - ec_host_cmd.conf
-    extra_dtc_overlay_files:
-    - default/boards/native_sim.overlay
-    - default/boards/power_button.dtsi
   drivers.default.mock_power:
     tags:
     - host_cmd
@@ -194,6 +160,7 @@ tests:
     - CONFIG_LINK_TEST_SUITE_DEFAULT=y
     - CONFIG_LINK_TEST_SUITE_USB_MALFUNCTION_SINK=y
     - CONFIG_PLATFORM_EC_BATTERY_CUT_OFF=y
+    - CONFIG_PLATFORM_EC_BATT_FULL_CHIPSET_OFF_INPUT_LIMIT_MV=9000
     - CONFIG_PLATFORM_EC_LID_ANGLE_UPDATE=y
     - CONFIG_POWER_SEQUENCE_MOCK=y
     - CONFIG_PLATFORM_EC_USB_PD_DPS=y
@@ -369,6 +336,7 @@ tests:
   drivers.battery_config:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_BATTERY_CONFIG=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_BATTERY_CONFIG=y
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
   drivers.cbi_flash:
@@ -563,6 +531,7 @@ tests:
     - host_cmd
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE=y
+    - CONFIG_PLATFORM_EC_KEYBOARD=n
   drivers.console.ec_host_cmd:
     tags:
     - host_cmd
@@ -578,7 +547,6 @@ tests:
     - CONFIG_LINK_TEST_SUITE_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y
-    - CONFIG_ASSERT_TEST=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -590,7 +558,6 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
-    - CONFIG_ASSERT_TEST=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -618,6 +585,17 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE_BUFFER=y
     - CONFIG_IRQ_OFFLOAD=y
+    - CONFIG_TEST_CONSOLE_BUFFER_OVERRIDE_FORMAT=y
+    extra_conf_files:
+    - prj.conf
+    - default/prj.conf
+    extra_dtc_overlay_files:
+    - default/boards/native_sim.overlay
+  drivers.console_buffer.event:
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_CONSOLE_BUFFER=y
+    - CONFIG_IRQ_OFFLOAD=y
+    - CONFIG_PLATFORM_EC_HOSTCMD_CONSOLE_EVENT=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -732,6 +710,7 @@ tests:
     - CONFIG_LINK_TEST_SUITE_FLASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_FLASH=y
     - CONFIG_PLATFORM_EC_ROLLBACK=y
+    - CONFIG_PLATFORM_EC_FLASH_PROTECT_RW=y
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./flash/rollback.dts
@@ -1083,12 +1062,16 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_LED_COMMON=y
     - CONFIG_PLATFORM_EC_LED_DT=n
+    - CONFIG_PLATFORM_EC_LED_PWM_TASK_DISABLED=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_LEDTEST=y
   drivers.led_common.ec_host_cmd:
     tags:
     - host_cmd
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_LED_COMMON=y
     - CONFIG_PLATFORM_EC_LED_DT=n
+    - CONFIG_PLATFORM_EC_LED_PWM_TASK_DISABLED=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_LEDTEST=y
     extra_conf_files:
     - prj.conf
     - ec_host_cmd.conf
@@ -1144,6 +1127,31 @@ tests:
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./lis2dh/sensor_no_int.dts
+    extra_conf_files:
+    - prj.conf
+    - ./lis2dh/prj.conf
+  drivers.lis2dh_double_tap:
+    timeout: 15
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_LIS2DH=y
+    - CONFIG_PLATFORM_EC_GESTURE_SENSOR_DOUBLE_TAP=y
+    - CONFIG_PLATFORM_EC_GESTURE_HOST_DETECTION=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./lis2dh/sensor.dts
+    - ./lis2dh/sensor_double_tap.dts
+    extra_conf_files:
+    - prj.conf
+    - ./lis2dh/prj.conf
+  drivers.lis2dh_double_tap_ec_only:
+    timeout: 15
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_LIS2DH=y
+    - CONFIG_PLATFORM_EC_GESTURE_SENSOR_DOUBLE_TAP=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./lis2dh/sensor.dts
+    - ./lis2dh/sensor_double_tap.dts
     extra_conf_files:
     - prj.conf
     - ./lis2dh/prj.conf
@@ -1289,7 +1297,6 @@ tests:
     - CONFIG_LINK_TEST_SUITE_PANIC_OUTPUT=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y
-    - CONFIG_PLATFORM_EC_DEBUG_ASSERT_REBOOTS=y
     - CONFIG_ZTEST_THREAD_PRIORITY=1
   drivers.panic_output.rw:
     tags:
@@ -1299,7 +1306,6 @@ tests:
     - CONFIG_LINK_TEST_SUITE_PANIC_OUTPUT=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y
-    - CONFIG_PLATFORM_EC_DEBUG_ASSERT_REBOOTS=y
     - CONFIG_ZTEST_THREAD_PRIORITY=1
   drivers.panic_output.ec_host_cmd:
     tags:
@@ -1308,7 +1314,6 @@ tests:
     - CONFIG_LINK_TEST_SUITE_PANIC_OUTPUT=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y
-    - CONFIG_PLATFORM_EC_DEBUG_ASSERT_REBOOTS=y
     - CONFIG_ZTEST_THREAD_PRIORITY=1
     extra_conf_files:
     - prj.conf
@@ -1316,7 +1321,6 @@ tests:
   drivers.panic_reason:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_PANIC_REASON=y
-    - CONFIG_ASSERT_TEST=y
   drivers.power_host_sleep:
     tags:
     - host_cmd
@@ -1630,6 +1634,7 @@ tests:
     - system
     - host_cmd
     extra_configs:
+    - CONFIG_CROS_EC_RO=y
     - CONFIG_LINK_TEST_SUITE_SYSTEM=y
     - CONFIG_POWER_SEQUENCE_MOCK=y
   drivers.system.rw:
@@ -2216,6 +2221,10 @@ tests:
     extra_conf_files:
     - prj.conf
     - ec_host_cmd.conf
+  drivers.motion_sense_bus_ap_off:
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_MOTION_SENSE_BUS_AP_OFF=y
+    - CONFIG_PLATFORM_EC_SENSOR_BUS_AP_OFF_ONLY=y
   drivers.body_detection:
     tags:
     - host_cmd
@@ -2223,7 +2232,7 @@ tests:
     - CONFIG_FPU=y
     - CONFIG_LINK_TEST_SUITE_BODY_DETECTION=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION=y
-    - CONFIG_BODY_DETECTION_ALOGIRTHM_V2=y
+    - CONFIG_BODY_DETECTION_ALGORITHM_V2=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_DYNAMIC_INDEX=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_ALWAYS_ENABLE_IN_S0=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_NOTIFY_MODE_CHANGE=y
@@ -2235,7 +2244,7 @@ tests:
     - CONFIG_FPU=y
     - CONFIG_LINK_TEST_SUITE_BODY_DETECTION=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION=y
-    - CONFIG_BODY_DETECTION_ALOGIRTHM_V2=y
+    - CONFIG_BODY_DETECTION_ALGORITHM_V2=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_DYNAMIC_INDEX=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_ALWAYS_ENABLE_IN_S0=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_NOTIFY_MODE_CHANGE=y
@@ -2249,7 +2258,7 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_BODY_DETECTION=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION=y
-    - CONFIG_BODY_DETECTION_ALOGIRTHM_V1=y
+    - CONFIG_BODY_DETECTION_ALGORITHM_V1=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_DYNAMIC_INDEX=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_ALWAYS_ENABLE_IN_S0=y
     - CONFIG_PLATFORM_EC_BODY_DETECTION_NOTIFY_MODE_CHANGE=y
@@ -2317,6 +2326,7 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_SMART_BATTERY=y
     - CONFIG_PLATFORM_EC_BATTERY_CUT_OFF=y
+    - CONFIG_PLATFORM_EC_BATTERY_WAKEUP_CUT_OFF=y
     extra_conf_files:
     - prj.conf
     - default/prj.conf
@@ -2392,3 +2402,14 @@ tests:
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./rt3645/imvp.dts
+  drivers.pchg:
+    tags:
+    - common
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_PCHG=y
+    - CONFIG_PLATFORM_EC_PERIPHERAL_CHARGER=y
+    - CONFIG_PLATFORM_EC_CPS8100=y
+    - CONFIG_HAS_TASK_PCHG=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./pchg/pchg.dts

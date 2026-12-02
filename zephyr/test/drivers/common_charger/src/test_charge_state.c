@@ -111,6 +111,7 @@ static void after(void *f)
 	struct charge_state_fixture *fixture = f;
 
 	*charge_get_status() = fixture->charge_state_data;
+	mock_chg_drv.post_init = fixture->saved_driver_ptr->post_init;
 	set_chg_ctrl_mode(CHARGE_CONTROL_NORMAL);
 	battery_sustainer_disable();
 	reset_current_limit();
@@ -501,6 +502,7 @@ ZTEST(charge_state, test_battery_sustainer_state_machine)
 
 	curr->ac = 1;
 	curr->batt.is_present = BP_YES;
+	curr->batt.flags = BATT_FLAG_RESPONSIVE;
 
 	/* Sustainer disabled: sustain_battery_soc does nothing */
 	zassert_ok(battery_sustainer_set_hc(3, -1, -1, 0));
@@ -585,6 +587,50 @@ ZTEST(charge_state, test_battery_sustainer_state_machine)
 	zassert_equal(CHARGE_CONTROL_DISCHARGE, get_chg_ctrl_mode());
 }
 
+ZTEST(charge_state, test_battery_sustainer_unresponsive_or_cutoff)
+{
+	struct charge_state_data *curr = charge_get_status();
+
+	curr->ac = 1;
+	curr->batt.display_charge = 850;
+	zassert_ok(battery_sustainer_set_hc(3, 70, 80, 0));
+
+	/* Absent battery in charge state should not enter DISCHARGE */
+	curr->batt.is_present = BP_NO;
+	curr->batt.flags = BATT_FLAG_RESPONSIVE;
+	zassert_ok(set_chg_ctrl_mode(CHARGE_CONTROL_NORMAL));
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+
+	/* Unresponsive battery should not enter DISCHARGE */
+	curr->batt.is_present = BP_YES;
+	curr->batt.flags = 0;
+	zassert_ok(set_chg_ctrl_mode(CHARGE_CONTROL_NORMAL));
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+
+	/* Bad SoC reading should not enter DISCHARGE */
+	curr->batt.flags = BATT_FLAG_RESPONSIVE | BATT_FLAG_BAD_STATE_OF_CHARGE;
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+
+	/* Losing responsiveness while discharging exits DISCHARGE */
+	curr->batt.flags = 0;
+	zassert_ok(set_chg_ctrl_mode(CHARGE_CONTROL_DISCHARGE));
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+
+	/* Leaving IDLE on unresponsive, absent, or bad SoC resets to NORMAL */
+	zassert_ok(set_chg_ctrl_mode(CHARGE_CONTROL_IDLE));
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+
+	curr->batt.flags = BATT_FLAG_RESPONSIVE | BATT_FLAG_BAD_STATE_OF_CHARGE;
+	zassert_ok(set_chg_ctrl_mode(CHARGE_CONTROL_IDLE));
+	sustain_battery_soc();
+	zassert_equal(CHARGE_CONTROL_NORMAL, get_chg_ctrl_mode());
+}
+
 ZTEST(charge_state, test_current_limit_battery_soc)
 {
 	struct charge_state_data *curr = charge_get_status();
@@ -626,6 +672,26 @@ ZTEST(charge_state, test_current_limit_battery_soc)
 	adjust_requested_vi(info, false);
 	zassert_equal(charger_closest_current(2000), curr->requested_current);
 	zassert_equal(-1U, user_current_limit);
+}
+
+ZTEST(charge_state, test_clamp_requested_voltage)
+{
+	struct charge_state_data *curr = charge_get_status();
+	const struct charger_info *info = charger_get_info();
+	const struct battery_info *bi = battery_get_info();
+
+	curr->ac = 1;
+	curr->state = ST_CHARGE;
+	curr->requested_current = 2000;
+
+	/* Request a voltage significantly higher than battery voltage_max */
+	curr->requested_voltage = bi->voltage_max + 5000;
+	adjust_requested_vi(info, false);
+
+	/* Requested voltage must be clamped to battery chemistry voltage_max */
+	zassert_true(curr->requested_voltage <= bi->voltage_max,
+		     "Expected requested_voltage <= %d, got %d",
+		     bi->voltage_max, curr->requested_voltage);
 }
 
 /* ---------------- Host Command: EC_CMD_CHARGE_CURRENT_LIMIT ----------------
@@ -1048,6 +1114,21 @@ ZTEST(charge_state, test_calculate_sleep_dur)
 	/* Battery critical with long sleep */
 	dur = calculate_sleep_dur(1, 100 * USEC_PER_SEC);
 	zassert_true(dur >= CHARGE_MIN_SLEEP_USEC);
+}
+
+ZTEST(charge_state, test_ac_change_without_post_init)
+{
+	set_ac_enabled(false);
+	mock_chg_drv.post_init = NULL;
+
+	/*
+	 * A charger without post_init must not be treated as failing,
+	 * which would raise a charge problem on every loop.
+	 */
+	set_ac_enabled(true);
+	problems_exist = 0;
+	k_sleep(K_SECONDS(1));
+	zassert_equal(0, problems_exist);
 }
 
 ZTEST(charge_state, test_battery_level_transitions)

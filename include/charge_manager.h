@@ -278,6 +278,9 @@ bool charge_manager_has_insufficient_adapter(void);
  * This is the charge port that is either active or that we may be
  * transitioning to because a better choice has been given as an option
  * but that transition has not completed.
+ *  ** WARNING **
+ *    This API does not use mutex locking,
+ *    make sure your code can handle a stale charge port.
  *
  * @return	Current selected charge port.
  */
@@ -310,6 +313,20 @@ int charge_manager_get_charger_voltage(void);
  * @return	enum charge_supplier
  */
 enum charge_supplier charge_manager_get_supplier(void);
+
+/**
+ * Get the current a supplier has reported as available on a port.
+ *
+ * Unlike charge_manager_get_supplier(), this is valid before the charge
+ * manager has selected a charge port.
+ *
+ * @param supplier	Charge supplier.
+ * @param port		Charge port.
+ * @return		Available current (mA), CHARGE_CURRENT_UNINITIALIZED if
+ *			the supplier hasn't reported yet, or 0 if supplier or
+ *			port is invalid.
+ */
+int charge_manager_get_available_current(int supplier, int port);
 
 /**
  * Set the initial charge port and supplier during initialization.

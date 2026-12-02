@@ -20,6 +20,8 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_THERMAL, outstr)
 #define CPRINTS(format, args...) cprints(CC_THERMAL, format, ##args)
@@ -50,12 +52,6 @@ BUILD_ASSERT(EC_TEMP_THRESH_COUNT == 3);
 /* Keep track of which thresholds have triggered */
 static cond_t cond_hot[EC_TEMP_THRESH_COUNT];
 
-/* thermal sensor read delay */
-#if defined(CONFIG_TEMP_SENSOR_POWER) && \
-	defined(CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS)
-static int first_read_delay = CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS;
-#endif
-
 static void thermal_control(void)
 {
 	int i, j, t, rv;
@@ -71,15 +67,6 @@ static void thermal_control(void)
 #else
 	int temp[TEMP_SENSOR_COUNT];
 #endif
-#endif
-
-	/* add delay to ensure thermal sensor is ready when EC boot */
-#if defined(CONFIG_TEMP_SENSOR_POWER) && \
-	defined(CONFIG_TEMP_SENSOR_FIRST_READ_DELAY_MS)
-	if (first_read_delay != 0) {
-		crec_msleep(first_read_delay);
-		first_read_delay = 0;
-	}
 #endif
 
 	/* Get ready to count things */
@@ -238,42 +225,47 @@ DECLARE_HOOK(HOOK_SECOND, thermal_control, HOOK_PRIO_TEMP_SENSOR_DONE);
 /*****************************************************************************/
 /* Console commands */
 
-static int command_thermalget(int argc, const char **argv)
+static int command_thermalget(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	int i;
 
-	ccprintf("sensor  warn  high  halt   fan_off fan_max   name\n");
+	shell_print(sh, "sensor  warn  high  halt   fan_off fan_max   name");
 	for (i = 0; i < TEMP_SENSOR_COUNT; i++) {
-		ccprintf(" %2d      %3d   %3d    %3d    %3d     %3d     %s\n",
-			 i, thermal_params[i].temp_host[EC_TEMP_THRESH_WARN],
-			 thermal_params[i].temp_host[EC_TEMP_THRESH_HIGH],
-			 thermal_params[i].temp_host[EC_TEMP_THRESH_HALT],
-			 thermal_params[i].temp_fan_off,
-			 thermal_params[i].temp_fan_max, temp_sensors[i].name);
+		shell_print(sh,
+			    " %2d      %3d   %3d    %3d    %3d     %3d     %s",
+			    i, thermal_params[i].temp_host[EC_TEMP_THRESH_WARN],
+			    thermal_params[i].temp_host[EC_TEMP_THRESH_HIGH],
+			    thermal_params[i].temp_host[EC_TEMP_THRESH_HALT],
+			    thermal_params[i].temp_fan_off,
+			    thermal_params[i].temp_fan_max,
+			    temp_sensors[i].name);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(thermalget, command_thermalget, NULL,
-			"Print thermal parameters (degrees Kelvin)");
+SHELL_CMD_ARG_REGISTER(thermalget, NULL,
+		       "Print thermal parameters (degrees Kelvin)",
+		       command_thermalget, 1, 0);
 
-static int command_thermalset(int argc, const char **argv)
+static int command_thermalset(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	unsigned int n;
 	int i, val;
 	char *e;
 
 	if (argc < 3 || argc > 7)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	n = (unsigned int)strtoi(argv[1], &e, 0);
 	if (*e)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	for (i = 2; i < argc; i++) {
 		val = strtoi(argv[i], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM1 + i - 1;
+			return -EINVAL;
 		if (val < 0)
 			continue;
 		switch (i) {
@@ -295,13 +287,14 @@ static int command_thermalset(int argc, const char **argv)
 		}
 	}
 
-	command_thermalget(0, 0);
-	return EC_SUCCESS;
+	command_thermalget(sh, 0, NULL);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(thermalset, command_thermalset,
-			"sensor warn [high [shutdown [fan_off [fan_max]]]]",
-			"Set thermal parameters (degrees Kelvin)."
-			" Use -1 to skip.");
+SHELL_CMD_ARG_REGISTER(
+	thermalset, NULL,
+	"Set thermal parameters (degrees Kelvin). Use -1 to skip.\n"
+	"Usage: thermalset sensor warn [high [shutdown [fan_off [fan_max]]]]",
+	command_thermalset, 3, 4);
 
 /*****************************************************************************/
 /* Host commands. We'll reuse the host command number, but this is version 1,

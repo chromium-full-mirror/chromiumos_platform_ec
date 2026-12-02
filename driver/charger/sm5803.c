@@ -4,7 +4,6 @@
  *
  * Silicon Mitus SM5803 Buck-Boost Charger
  */
-#include "atomic.h"
 #include "battery.h"
 #include "battery_smart.h"
 #include "charge_state.h"
@@ -23,6 +22,8 @@
 #include "usbc_ocp.h"
 #include "util.h"
 #include "watchdog.h"
+
+#include <zephyr/sys/atomic.h>
 
 #ifndef CONFIG_CHARGER_NARROW_VDC
 #error "SM5803 is a NVDC charger, please enable CONFIG_CHARGER_NARROW_VDC."
@@ -61,8 +62,8 @@ static const struct charger_info sm5803_charger_info = {
 
 static atomic_t irq_pending; /* Bitmask of chips with interrupts pending */
 
-static mutex_t flow1_access_lock[CHARGER_NUM];
-static mutex_t flow2_access_lock[CHARGER_NUM];
+static struct k_mutex flow1_access_lock[CHARGER_NUM];
+static struct k_mutex flow2_access_lock[CHARGER_NUM];
 
 static int charger_vbus[CHARGER_NUM];
 
@@ -221,13 +222,13 @@ sm5803_flow1_update(int chgnum, const uint8_t mask,
 	int rv;
 
 	/* Safety checks done, onto the actual register update */
-	mutex_lock(&flow1_access_lock[chgnum]);
+	k_mutex_lock(&flow1_access_lock[chgnum], K_FOREVER);
 
 	rv = i2c_update8(chg_chips[chgnum].i2c_port,
 			 chg_chips[chgnum].i2c_addr_flags, SM5803_REG_FLOW1,
 			 mask, action);
 
-	mutex_unlock(&flow1_access_lock[chgnum]);
+	k_mutex_unlock(&flow1_access_lock[chgnum]);
 
 	return rv;
 }
@@ -238,13 +239,13 @@ sm5803_flow2_update(int chgnum, const uint8_t mask,
 {
 	int rv;
 
-	mutex_lock(&flow2_access_lock[chgnum]);
+	k_mutex_lock(&flow2_access_lock[chgnum], K_FOREVER);
 
 	rv = i2c_update8(chg_chips[chgnum].i2c_port,
 			 chg_chips[chgnum].i2c_addr_flags, SM5803_REG_FLOW2,
 			 mask, action);
 
-	mutex_unlock(&flow2_access_lock[chgnum]);
+	k_mutex_unlock(&flow2_access_lock[chgnum]);
 
 	return rv;
 }
@@ -1861,12 +1862,12 @@ static enum ec_error_list sm5803_set_option(int chgnum, int option)
 	enum ec_error_list rv;
 	int reg;
 
-	mutex_lock(&flow1_access_lock[chgnum]);
+	k_mutex_lock(&flow1_access_lock[chgnum], K_FOREVER);
 
 	reg = option & 0xFF;
 	rv = chg_write8(chgnum, SM5803_REG_FLOW1, reg);
 
-	mutex_unlock(&flow1_access_lock[chgnum]);
+	k_mutex_unlock(&flow1_access_lock[chgnum]);
 	if (rv)
 		return rv;
 
@@ -1953,7 +1954,7 @@ static enum ec_error_list sm5803_enable_otg_power(int chgnum, int enabled)
 					 CHARGER_MODE_SOURCE |
 						 SM5803_FLOW1_DIRECTCHG_SRC_EN,
 					 MASK_SET);
-		crec_usleep(4000);
+		k_usleep(4000);
 
 		sm5803_set_otg_current_voltage(chgnum, selected_current, 5000);
 	} else {
@@ -2092,10 +2093,10 @@ static void command_sm5803_dump(int chgnum)
 	int regval;
 
 	/* Dump base regs */
-	ccprintf("BASE regs\n");
+	CPRINTF("BASE regs\n");
 	for (reg = 0x01; reg <= 0x30; reg++) {
 		if (!main_read8(chgnum, reg, &regval))
-			ccprintf("[0x%02X] = 0x%02x\n", reg, regval);
+			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
 			cflush(); /* Flush periodically */
 			watchdog_reload();
@@ -2103,10 +2104,10 @@ static void command_sm5803_dump(int chgnum)
 	}
 
 	/* Dump measure regs */
-	ccprintf("MEAS regs\n");
+	CPRINTF("MEAS regs\n");
 	for (reg = 0x01; reg <= 0xED; reg++) {
 		if (!meas_read8(chgnum, reg, &regval))
-			ccprintf("[0x%02X] = 0x%02x\n", reg, regval);
+			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
 			cflush(); /* Flush periodically */
 			watchdog_reload();
@@ -2114,10 +2115,10 @@ static void command_sm5803_dump(int chgnum)
 	}
 
 	/* Dump Charger regs from 0x1C to 0x7F */
-	ccprintf("CHG regs\n");
+	CPRINTF("CHG regs\n");
 	for (reg = 0x1C; reg <= 0x7F; reg++) {
 		if (!chg_read8(chgnum, reg, &regval))
-			ccprintf("[0x%02X] = 0x%02x\n", reg, regval);
+			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
 			cflush(); /* Flush periodically */
 			watchdog_reload();

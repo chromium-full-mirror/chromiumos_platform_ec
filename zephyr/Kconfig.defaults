@@ -94,6 +94,13 @@ configdefault I2C_TRANSFER_TIMEOUT_MS
 configdefault DEVICE_API_ASSERT
 	default n
 
+configdefault ASSERT
+	default y
+
+choice ASSERT_MODULE_DEFAULT_LEVEL_CHOICE
+	default ASSERT_MODULE_DEFAULT_LEVEL_NORMAL if !TEST
+endchoice
+
 config EC_HOST_CMD
 	default n if ARCH_POSIX
 	default y if AP && !HECI

@@ -154,24 +154,25 @@ DECLARE_HOOK(HOOK_LID_CHANGE, kblight_lid_change, HOOK_PRIO_DEFAULT);
 /*
  * Console and host commands
  */
-static int cc_kblight(int argc, const char **argv)
+static int cc_kblight(const struct shell *sh, size_t argc, const char **argv)
 {
 	if (argc >= 2) {
 		char *e;
 		int i = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		if (kblight_set(i))
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		if (kblight_enable(i > 0))
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	}
-	ccprintf("Keyboard backlight: %d%% enabled: %d\n", kblight_get(),
-		 kblight_get_enabled());
-	return EC_SUCCESS;
+	shell_print(sh, "Keyboard backlight: %d%% enabled: %d", kblight_get(),
+		    kblight_get_enabled());
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(kblight, cc_kblight, "percent",
-			"Get/set keyboard backlight");
+SHELL_CMD_REGISTER(kblight, NULL,
+		   SHELL_HELP("Get/set keyboard backlight", "percent"),
+		   cc_kblight);
 
 static enum ec_host_cmd_status
 hc_get_keyboard_backlight(struct ec_host_cmd_handler_args *args)

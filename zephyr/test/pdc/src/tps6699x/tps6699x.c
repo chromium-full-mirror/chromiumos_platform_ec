@@ -8,6 +8,7 @@
 #include "emul/emul_pdc.h"
 #include "emul/emul_tps6699x.h"
 #include "pdc_trace_msg.h"
+#include "system.h"
 #include "tps6699x_cmd.h"
 
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/emul.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
@@ -39,6 +41,7 @@ enum port_control_access {
 
 FAKE_VALUE_FUNC(int, tps_rw_port_control, const struct i2c_dt_spec *,
 		union reg_port_control *, int);
+FAKE_VOID_FUNC(system_reset, int);
 test_mockable_static int tps_xfer_reg(const struct i2c_dt_spec *i2c,
 				      enum tps6699x_reg reg, uint8_t *buf,
 				      uint8_t len, int flag);
@@ -50,6 +53,8 @@ static const struct device *dev2 = DEVICE_DT_GET(TPS6699X_NODE2);
 static enum port_control_access access;
 static bool test_cc_cb_called;
 static union cci_event_t test_cc_cb_cci;
+static bool test_ci_cb_called;
+static union cci_event_t test_ci_cb_cci;
 
 static void test_cc_cb(const struct device *dev,
 		       const struct pdc_callback *callback,
@@ -59,11 +64,33 @@ static void test_cc_cb(const struct device *dev,
 	test_cc_cb_cci = cci_event;
 }
 
+static void test_ci_cb(const struct device *dev,
+		       const struct pdc_callback *callback,
+		       union cci_event_t cci_event)
+{
+	test_ci_cb_called = true;
+	test_ci_cb_cci = cci_event;
+}
+
+static struct pdc_callback test_ci_callback = {
+	.handler = test_ci_cb,
+};
+
+static void *tps6699x_setup(void)
+{
+	zassert_ok(pdc_add_ci_callback(dev, &test_ci_callback));
+
+	return NULL;
+}
+
 static void tps6699x_before_test(void *data)
 {
 	access = ACCESS_OK;
 	RESET_FAKE(tps_rw_port_control);
+	RESET_FAKE(system_reset);
+	system_clear_reset_flags(0xffffffff);
 	emul_pdc_reset(emul);
+	emul_pdc_reset(emul2);
 	emul_pdc_set_response_delay(emul, 0);
 	if (IS_ENABLED(CONFIG_TEST_PDC_MESSAGE_TRACING)) {
 		set_pdc_trace_msg_mocks();
@@ -73,6 +100,8 @@ static void tps6699x_before_test(void *data)
 
 	test_cc_cb_called = false;
 	test_cc_cb_cci.raw_value = 0;
+	test_ci_cb_called = false;
+	test_ci_cb_cci.raw_value = 0;
 }
 
 static int custom_fake_tps_rw_port_control(const struct i2c_dt_spec *i2c,
@@ -91,7 +120,7 @@ static int custom_fake_tps_rw_port_control(const struct i2c_dt_spec *i2c,
 	return 0;
 }
 
-ZTEST_SUITE(tps6699x, NULL, NULL, tps6699x_before_test, NULL, NULL);
+ZTEST_SUITE(tps6699x, NULL, tps6699x_setup, tps6699x_before_test, NULL, NULL);
 
 /* Driver should keep returning cached connector status bits until they are
  * acked via ACK_CC_CI.
@@ -326,10 +355,13 @@ ZTEST_USER(tps6699x, test_init_state_sequence)
 	zassert_ok(pdc_reset(dev));
 	k_sleep(K_MSEC(INIT_SLEEP_MS * 2));
 
-	/* Init retries are exhausted: the port is now in ST_DISABLE, which
-	 * still reports init done so the upper layer can proceed past it.
+	/* Init retries are exhausted: the port is now in ST_DISABLE.
+	 * pdc_is_init_done() reports FAILED so the upper layer stops
+	 * polling GET_CONNECTOR_STATUS on this dead port and transitions
+	 * to the inert PDC_DISABLED state.
 	 */
 	wait_for_st_disable();
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
 	verify_st_disable_behavior();
 
 	/* A disabled port fast-fails further commands with -ENOSYS. */
@@ -671,6 +703,11 @@ ZTEST_USER(tps6699x, test_ppm_set_uor)
 	RESET_FAKE(tps_rw_port_control);
 	tps_rw_port_control_fake.custom_fake = custom_fake_tps_rw_port_control;
 
+	/* Verify command_specific == NULL returns -EINVAL */
+	zassert_equal(pdc_execute_ucsi_cmd(dev, UCSI_SET_UOR, sizeof(uint32_t),
+					   NULL, ucsi_data.message_in, NULL),
+		      -EINVAL);
+
 	/* Send SET_UOR to UFP through pdc_execute_ucsi_cmd() */
 	in.swap_to_ufp = 1;
 	in.swap_to_dfp = 0;
@@ -859,6 +896,7 @@ ZTEST_USER(tps6699x, test_st_disable_on_init_failure)
 	zassert_ok(emul_pdc_pulse_irq(emul));
 
 	wait_for_st_disable();
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
 	verify_st_disable_behavior();
 	i2c_common_emul_set_read_fail_reg(
 		emul_tps6699x_get_i2c_common_data(emul),
@@ -966,4 +1004,336 @@ ZTEST_USER(tps6699x, test_delayed_response)
 	/* Reset delay for subsequent tests */
 	emul_pdc_set_response_delay(emul, 0);
 	zassert_true(pdc_is_init_done(dev));
+}
+
+/* Verify that when the PDC is in bootloader mode on a non-cold boot (e.g.
+ * warm/hard reset after a previous recovery attempt), init retries fail and
+ * the port enters ST_DISABLE without sending GAID or rebooting the EC.
+ */
+ZTEST_USER(tps6699x, test_bootloader_mode_no_recovery_on_warm_boot)
+{
+	struct pdc_info_t info = { 0 };
+
+	zassert_true(pdc_is_init_done(dev));
+
+	system_set_reset_flags(EC_RESET_FLAG_HARD | EC_RESET_FLAG_SOFT);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_F211));
+
+	restart_init_all_ports();
+	wait_for_st_disable();
+
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+	zassert_ok(pdc_get_info(dev, &info, false));
+	zassert_false(info.is_running_flash_code);
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+	zassert_equal(0, system_reset_fake.call_count);
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+/* Verify that entering ST_DISABLE while running flash code on a cold boot
+ * does not trigger bootloader recovery.
+ */
+ZTEST_USER(tps6699x, test_no_bootloader_recovery_when_running_flash_code)
+{
+	struct pdc_info_t info = { 0 };
+
+	zassert_true(pdc_is_init_done(dev));
+
+	system_set_reset_flags(EC_RESET_FLAG_POWER_ON |
+			       EC_RESET_FLAG_RESET_PIN);
+	emul_pdc_fail_next_ucsi_command(emul, UCSI_SET_NOTIFICATION_ENABLE,
+					TASK_REJECTED, TPS6699X_INIT_RETRY_MAX);
+
+	restart_init_all_ports();
+	wait_for_st_disable();
+
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+	zassert_ok(pdc_get_info(dev, &info, false));
+	zassert_true(info.is_running_flash_code);
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+	zassert_equal(0, system_reset_fake.call_count);
+
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+/* Verify that when a PDC is stuck in bootloader mode on a cold boot
+ * (EC_RESET_FLAG_POWER_ON or EC_RESET_FLAG_RESET_PIN), entering ST_DISABLE
+ * sends GAID once per chip (skipping ports marked no-fw-update) and triggers a
+ * hard EC reset.
+ */
+ZTEST_USER(tps6699x, test_bootloader_mode_recovery_on_cold_boot)
+{
+	struct pdc_info_t info = { 0 };
+
+	zassert_true(pdc_is_init_done(dev));
+	zassert_true(pdc_is_init_done(dev2));
+
+	/* Confirm port 0 allows FW update and port 1 sets no-fw-update. */
+	zassert_ok(pdc_get_info(dev, &info, false));
+	zassert_false(info.no_fw_update);
+	zassert_ok(pdc_get_info(dev2, &info, false));
+	zassert_true(info.no_fw_update);
+
+	/* Case 1: Cold boot via EC_RESET_FLAG_POWER_ON in REG_MODE_F211. */
+	system_set_reset_flags(EC_RESET_FLAG_POWER_ON);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_F211));
+
+	restart_init_all_ports();
+	zassert_true(WAIT_FOR(system_reset_fake.call_count == 1,
+			      ST_DISABLE_POLL_TIMEOUT_US,
+			      k_sleep(K_MSEC(ST_DISABLE_POLL_MS))),
+		     "Expected system_reset() during power-on recovery");
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_equal(1, system_reset_fake.call_count);
+	zassert_equal(SYSTEM_RESET_HARD, system_reset_fake.arg0_val);
+	zassert_equal(1, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+
+	/* Case 2: Cold boot via EC_RESET_FLAG_RESET_PIN in REG_MODE_BOOT. */
+	RESET_FAKE(system_reset);
+	emul_pdc_reset(emul);
+	emul_pdc_reset(emul2);
+
+	system_set_reset_flags(EC_RESET_FLAG_RESET_PIN);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_BOOT));
+
+	restart_init_all_ports();
+	zassert_true(WAIT_FOR(system_reset_fake.call_count == 1,
+			      ST_DISABLE_POLL_TIMEOUT_US,
+			      k_sleep(K_MSEC(ST_DISABLE_POLL_MS))),
+		     "Expected system_reset() during reset-pin recovery");
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_equal(1, system_reset_fake.call_count);
+	zassert_equal(SYSTEM_RESET_HARD, system_reset_fake.arg0_val);
+	zassert_equal(1, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+/* Verify that if sending GAID fails during bootloader recovery, the driver
+ * still completes the recovery delay and triggers a hard EC reset.
+ */
+ZTEST_USER(tps6699x, test_bootloader_mode_recovery_gaid_write_failure)
+{
+	zassert_true(pdc_is_init_done(dev));
+
+	system_set_reset_flags(EC_RESET_FLAG_POWER_ON);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_F211));
+	zassert_ok(emul_pdc_fail_reg_write(emul, REG_COMMAND_FOR_I2C1));
+
+	restart_init_all_ports();
+	zassert_true(WAIT_FOR(system_reset_fake.call_count == 1,
+			      ST_DISABLE_POLL_TIMEOUT_US,
+			      k_sleep(K_MSEC(ST_DISABLE_POLL_MS))),
+		     "Expected system_reset() even when GAID write fails");
+	k_sleep(K_MSEC(SLEEP_MS));
+
+	zassert_equal(1, system_reset_fake.call_count);
+	zassert_equal(SYSTEM_RESET_HARD, system_reset_fake.arg0_val);
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+#define DEFERRED_IRQ_CMD_DELAY_MS 200
+#define DEFERRED_IRQ_WAIT_TIMEOUT_US (1000 * USEC_PER_MSEC)
+
+/* Start an async UCSI command with a response delay so the driver stays in
+ * ST_TASK_WAIT, then pulse a connector-status-change IRQ while non-idle.
+ */
+static void start_delayed_cmd_and_pulse_irq(union error_status_t *es,
+					    struct pdc_callback *cc_cb,
+					    const struct gpio_dt_spec *irq_gpio)
+{
+	union connector_status_t cs = { .connect_status = 0 };
+
+	emul_pdc_set_response_delay(emul, DEFERRED_IRQ_CMD_DELAY_MS);
+	zassert_ok(pdc_execute_ucsi_cmd(dev, UCSI_GET_ERROR_STATUS, 0, NULL,
+					(uint8_t *)es, cc_cb));
+
+	/* Give tps_thread time to submit the command and enter ST_TASK_WAIT. */
+	k_sleep(K_MSEC(20));
+	zassert_false(test_cc_cb_called);
+	zassert_equal(-EBUSY, pdc_get_error_status(dev, es));
+
+	/* Trigger an IRQ while in ST_TASK_WAIT. */
+	zassert_ok(emul_pdc_set_connector_status(emul, &cs));
+	zassert_ok(emul_pdc_pulse_irq(emul));
+
+	/* Give tps_thread time to consume PDC_IRQ_EVENT and defer it. */
+	k_sleep(K_MSEC(30));
+	zassert_false(test_cc_cb_called);
+	zassert_false(test_ci_cb_called,
+		      "IRQ should be deferred while in ST_TASK_WAIT");
+	zassert_equal(1, gpio_pin_get_dt(irq_gpio),
+		      "IRQ pin should remain asserted while deferred");
+}
+
+/* Verify that a GPIO IRQ arriving while tps_thread() is in ST_TASK_WAIT is
+ * serviced as soon as the command finishes and returns to ST_IDLE, without
+ * needing another event to wake the thread.
+ */
+ZTEST_USER(tps6699x, test_deferred_irq_serviced_on_return_to_idle)
+{
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(TPS6699X_NODE, irq_gpios);
+	static struct pdc_callback cc_cb = { .handler = test_cc_cb };
+	union error_status_t es = { 0 };
+
+	start_delayed_cmd_and_pulse_irq(&es, &cc_cb, &irq_gpio);
+
+	/* Without any further event, the command finishes, returns to ST_IDLE,
+	 * and immediately services the deferred IRQ.
+	 */
+	zassert_true(WAIT_FOR(test_ci_cb_called, DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "Deferred IRQ was not serviced on return to ST_IDLE");
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+	zassert_equal(1, test_ci_cb_cci.connector_change);
+	zassert_true(test_ci_cb_cci.vendor_defined_indicator);
+	zassert_equal(0, gpio_pin_get_dt(&irq_gpio),
+		      "IRQ pin remained asserted after deferred IRQ");
+
+	emul_pdc_set_response_delay(emul, 0);
+	k_sleep(K_MSEC(SLEEP_MS));
+	zassert_ok(emul_pdc_idle_wait(emul));
+}
+
+/* Verify that if servicing a deferred IRQ fails on return to ST_IDLE, the
+ * driver schedules a delayed retry and successfully services it on retry.
+ */
+ZTEST_USER(tps6699x, test_deferred_irq_retry_on_handle_error)
+{
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(TPS6699X_NODE, irq_gpios);
+	static struct pdc_callback cc_cb = { .handler = test_cc_cb };
+	union error_status_t es = { 0 };
+
+	start_delayed_cmd_and_pulse_irq(&es, &cc_cb, &irq_gpio);
+	zassert_ok(emul_pdc_fail_reg_read(emul, REG_INTERRUPT_EVENT_FOR_I2C1));
+
+	/* First handle_irqs() on return to ST_IDLE fails with -EIO and
+	 * reschedules delayed_post; retry should service the IRQ.
+	 */
+	zassert_true(WAIT_FOR(test_ci_cb_called, DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "Deferred IRQ retry did not service IRQ");
+	zassert_true(test_cc_cb_called);
+	zassert_equal(1, test_ci_cb_cci.connector_change);
+	zassert_true(test_ci_cb_cci.vendor_defined_indicator);
+	zassert_equal(0, gpio_pin_get_dt(&irq_gpio),
+		      "IRQ pin remained asserted after deferred IRQ retry");
+
+	emul_pdc_set_response_delay(emul, 0);
+	k_sleep(K_MSEC(SLEEP_MS));
+	zassert_ok(emul_pdc_idle_wait(emul));
+}
+
+/* Verify that a deferred IRQ is also serviced when a command fails in
+ * ST_TASK_WAIT and returns to ST_IDLE via ST_ERROR_RECOVERY.
+ */
+ZTEST_USER(tps6699x, test_deferred_irq_serviced_after_error_recovery)
+{
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(TPS6699X_NODE, irq_gpios);
+	static struct pdc_callback cc_cb = { .handler = test_cc_cb };
+	union error_status_t es = { 0 };
+
+	start_delayed_cmd_and_pulse_irq(&es, &cc_cb, &irq_gpio);
+	zassert_ok(emul_pdc_fail_reg_read(emul, REG_DATA_FOR_CMD1));
+
+	zassert_true(WAIT_FOR(test_ci_cb_called, DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "Deferred IRQ was not serviced after ST_ERROR_RECOVERY");
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_true(test_cc_cb_cci.error);
+	zassert_equal(1, test_ci_cb_cci.connector_change);
+	zassert_true(test_ci_cb_cci.vendor_defined_indicator);
+	zassert_equal(0, gpio_pin_get_dt(&irq_gpio),
+		      "IRQ pin remained asserted after error recovery");
+
+	emul_pdc_set_response_delay(emul, 0);
+	k_sleep(K_MSEC(SLEEP_MS));
+	zassert_ok(emul_pdc_idle_wait(emul));
+}
+
+/* Verify that if comms are suspended while a command is in ST_TASK_WAIT with a
+ * deferred IRQ pending, returning to ST_IDLE drops the deferred IRQ without
+ * issuing I2C traffic until comms are resumed.
+ */
+ZTEST_USER(tps6699x, test_deferred_irq_skipped_when_comms_suspended)
+{
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(TPS6699X_NODE, irq_gpios);
+	static struct pdc_callback cc_cb = { .handler = test_cc_cb };
+	union error_status_t es = { 0 };
+
+	start_delayed_cmd_and_pulse_irq(&es, &cc_cb, &irq_gpio);
+
+	/* Suspend shared PDC comms via port 1 (which is already ST_IDLE) while
+	 * port 0 is still completing its command in ST_TASK_WAIT.
+	 */
+	zassert_ok(pdc_set_comms_state(dev2, false));
+
+	/* Wait for port 0's in-flight command to complete and return to
+	 * ST_IDLE.
+	 */
+	zassert_true(WAIT_FOR(test_cc_cb_called, DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "In-flight command did not complete");
+	k_sleep(K_MSEC(50));
+
+	/* The deferred IRQ must be skipped while comms are suspended. */
+	zassert_false(test_ci_cb_called,
+		      "Deferred IRQ must not be serviced while suspended");
+	zassert_equal(1, gpio_pin_get_dt(&irq_gpio),
+		      "IRQ pin should not be cleared while suspended");
+
+	/* Now suspend port 0 cleanly and confirm IRQ still not serviced. */
+	zassert_ok(pdc_set_comms_state(dev, false));
+	zassert_false(test_ci_cb_called);
+
+	/* Resume both ports and verify the pending IRQ is serviced once comms
+	 * are active again.
+	 */
+	emul_pdc_set_response_delay(emul, 0);
+	zassert_ok(pdc_set_comms_state(dev, true));
+	zassert_ok(pdc_set_comms_state(dev2, true));
+
+	zassert_true(WAIT_FOR(pdc_is_init_done(dev) ==
+					      PDC_DRIVER_INIT_STATE_SUCCESS &&
+				      pdc_is_init_done(dev2) ==
+					      PDC_DRIVER_INIT_STATE_SUCCESS,
+			      DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "Ports did not re-initialize after resume");
+	zassert_true(WAIT_FOR(test_ci_cb_called, DEFERRED_IRQ_WAIT_TIMEOUT_US,
+			      k_sleep(K_MSEC(10))),
+		     "Pending IRQ was not serviced after resume");
+	zassert_equal(0, gpio_pin_get_dt(&irq_gpio),
+		      "IRQ pin remained asserted after resume");
+	k_sleep(K_MSEC(SLEEP_MS));
+	zassert_ok(emul_pdc_idle_wait(emul));
 }

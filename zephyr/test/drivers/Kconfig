@@ -19,6 +19,9 @@ config LINK_TEST_SUITE_DEFAULT_CONSOLE_CMDS
 config LINK_TEST_SUITE_CONSOLE_BUFFER
 	bool "Link and test the console buffer test suite"
 
+config TEST_CONSOLE_BUFFER_OVERRIDE_FORMAT
+	bool "Override format_dropped_logs_msg for race and error injection tests"
+
 config LINK_TEST_SUITE_CONSOLE_CMD_CRASH
 	bool "Link and test the console command crash test suite"
 
@@ -450,6 +453,12 @@ config LINK_TEST_SUITE_BODY_DETECTION
 	help
 	  Include the test suite exercising body detection behaviors in the binary.
 
+config LINK_TEST_SUITE_MOTION_SENSE_BUS_AP_OFF
+	bool "Link and test the motion sense AP-off-only sensor bus tests"
+	help
+	  Include the test suite exercising
+	  CONFIG_PLATFORM_EC_SENSOR_BUS_AP_OFF_ONLY in the binary.
+
 config LINK_TEST_SUITE_LED_PWM_FADE
 	bool "Link and test the led_pwm_fade.c tests"
 
@@ -480,5 +489,10 @@ config LINK_TEST_SUITE_RT3645
 	bool "Link and test rt3645 tests"
 	help
 	  Verifies functionality of rt3645 IMVP driver
+
+config LINK_TEST_SUITE_PCHG
+	bool "Link and test the pchg tests"
+	help
+	  Link and test the peripheral charger tests.
 
 source "Kconfig.zephyr"

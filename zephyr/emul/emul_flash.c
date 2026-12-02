@@ -5,6 +5,7 @@
 
 #include "drivers/cros_flash.h"
 #include "ec_commands.h"
+#include "emul/emul_flash.h"
 #include "flash.h"
 
 #include <zephyr/device.h>
@@ -33,6 +34,9 @@ struct flash_emul_cfg {
 
 /* Variables to emulate the protection */
 bool ro_protected, all_protected;
+
+/* Called at the start of each write, if not NULL. */
+static void (*write_hook)(void);
 
 static int cros_flash_emul_init(const struct device *dev)
 {
@@ -70,6 +74,10 @@ static int cros_flash_emul_write(const struct device *dev, int offset, int size,
 {
 	int ret = 0;
 	struct flash_emul_data *data = DRV_DATA(dev);
+
+	if (write_hook != NULL) {
+		write_hook();
+	}
 
 	/* Check protection */
 	if (all_protected) {
@@ -198,6 +206,11 @@ void cros_flash_emul_protect_reset(void)
 void cros_flash_emul_enable_protect(void)
 {
 	ro_protected = all_protected = true;
+}
+
+void cros_flash_emul_set_write_hook(void (*hook)(void))
+{
+	write_hook = hook;
 }
 
 static int cros_flash_emul_get_jedec_id(const struct device *dev,

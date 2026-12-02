@@ -5,7 +5,14 @@
 
 #include "console.h"
 
+#ifdef CONFIG_CPU_CORTEX_M
 #include <cmsis_core.h>
+#else
+#ifndef CONFIG_NUM_IRQS
+#define CONFIG_NUM_IRQS 32
+#endif
+uint32_t __get_IPSR(void);
+#endif
 
 /* IRQ counters */
 int irq_count[CONFIG_NUM_IRQS];
@@ -20,16 +27,16 @@ void sys_trace_isr_enter_user(void)
 	irq_count[irq]++;
 }
 
-static int command_irq(int argc, const char **argv)
+static int command_irq(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 
 	for (int i = 0; i < CONFIG_NUM_IRQS; i++) {
 		if (irq_count[i])
-			ccprintf("  IRQ %d: %d\n", i, irq_count[i]);
+			shell_print(sh, "  IRQ %d: %d", i, irq_count[i]);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(irq, command_irq, "", "List irq counters");
+SHELL_CMD_REGISTER(irq, NULL, "List irq counters", command_irq);

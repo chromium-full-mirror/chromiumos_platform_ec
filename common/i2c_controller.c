@@ -28,7 +28,7 @@
 #define I2C_CONTROLLER_COUNT I2C_PORT_COUNT
 #endif
 
-static mutex_t port_mutex[I2C_CONTROLLER_COUNT];
+static struct k_mutex port_mutex[I2C_CONTROLLER_COUNT];
 
 /* A bitmap of the controllers which are currently servicing a request. */
 static volatile uint32_t i2c_port_active_list;
@@ -63,19 +63,10 @@ const struct i2c_port_t *get_i2c_port(const int port)
 {
 	int i;
 
-	/*
-	 * If the EC's I2C driver implementation is task event based and the
-	 * I2C is accessed before the task is initialized, it causes the system
-	 * panic hence these I2C will fall back to bitbang mode if enabled at
-	 * board level and will again switch back to event based I2C upon task
-	 * initialization.
-	 */
-	if (task_start_called()) {
-		/* Find the matching port in i2c_ports[] table. */
-		for (i = 0; i < i2c_ports_used; i++) {
-			if (i2c_ports[i].port == port)
-				return &i2c_ports[i];
-		}
+	/* Find the matching port in i2c_ports[] table. */
+	for (i = 0; i < i2c_ports_used; i++) {
+		if (i2c_ports[i].port == port)
+			return &i2c_ports[i];
 	}
 
 	return NULL;
@@ -160,6 +151,72 @@ int i2c_xfer_unlocked(const int port, const uint16_t addr_flags,
 	return ret;
 }
 
+static int i2c_write_msgs(const int port, const uint16_t addr_flags,
+			  const uint8_t *reg, size_t reg_len,
+			  const uint8_t *data, size_t data_len,
+			  const uint8_t *pec, size_t pec_len)
+{
+	int i;
+	int ret = EC_SUCCESS;
+	uint16_t no_pec_af = addr_flags & ~I2C_FLAG_PEC;
+
+	/* Big endian flag is used in wrappers for this call */
+	if (no_pec_af & ~(I2C_ADDR_MASK | I2C_FLAG_BIG_ENDIAN))
+		CPRINTF("Ignoring flags from i2c addr_flags: %04x", no_pec_af);
+
+	i2c_lock(port, 1);
+	for (i = 0; i <= CONFIG_I2C_NACK_RETRY_COUNT; i++) {
+		struct i2c_msg msgs[IS_ENABLED(CONFIG_SMBUS_PEC) ? 3 : 2];
+		size_t num_msgs = 0;
+
+		msgs[num_msgs].buf = (uint8_t *)reg;
+		msgs[num_msgs].len = reg_len;
+		msgs[num_msgs].flags = I2C_MSG_WRITE;
+		num_msgs++;
+
+		if (data_len > 0) {
+			msgs[num_msgs].buf = (uint8_t *)data;
+			msgs[num_msgs].len = data_len;
+			msgs[num_msgs].flags = I2C_MSG_WRITE;
+			num_msgs++;
+		}
+
+		if (IS_ENABLED(CONFIG_SMBUS_PEC) && pec_len > 0) {
+			msgs[num_msgs].buf = (uint8_t *)pec;
+			msgs[num_msgs].len = pec_len;
+			msgs[num_msgs].flags = I2C_MSG_WRITE;
+			num_msgs++;
+		}
+
+		msgs[num_msgs - 1].flags |= I2C_MSG_STOP;
+
+		ret = i2c_transfer(i2c_get_device_for_port(port), msgs,
+				   num_msgs, I2C_STRIP_FLAGS(no_pec_af));
+
+		if (IS_ENABLED(CONFIG_I2C_DEBUG)) {
+			i2c_trace_notify(port, addr_flags, reg, reg_len, NULL,
+					 0, ret);
+			if (data_len > 0) {
+				i2c_trace_notify(port, addr_flags, data,
+						 data_len, NULL, 0, ret);
+			}
+			if (IS_ENABLED(CONFIG_SMBUS_PEC) && pec_len > 0) {
+				i2c_trace_notify(port, addr_flags, pec, pec_len,
+						 NULL, 0, ret);
+			}
+		}
+
+		if (ret == 0) {
+			ret = EC_SUCCESS;
+			break;
+		}
+		ret = (ret == -EIO) ? EC_ERROR_INVAL : EC_ERROR_UNKNOWN;
+	}
+	i2c_lock(port, 0);
+
+	return ret;
+}
+
 int i2c_xfer(const int port, const uint16_t addr_flags, const uint8_t *out,
 	     int out_size, uint8_t *in, int in_size)
 {
@@ -181,7 +238,7 @@ void i2c_lock(int port, int lock)
 	if (lock) {
 		uint32_t irq_lock_key;
 
-		mutex_lock(port_mutex + port);
+		k_mutex_lock(port_mutex + port, K_FOREVER);
 
 		/* Disable interrupt during changing counter for preemption. */
 		irq_lock_key = irq_lock();
@@ -201,7 +258,7 @@ void i2c_lock(int port, int lock)
 
 		irq_unlock(irq_lock_key);
 
-		mutex_unlock(port_mutex + port);
+		k_mutex_unlock(port_mutex + port);
 	}
 }
 
@@ -211,7 +268,7 @@ void i2c_prepare_sysjump(void)
 
 	/* Lock all i2c controllers */
 	for (i = 0; i < ARRAY_SIZE(port_mutex); ++i)
-		mutex_lock(port_mutex + i);
+		k_mutex_lock(port_mutex + i, K_FOREVER);
 }
 
 static uint8_t i2c_header_crc8(const uint16_t addr_flags, uint8_t reg)
@@ -551,25 +608,13 @@ int i2c_read_offset16_block(const int port, const uint16_t addr_flags,
 int i2c_write_offset16_block(const int port, const uint16_t addr_flags,
 			     uint16_t offset, const uint8_t *data, int len)
 {
-	int rv;
 	uint8_t addr[sizeof(uint16_t)];
 
 	addr[0] = (offset >> 8) & 0xff;
 	addr[1] = offset & 0xff;
 
-	/*
-	 * Split into two transactions to avoid the stack space consumption of
-	 * appending the destination address with the data array.
-	 */
-	i2c_lock(port, 1);
-	rv = i2c_xfer_unlocked(port, addr_flags, addr, 2, NULL, 0,
-			       I2C_XFER_START);
-	if (!rv)
-		rv = i2c_xfer_unlocked(port, addr_flags, data, len, NULL, 0,
-				       I2C_XFER_STOP);
-	i2c_lock(port, 0);
-
-	return rv;
+	return i2c_write_msgs(port, addr_flags, addr, sizeof(addr), data, len,
+			      NULL, 0);
 }
 
 int i2c_read_sized_block(const int port, const uint16_t addr_flags, int offset,
@@ -685,8 +730,8 @@ int i2c_read_block(const int port, const uint16_t addr_flags, int offset,
 int i2c_write_block(const int port, const uint16_t addr_flags, int offset,
 		    const uint8_t *data, int len)
 {
-	int i, rv;
 	uint8_t reg_address = offset, pec = 0;
+	size_t pec_len = 0;
 
 	if (!IS_ENABLED(CONFIG_SMBUS_PEC) && I2C_USE_PEC(addr_flags))
 		return EC_ERROR_UNIMPLEMENTED;
@@ -697,43 +742,11 @@ int i2c_write_block(const int port, const uint16_t addr_flags, int offset,
 		pec = cros_crc8(&addr_8bit, sizeof(uint8_t));
 		pec = cros_crc8_arg(&reg_address, sizeof(uint8_t), pec);
 		pec = cros_crc8_arg(data, len, pec);
+		pec_len = sizeof(uint8_t);
 	}
 
-	/*
-	 * Split into two transactions to avoid the stack space consumption of
-	 * appending the destination address with the data array.
-	 */
-	i2c_lock(port, 1);
-	for (i = 0; i <= CONFIG_I2C_NACK_RETRY_COUNT; i++) {
-		rv = i2c_xfer_unlocked(port, addr_flags, &reg_address, 1, NULL,
-				       0, I2C_XFER_START);
-		if (rv)
-			continue;
-
-		if (IS_ENABLED(CONFIG_SMBUS_PEC) && I2C_USE_PEC(addr_flags)) {
-			rv = i2c_xfer_unlocked(port, addr_flags, data, len,
-					       NULL, 0, 0);
-			if (rv)
-				continue;
-
-			rv = i2c_xfer_unlocked(port, addr_flags, &pec,
-					       sizeof(uint8_t), NULL, 0,
-					       I2C_XFER_STOP);
-			if (rv)
-				continue;
-		} else {
-			rv = i2c_xfer_unlocked(port, addr_flags, data, len,
-					       NULL, 0, I2C_XFER_STOP);
-			if (rv)
-				continue;
-		}
-
-		/* execution reaches here implies rv=0, so we can exit now */
-		break;
-	}
-	i2c_lock(port, 0);
-
-	return rv;
+	return i2c_write_msgs(port, addr_flags, &reg_address,
+			      sizeof(reg_address), data, len, &pec, pec_len);
 }
 
 int i2c_freq_to_khz(enum i2c_freq freq)
@@ -861,16 +874,17 @@ EC_HOST_CMD_HANDLER(EC_CMD_I2C_CONTROL, i2c_command_control, EC_VER_MASK(0),
 /* Console commands */
 
 #ifdef CONFIG_CMD_I2C_STRESS_TEST
-static void i2c_test_status(struct i2c_test_results *i2c_test, int test_dev)
+static void i2c_test_status(const struct shell *sh,
+			    struct i2c_test_results *i2c_test, int test_dev)
 {
-	ccprintf("test_dev=%2d, ", test_dev);
-	ccprintf("r=%5d, rs=%5d, rf=%5d, ",
-		 i2c_test->read_success + i2c_test->read_fail,
-		 i2c_test->read_success, i2c_test->read_fail);
+	shell_fprintf(sh, SHELL_NORMAL, "test_dev=%2d, ", test_dev);
+	shell_fprintf(sh, SHELL_NORMAL, "r=%5d, rs=%5d, rf=%5d, ",
+		      i2c_test->read_success + i2c_test->read_fail,
+		      i2c_test->read_success, i2c_test->read_fail);
 
-	ccprintf("w=%5d, ws=%5d, wf=%5d\n",
-		 i2c_test->write_success + i2c_test->write_fail,
-		 i2c_test->write_success, i2c_test->write_fail);
+	shell_print(sh, "w=%5d, ws=%5d, wf=%5d",
+		    i2c_test->write_success + i2c_test->write_fail,
+		    i2c_test->write_success, i2c_test->write_fail);
 
 	i2c_test->read_success = 0;
 	i2c_test->read_fail = 0;
@@ -878,7 +892,7 @@ static void i2c_test_status(struct i2c_test_results *i2c_test, int test_dev)
 }
 
 #define I2C_STRESS_TEST_DATA_VERIFY_RETRY_COUNT 3
-static int command_i2ctest(int argc, const char **argv)
+static int command_i2ctest(const struct shell *sh, size_t argc, char **argv)
 {
 	char *e;
 	int i, j, rv;
@@ -894,19 +908,19 @@ static int command_i2ctest(int argc, const char **argv)
 	if (argc > 1) {
 		count = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 	}
 
 	if (argc > 2) {
 		udelay = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 	}
 
 	if (argc > 3) {
 		test_dev = strtoi(argv[3], &e, 0);
 		if (*e || test_dev < 1 || test_dev > i2c_test_dev_used)
-			return EC_ERROR_PARAM4;
+			return -EINVAL;
 		test_dev--;
 	}
 
@@ -915,7 +929,7 @@ static int command_i2ctest(int argc, const char **argv)
 		uint16_t addr_flags;
 
 		if (!(i % 1000))
-			ccprintf("running test %d\n", i);
+			shell_print(sh, "running test %d", i);
 
 		if (argc < 4) {
 			rand = get_time().val;
@@ -1005,25 +1019,27 @@ static int command_i2ctest(int argc, const char **argv)
 			} while (j);
 		}
 
-		crec_usleep(udelay);
+		k_usleep(udelay);
 	}
 
-	ccprintf("\n**********final result **********\n");
+	shell_print(sh, "\n**********final result **********");
 
 	cflush();
 	if (argc > 3) {
-		i2c_test_status(&i2c_s_test->test_results, test_dev + 1);
+		i2c_test_status(sh, &i2c_s_test->test_results, test_dev + 1);
 	} else {
 		for (i = 0; i < i2c_test_dev_used; i++) {
 			i2c_s_test = i2c_stress_tests[i].i2c_test;
-			i2c_test_status(&i2c_s_test->test_results, i + 1);
-			crec_msleep(100);
+			i2c_test_status(sh, &i2c_s_test->test_results, i + 1);
+			k_msleep(100);
 		}
 	}
 	cflush();
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(i2ctest, command_i2ctest, "i2ctest count|udelay|dev",
-			"I2C stress test");
+SHELL_CMD_ARG_REGISTER(i2ctest, NULL,
+		       "i2ctest count|udelay|dev\n"
+		       "I2C stress test",
+		       command_i2ctest, 1, 3);
 #endif /* CONFIG_CMD_I2C_STRESS_TEST */

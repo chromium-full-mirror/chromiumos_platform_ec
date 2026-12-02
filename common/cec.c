@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "cec.h"
 #include "chipset.h"
 #include "console.h"
@@ -14,6 +13,8 @@
 #include "printf.h"
 #include "task.h"
 #include "util.h"
+
+#include <zephyr/sys/atomic.h>
 
 #ifdef CONFIG_SOC_IT8XXX2
 #include <ilm.h>
@@ -38,7 +39,7 @@
  * Mutex for the read-offset of the rx queue. Needed since the
  * queue is read and flushed from different contexts
  */
-static mutex_t rx_queue_readoffset_mutex;
+static K_MUTEX_DEFINE(rx_queue_readoffset_mutex);
 
 /* Queue of completed incoming CEC messages */
 static struct cec_rx_queue cec_rx_queue[CEC_PORT_COUNT];
@@ -90,9 +91,9 @@ __soc_ram_code int cec_transfer_is_eom(const struct cec_msg_transfer *transfer,
 
 void cec_rx_queue_flush(struct cec_rx_queue *queue)
 {
-	mutex_lock(&rx_queue_readoffset_mutex);
+	k_mutex_lock(&rx_queue_readoffset_mutex, K_FOREVER);
 	queue->read_offset = 0;
-	mutex_unlock(&rx_queue_readoffset_mutex);
+	k_mutex_unlock(&rx_queue_readoffset_mutex);
 	queue->write_offset = 0;
 }
 
@@ -198,10 +199,10 @@ int cec_rx_queue_pop(struct cec_rx_queue *queue, uint8_t *msg, uint8_t *msg_len)
 {
 	int i;
 
-	mutex_lock(&rx_queue_readoffset_mutex);
+	k_mutex_lock(&rx_queue_readoffset_mutex, K_FOREVER);
 	if (queue->read_offset == queue->write_offset) {
 		/* Queue empty */
-		mutex_unlock(&rx_queue_readoffset_mutex);
+		k_mutex_unlock(&rx_queue_readoffset_mutex);
 		*msg_len = 0;
 		return -1;
 	}
@@ -209,7 +210,7 @@ int cec_rx_queue_pop(struct cec_rx_queue *queue, uint8_t *msg, uint8_t *msg_len)
 	/* The first byte in the buffer is the message length */
 	*msg_len = queue->buf[queue->read_offset];
 	if (*msg_len == 0 || *msg_len > MAX_CEC_MSG_LEN) {
-		mutex_unlock(&rx_queue_readoffset_mutex);
+		k_mutex_unlock(&rx_queue_readoffset_mutex);
 		*msg_len = 0;
 		CPRINTS("CEC: Invalid msg size in queue: %u", *msg_len);
 		return -1;
@@ -222,7 +223,7 @@ int cec_rx_queue_pop(struct cec_rx_queue *queue, uint8_t *msg, uint8_t *msg_len)
 			(queue->read_offset + 1) % CEC_RX_BUFFER_SIZE;
 	}
 
-	mutex_unlock(&rx_queue_readoffset_mutex);
+	k_mutex_unlock(&rx_queue_readoffset_mutex);
 
 	return 0;
 }
@@ -244,7 +245,7 @@ test_export_static void send_mkbp_event(int port, uint32_t event)
 	if ((event & CEC_SEND_RESULTS) &&
 	    (cec_mkbp_events[port] & CEC_SEND_RESULTS)) {
 		CPRINTS("CEC%d warning: host did not clear send result", port);
-		atomic_clear_bits(&cec_mkbp_events[port], CEC_SEND_RESULTS);
+		atomic_and(&cec_mkbp_events[port], ~CEC_SEND_RESULTS);
 	}
 
 	atomic_or(&cec_mkbp_events[port], event);

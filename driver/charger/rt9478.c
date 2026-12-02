@@ -185,7 +185,7 @@ static int rt9478_set_low_power_mode(int chgnum, bool enable)
 	int rv;
 	int reg;
 
-	mutex_lock(&rt9478_perf_mode_mutex);
+	k_mutex_lock(&rt9478_perf_mode_mutex, K_FOREVER);
 	rv = raw_read16(chgnum, RT9478_REG_CHARGE_OPTION_0, &reg);
 	if (rv)
 		goto unlock_and_return;
@@ -206,7 +206,7 @@ static int rt9478_set_low_power_mode(int chgnum, bool enable)
 
 	rv = raw_write16(chgnum, RT9478_REG_CHARGE_OPTION_0, reg);
 unlock_and_return:
-	mutex_unlock(&rt9478_perf_mode_mutex);
+	k_mutex_unlock(&rt9478_perf_mode_mutex);
 	return rv;
 }
 
@@ -256,7 +256,7 @@ static int rt9478_adc_start(int chgnum, int adc_en_mask)
 	 */
 	do {
 		/* sleep 2 ms so we time out after 2x the expected time */
-		crec_msleep(2);
+		k_msleep(2);
 		rv = raw_read16(chgnum, RT9478_REG_ADC_OPTION, &reg);
 	} while (--tries_left && !rv &&
 		 (reg & RT_FIELD_MASK(RT9478, ADC_OPTION, ADC_START)));
@@ -514,7 +514,7 @@ static void rt9478_init(int chgnum)
 	    (battery_get_disconnect_state() == BATTERY_NOT_DISCONNECTED)) {
 		rv = rt9478_set_low_power_mode(chgnum, false);
 		/* Allow enough time for VDDA to be powered */
-		crec_msleep(RT9478_VDDA_STARTUP_DELAY_MSEC);
+		k_msleep(RT9478_VDDA_STARTUP_DELAY_MSEC);
 
 		if (IS_ENABLED(CONFIG_CHARGER_RT9478_VSYS_MIN_VOLTAGE_CUSTOM)) {
 			vsys = min_system_voltage_to_reg(
@@ -949,7 +949,8 @@ static void console_rt9478_dump_regs(int chgnum)
 	for (i = 0; i < ARRAY_SIZE(regs); ++i) {
 		if (raw_read16(chgnum, regs[i], &val))
 			continue;
-		ccprintf("RT9478 REG 0x%02x:  0x%04x\n", regs[i], val);
+		cprintf(CC_CHARGER, "RT9478 REG 0x%02x:  0x%04x\n", regs[i],
+			val);
 	}
 }
 #endif /* CONFIG_CMD_CHARGER_DUMP */
