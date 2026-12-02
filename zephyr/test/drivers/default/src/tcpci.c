@@ -15,6 +15,7 @@
 #include "test/drivers/stubs.h"
 #include "test/drivers/tcpci_test_common.h"
 #include "test/drivers/test_state.h"
+#include "usb_pd.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
@@ -603,6 +604,141 @@ ZTEST(tcpci, test_tcpci_partner_timeout_cancel)
 		k_work_delayable_is_pending(&partner.sender_response_timeout));
 }
 
+static const struct tcpm_drv *saved_port0_drv;
+static int mock_hard_reset_reinit_count;
+static int mock_hard_reset_reinit_last_port;
+
+static int mock_hard_reset_reinit(int port)
+{
+	mock_hard_reset_reinit_count++;
+	mock_hard_reset_reinit_last_port = port;
+	return tcpci_hard_reset_reinit(port);
+}
+
+ZTEST(tcpci, test_tcpci_alert_hard_reset)
+{
+	const struct emul *emul = EMUL_DT_GET(TCPCI_EMUL_NODE);
+	struct k_event *ev = task_get_event(PD_PORT_TO_TASK_ID(USBC_PORT_C0));
+	struct tcpm_drv mock_drv;
+	static const struct {
+		uint16_t alert;
+		bool reset_masks;
+		int expected_reinit_count;
+		uint32_t expected_events;
+		uint32_t unexpected_events;
+	} cases[] = {
+		{
+			/* Hard Reset TX */
+			.alert = TCPC_REG_ALERT_TX_SUCCESS |
+				 TCPC_REG_ALERT_TX_FAILED,
+			.reset_masks = true,
+			.expected_reinit_count = 1,
+			.expected_events = 0,
+			.unexpected_events = PD_EVENT_TCPC_RESET |
+					     PD_EVENT_RX_HARD_RESET,
+		},
+		{
+			/* Hard Reset RX */
+			.alert = TCPC_REG_ALERT_RX_HARD_RST,
+			.reset_masks = true,
+			.expected_reinit_count = 1,
+			.expected_events = PD_EVENT_RX_HARD_RESET,
+			.unexpected_events = PD_EVENT_TCPC_RESET,
+		},
+		{
+			/* Simultaneous RX + TX Hard Reset */
+			.alert = TCPC_REG_ALERT_RX_HARD_RST |
+				 TCPC_REG_ALERT_TX_SUCCESS |
+				 TCPC_REG_ALERT_TX_FAILED,
+			.reset_masks = true,
+			.expected_reinit_count = 2,
+			.expected_events = PD_EVENT_RX_HARD_RESET,
+			.unexpected_events = PD_EVENT_TCPC_RESET,
+		},
+		{
+			/* Normal SOP TX success */
+			.alert = TCPC_REG_ALERT_TX_SUCCESS,
+			.reset_masks = false,
+			.expected_reinit_count = 0,
+			.expected_events = 0,
+			.unexpected_events = PD_EVENT_TCPC_RESET |
+					     PD_EVENT_RX_HARD_RESET,
+		},
+		{
+			/* Normal SOP TX failure */
+			.alert = TCPC_REG_ALERT_TX_FAILED,
+			.reset_masks = false,
+			.expected_reinit_count = 0,
+			.expected_events = 0,
+			.unexpected_events = PD_EVENT_TCPC_RESET |
+					     PD_EVENT_RX_HARD_RESET,
+		},
+		{
+			/* Normal SOP TX discarded */
+			.alert = TCPC_REG_ALERT_TX_DISCARDED,
+			.reset_masks = false,
+			.expected_reinit_count = 0,
+			.expected_events = 0,
+			.unexpected_events = PD_EVENT_TCPC_RESET |
+					     PD_EVENT_RX_HARD_RESET,
+		},
+	};
+
+	saved_port0_drv = tcpc_config[USBC_PORT_C0].drv;
+	mock_drv = *saved_port0_drv;
+	mock_drv.hard_reset_reinit = mock_hard_reset_reinit;
+	tcpc_config[USBC_PORT_C0].drv = &mock_drv;
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		uint16_t init_power_status_mask;
+		uint16_t init_alert_mask;
+
+		zassert_ok(mock_drv.init(USBC_PORT_C0));
+		zassert_ok(tcpci_emul_get_reg(emul, TCPC_REG_POWER_STATUS_MASK,
+					      &init_power_status_mask));
+		zassert_ok(tcpci_emul_get_reg(emul, TCPC_REG_ALERT_MASK,
+					      &init_alert_mask));
+
+		if (cases[i].reset_masks) {
+			zassert_ok(tcpci_emul_set_reg(
+				emul, TCPC_REG_POWER_STATUS_MASK,
+				TCPC_REG_POWER_STATUS_MASK_ALL));
+			zassert_ok(tcpci_emul_set_reg(emul, TCPC_REG_ALERT_MASK,
+						      0x7fff));
+		}
+
+		zassert_ok(tcpci_emul_set_reg(emul, TCPC_REG_ALERT,
+					      cases[i].alert));
+		k_event_clear(ev, UINT32_MAX);
+		mock_hard_reset_reinit_count = 0;
+		mock_hard_reset_reinit_last_port = -1;
+
+		mock_drv.tcpc_alert(USBC_PORT_C0);
+
+		check_tcpci_reg(emul, TCPC_REG_ALERT, 0);
+		zassert_equal(mock_hard_reset_reinit_count,
+			      cases[i].expected_reinit_count,
+			      "case %zu (alert 0x%04x)", i, cases[i].alert);
+		if (cases[i].expected_reinit_count > 0) {
+			zassert_equal(mock_hard_reset_reinit_last_port,
+				      USBC_PORT_C0);
+		}
+		check_tcpci_reg(emul, TCPC_REG_POWER_STATUS_MASK,
+				init_power_status_mask);
+		check_tcpci_reg(emul, TCPC_REG_ALERT_MASK, init_alert_mask);
+		if (cases[i].expected_events) {
+			zassert_equal(k_event_test(ev,
+						   cases[i].expected_events),
+				      cases[i].expected_events, "case %zu", i);
+		}
+		zassert_equal(k_event_test(ev, cases[i].unexpected_events), 0,
+			      "case %zu", i);
+	}
+
+	tcpc_config[USBC_PORT_C0].drv = saved_port0_drv;
+	saved_port0_drv = NULL;
+}
+
 static void *tcpci_setup(void)
 {
 	/* This test suite assumes that first usb mux for port C0 is TCPCI */
@@ -618,6 +754,10 @@ static void *tcpci_setup(void)
 static void tcpci_after(void *state)
 {
 	set_usb_mux_tcpc();
+	if (saved_port0_drv != NULL) {
+		tcpc_config[USBC_PORT_C0].drv = saved_port0_drv;
+		saved_port0_drv = NULL;
+	}
 }
 
 ZTEST_SUITE(tcpci, drivers_predicate_pre_main, tcpci_setup, NULL, tcpci_after,

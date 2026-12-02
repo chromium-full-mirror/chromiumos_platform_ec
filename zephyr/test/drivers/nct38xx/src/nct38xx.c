@@ -6,8 +6,11 @@
 #include "driver/tcpm/nct38xx.h"
 #include "driver/tcpm/tcpci.h"
 #include "driver/tcpm/tcpm.h"
+#include "ec_tasks.h"
 #include "emul/tcpc/emul_nct38xx.h"
+#include "test/drivers/test_state.h"
 #include "test/drivers/utils.h"
+#include "usb_pd.h"
 #include "zephyr/shim/include/usbc/tcpc_nct38xx.h"
 
 #include <zephyr/drivers/emul.h>
@@ -596,4 +599,102 @@ ZTEST(nct38xx, test_vendor_defined_alert_device_not_ready)
 	 * occurred) */
 	rv = nct38xx_emul_test_get_reg(TCPC_REG_ALERT, &val);
 	zassert_ok(rv, "Failed to get alert register");
+}
+
+static void init_nct38xx_for_hard_reset(uint16_t *init_power_status_mask,
+					uint16_t *expected_hr_alert_mask)
+{
+	uint16_t init_alert_mask_val;
+
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ROLE_CTRL,
+					     NCT38XX_ROLE_CTRL_GOOD_BATTERY));
+	zassert_ok(nct38xx_tcpm_init(NCT38XX_PORT));
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_POWER_STATUS_MASK,
+					     init_power_status_mask));
+	zassert_not_equal(*init_power_status_mask,
+			  TCPC_REG_POWER_STATUS_MASK_ALL);
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK,
+					     &init_alert_mask_val));
+	*expected_hr_alert_mask = init_alert_mask_val &
+				  ~TCPC_REG_ALERT_VENDOR_DEF;
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT, 0));
+}
+
+static void verify_hard_reset_alert_masks(uint16_t expected_power_status_mask,
+					  uint16_t expected_alert_mask)
+{
+	uint16_t val;
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT, &val));
+	zassert_equal(val, 0);
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_POWER_STATUS_MASK, &val));
+	zassert_not_equal(val, TCPC_REG_POWER_STATUS_MASK_ALL);
+	zassert_equal(val, expected_power_status_mask);
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK, &val));
+	zassert_equal(val, expected_alert_mask);
+}
+
+ZTEST_SUITE(nct38xx_hard_reset, drivers_predicate_pre_main, NULL,
+	    nct38xx_test_reset, NULL, NULL);
+
+ZTEST(nct38xx_hard_reset, test_hard_reset_tx)
+{
+	struct k_event *ev = task_get_event(PD_PORT_TO_TASK_ID(NCT38XX_PORT));
+	uint16_t init_power_status_mask;
+	uint16_t expected_hr_alert_mask;
+	uint16_t val;
+
+	init_nct38xx_for_hard_reset(&init_power_status_mask,
+				    &expected_hr_alert_mask);
+	k_event_clear(ev, UINT32_MAX);
+
+	/*
+	 * Transmitting a Hard Reset in emul_tcpci resets POWER_STATUS_MASK
+	 * to 0xff and ALERT_MASK to 0x7fff, and sets TX_SUCCESS | TX_FAILED.
+	 */
+	zassert_ok(nct38xx_tcpm_drv.transmit(NCT38XX_PORT,
+					     TCPCI_MSG_TX_HARD_RESET, 0, NULL));
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_POWER_STATUS_MASK, &val));
+	zassert_equal(val, TCPC_REG_POWER_STATUS_MASK_ALL);
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK, &val));
+	zassert_equal(val, 0x7fff);
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT, &val));
+	zassert_equal(val,
+		      TCPC_REG_ALERT_TX_SUCCESS | TCPC_REG_ALERT_TX_FAILED);
+
+	nct38xx_tcpm_drv.tcpc_alert(NCT38XX_PORT);
+
+	verify_hard_reset_alert_masks(init_power_status_mask,
+				      expected_hr_alert_mask);
+	zassert_false(k_event_test(ev, PD_EVENT_TCPC_RESET));
+	zassert_false(k_event_test(ev, PD_EVENT_RX_HARD_RESET));
+}
+
+ZTEST(nct38xx_hard_reset, test_hard_reset_rx)
+{
+	struct k_event *ev = task_get_event(PD_PORT_TO_TASK_ID(NCT38XX_PORT));
+	uint16_t init_power_status_mask;
+	uint16_t expected_hr_alert_mask;
+
+	init_nct38xx_for_hard_reset(&init_power_status_mask,
+				    &expected_hr_alert_mask);
+	k_event_clear(ev, UINT32_MAX);
+
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_POWER_STATUS_MASK,
+					     TCPC_REG_POWER_STATUS_MASK_ALL));
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT_MASK, 0x7fff));
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT,
+					     TCPC_REG_ALERT_RX_HARD_RST));
+
+	nct38xx_tcpm_drv.tcpc_alert(NCT38XX_PORT);
+
+	verify_hard_reset_alert_masks(init_power_status_mask,
+				      expected_hr_alert_mask);
+	zassert_true(k_event_test(ev, PD_EVENT_RX_HARD_RESET));
+	zassert_false(k_event_test(ev, PD_EVENT_TCPC_RESET));
 }

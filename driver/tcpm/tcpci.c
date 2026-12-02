@@ -1405,8 +1405,11 @@ void tcpci_tcpc_alert_with_value(int port, int alert_value)
 	 * transmission and asserts the Alert# pin.
 	 */
 	if (alert & TCPC_REG_ALERT_TX_SUCCESS &&
-	    alert & TCPC_REG_ALERT_TX_FAILED)
+	    alert & TCPC_REG_ALERT_TX_FAILED) {
 		CPRINTS("C%d Hard Reset sent", port);
+
+		tcpm_hard_reset_reinit(port);
+	}
 
 	if (tcpm_tcpc_has_frs_control(port) &&
 	    (alert_ext & TCPC_REG_ALERT_EXT_SNK_FRS))
