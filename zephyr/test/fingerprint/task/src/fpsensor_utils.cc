@@ -76,6 +76,14 @@ ZTEST(fpsensor_utils, test_is_finger_needed)
 	/* Check the case where FP_MODE_CAPTURE is not set. */
 	zassert_true(is_finger_needed(FP_CAPTURE_PATTERN0
 				      << FP_MODE_CAPTURE_TYPE_SHIFT));
+
+	/*
+	 * Verify constexpr evaluation at compile time while keeping the
+	 * zassert_* checks above so runtime code coverage exercises every path.
+	 */
+	static_assert(!is_finger_needed(FP_MODE_CAPTURE |
+					FP_CAPTURE_PATTERN0
+						<< FP_MODE_CAPTURE_TYPE_SHIFT));
 }
 
 ZTEST(fpsensor_utils, test_skip_image_offset)
