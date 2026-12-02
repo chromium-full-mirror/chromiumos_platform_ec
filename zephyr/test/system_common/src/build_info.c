@@ -7,9 +7,14 @@
 #include "host_command.h"
 #include "system.h"
 
+#include <string.h>
+
 #include <zephyr/device.h>
 #include <zephyr/fff.h>
+#include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/shell/shell_dummy.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest_assert.h>
 #include <zephyr/ztest_test.h>
 
@@ -37,11 +42,6 @@ ZTEST(host_cmd_get_build_info, test_get_build_info)
 	zassert_equal(system_get_build_info_fake.call_count, 1,
 		      "Unexpected call count: %d",
 		      system_get_build_info_fake.call_count);
-
-	system_get_build_info_fake.return_val =
-		"cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe "
-		"tpm2:v0.0.259-2b123456 2026-11-11 10:00:00 user@buildhost";
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "version"));
 }
 
 ZTEST(host_cmd_get_build_info, test_get_build_info_truncated)
@@ -63,9 +63,83 @@ ZTEST(host_cmd_get_build_info, test_get_build_info_truncated)
 	zassert_equal(system_get_build_info_fake.call_count, 1,
 		      "Unexpected call count: %d",
 		      system_get_build_info_fake.call_count);
+}
 
-	system_get_build_info_fake.return_val =
+static void *console_cmd_version_setup(void)
+{
+	/* Wait for the shell thread to initialize the shell backend. */
+	zassert_true(
+		WAIT_FOR(shell_ready(get_ec_shell()), 1000000, k_msleep(1)));
+
+	return NULL;
+}
+
+static void console_cmd_version_before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	RESET_FAKE(system_get_build_info);
+}
+
+ZTEST_SUITE(console_cmd_version_build_info, NULL, console_cmd_version_setup,
+	    console_cmd_version_before, NULL, NULL);
+
+static void expect_version_build_line(const char *build_info)
+{
+	static const char prefix[] = "Build:\t";
+	const struct shell *sh = get_ec_shell();
+	const char *out;
+	const char *build_line;
+	size_t out_size;
+	size_t len = strlen(build_info);
+
+	system_get_build_info_fake.return_val = build_info;
+	shell_backend_dummy_clear_output(sh);
+
+	zassert_ok(shell_execute_cmd(sh, "version"));
+
+	out = shell_backend_dummy_get_output(sh, &out_size);
+	zassert_not_null(out);
+	zassert_true(out_size > 0);
+	zassert_true(out_size < CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE - 1,
+		     "Shell output saturated buffer: %zu", out_size);
+
+	build_line = strstr(out, prefix);
+	zassert_not_null(build_line, "Missing '%s' in (%zu bytes):\n%s", prefix,
+			 out_size, out);
+
+	build_line += strlen(prefix);
+	zassert_equal(strncmp(build_line, build_info, len), 0,
+		      "Build info mismatch in:\n%s", build_line);
+	zassert_equal(strncmp(build_line + len, "\r\n", 2), 0,
+		      "Expected CRLF after build info in:\n%s", build_line);
+	zassert_is_null(strstr(build_line, "\n\t\t"),
+			"Unexpected wrapped Build line in:\n%s", build_line);
+	zassert_equal(system_get_build_info_fake.call_count, 1,
+		      "Unexpected call count: %d",
+		      system_get_build_info_fake.call_count);
+}
+
+ZTEST(console_cmd_version_build_info, test_version_build_info)
+{
+	expect_version_build_line(
+		"test-board-1.0.0 2026-12-01 12:00:00 user@buildhost");
+}
+
+ZTEST(console_cmd_version_build_info, test_version_build_info_long_unwrapped)
+{
+	static const char long_build_info[] =
 		"cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe "
-		"tpm2:v0.0.259-2b123456 2026-11-11 10:00:00 user@buildhost";
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "version"));
+		"tpm2:v0.0.259-2b123456 component-a:v1.2.3-abcdef01 "
+		"component-b:v2.3.4-12345678 component-c:v3.4.5-deadbeef "
+		"2026-12-01 12:00:00 builder@buildhost end-marker-123";
+
+	BUILD_ASSERT(sizeof(long_build_info) - 1 >
+		     CONFIG_SHELL_PRINTF_BUFF_SIZE);
+
+	expect_version_build_line(long_build_info);
+}
+
+ZTEST(console_cmd_version_build_info, test_version_build_info_empty)
+{
+	expect_version_build_line("");
 }

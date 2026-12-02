@@ -1441,45 +1441,6 @@ SHELL_CMD_ARG_REGISTER(hibernate, NULL,
 		       command_hibernate, 1, 2);
 #endif /* CONFIG_HIBERNATE */
 
-/*
- * A typical build string has the following format
- *
- * <version> <build_date_time> <user@buildhost>
- *
- * some EC board, however, are composed of multiple components, their build
- * strings can include several subcomponent versions between the main version
- * and the build date, for instance
- *
- * cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe tpm2:v0.0.259-2b...
- *
- */
-static void print_build_string(const struct shell *sh)
-{
-	const char *p = system_get_build_info();
-	const size_t max_line_len = 50;
-	bool first = true;
-
-	while (*p) {
-		size_t line_len = strcspn(p, " ");
-
-		while (p[line_len] == ' ') {
-			size_t next_token_len = strcspn(p + line_len + 1, " ");
-
-			if (next_token_len + line_len > max_line_len)
-				break;
-
-			line_len += 1 + next_token_len;
-		}
-
-		shell_print(sh, "%s%.*s", first ? "Build:\t" : "\t\t",
-			    (int)line_len, p);
-		first = false;
-		p += line_len;
-		if (*p == ' ')
-			p++;
-	}
-}
-
 static int command_version(const struct shell *sh, size_t argc,
 			   const char **argv)
 {
@@ -1550,7 +1511,7 @@ static int command_version(const struct shell *sh, size_t argc,
 	}
 
 	system_print_extended_version_info();
-	print_build_string(sh);
+	shell_print(sh, "Build:\t%s", system_get_build_info());
 
 	return 0;
 }
