@@ -235,6 +235,20 @@ config PLATFORM_EC_BATTERY_CUTOFF_RETRY_DELAY_US
 	  This value is only used when PLATFORM_EC_BATTERY_CUTOFF_RETRY_COUNT
 	  is greater than 0.
 
+config PLATFORM_EC_BATTERY_CUTOFF_DFET_RETRY
+	bool "Verify battery cutoff via D-FET status and re-send"
+	depends on PLATFORM_EC_BATTERY_CUT_OFF && PLATFORM_EC_BATTERY_FUEL_GAUGE
+	depends on PLATFORM_EC_BATTERY_SMART
+	help
+	  Make the default board_battery_cutoff_succeeded() in
+	  common/battery_fuel_gauge.c read the battery charge/discharge FET
+	  status over I2C. While waiting for cutoff completion, the cutoff
+	  command is re-sent until the battery reports its D-FET off or the
+	  cutoff timeout expires.
+
+	  Boards must not enable this together with a board-specific
+	  board_battery_cutoff_succeeded() override.
+
 config PLATFORM_EC_BATTERY_CUTOFF_VOL_UP_DISABLED
 	bool "Disable Volume Up button sequence for battery cutoff"
 	default n

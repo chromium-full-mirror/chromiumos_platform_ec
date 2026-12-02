@@ -56,7 +56,7 @@ static void addr_flags_for_pec(uint16_t *addr_flags)
 
 #endif
 
-static bool sb_cutoff_or_in_progress(void)
+bool sb_cutoff_or_in_progress(void)
 {
 	if (IS_ENABLED(CONFIG_BATTERY_CUT_OFF)) {
 		/*
@@ -81,6 +81,20 @@ test_mockable int sb_read(int cmd, int *param)
 
 	if (sb_cutoff_or_in_progress())
 		return EC_ERROR_ACCESS_DENIED;
+
+	ADDR_FLAGS_FOR_PEC(&addr_flags);
+	return i2c_read16(I2C_PORT_BATTERY, addr_flags, cmd, param);
+}
+
+/*
+ * Read from battery through the raw i2c primitives, bypassing the
+ * cutoff access guards of sb_read(): the cutoff state machine polls
+ * the battery FET status while a cutoff is in progress, where the
+ * sb_read*() wrappers deny battery access.
+ */
+int sb_read_raw(int cmd, int *param)
+{
+	uint16_t addr_flags = BATTERY_ADDR_FLAGS;
 
 	ADDR_FLAGS_FOR_PEC(&addr_flags);
 	return i2c_read16(I2C_PORT_BATTERY, addr_flags, cmd, param);
@@ -197,6 +211,73 @@ int sb_read_mfgacc_block(int cmd, int block, uint8_t *data, int len)
 	if (rv)
 		return rv;
 	if ((data[0] | data[1] << 8) != cmd)
+		return EC_ERROR_UNKNOWN;
+
+	return EC_SUCCESS;
+}
+
+/*
+ * Read ManufacturerAccess() data through the raw i2c primitives,
+ * bypassing the cutoff access guards of sb_read_mfgacc() and
+ * sb_read_mfgacc_block(): the cutoff state machine polls the battery
+ * FET status while a cutoff is in progress, where the sb_read*()
+ * wrappers deny battery access.
+ *
+ * Unlike the guarded variants, this reports the actual response length
+ * in read_len, so the caller can detect short responses before using
+ * the data. As with the guarded variants, the first two bytes returned
+ * are the command sent; the rest are the actual data, LSB to MSB.
+ *
+ * @param cmd		ManufacturerAccess() command to send
+ * @param block		register to read the response from
+ * @param smb_block	send the command by the SMB block protocol
+ * @param data		buffer for the response
+ * @param len		size of the data buffer
+ * @param read_len	actual response length (without the length byte)
+ * @return		EC_SUCCESS or non-zero on error
+ */
+int sb_read_mfgacc_raw(int cmd, int block, bool smb_block, uint8_t *data,
+		       int len, int *read_len)
+{
+	uint16_t addr_flags = BATTERY_ADDR_FLAGS;
+	int rv;
+
+	/*
+	 * First two bytes returned from read are command sent hence read
+	 * doesn't yield anything if the length is less than 3 bytes.
+	 */
+	if (len < 3)
+		return EC_ERROR_INVAL;
+
+	/* Send manufacturer access command */
+	if (smb_block) {
+		/* 2-byte command in little-endian order */
+		uint8_t operation_status[3] = {
+			0x02,
+			cmd & 0xFF,
+			cmd >> 8,
+		};
+
+		rv = sb_write_block(block, operation_status,
+				    sizeof(operation_status));
+	} else {
+		rv = sb_write(SB_MANUFACTURER_ACCESS, cmd);
+	}
+	if (rv)
+		return rv;
+
+	/*
+	 * Read data on the register block through the raw i2c primitive
+	 * to also get the actual response length.
+	 */
+	ADDR_FLAGS_FOR_PEC(&addr_flags);
+	rv = i2c_read_sized_block(I2C_PORT_BATTERY, addr_flags, block, data,
+				  len, read_len);
+	if (rv)
+		return rv;
+
+	/* First two bytes returned are command sent */
+	if (*read_len < 2 || (data[0] | data[1] << 8) != cmd)
 		return EC_ERROR_UNKNOWN;
 
 	return EC_SUCCESS;
