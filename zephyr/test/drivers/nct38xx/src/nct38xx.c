@@ -7,7 +7,9 @@
 #include "driver/tcpm/tcpci.h"
 #include "driver/tcpm/tcpm.h"
 #include "ec_tasks.h"
+#include "emul/emul_common_i2c.h"
 #include "emul/tcpc/emul_nct38xx.h"
+#include "emul/tcpc/emul_tcpci.h"
 #include "test/drivers/test_state.h"
 #include "test/drivers/utils.h"
 #include "usb_pd.h"
@@ -617,8 +619,8 @@ static void init_nct38xx_for_hard_reset(uint16_t *init_power_status_mask,
 
 	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK,
 					     &init_alert_mask_val));
-	*expected_hr_alert_mask = init_alert_mask_val &
-				  ~TCPC_REG_ALERT_VENDOR_DEF;
+	zassert_true(init_alert_mask_val & TCPC_REG_ALERT_VENDOR_DEF);
+	*expected_hr_alert_mask = init_alert_mask_val;
 	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT, 0));
 }
 
@@ -697,4 +699,71 @@ ZTEST(nct38xx_hard_reset, test_hard_reset_rx)
 				      expected_hr_alert_mask);
 	zassert_true(k_event_test(ev, PD_EVENT_RX_HARD_RESET));
 	zassert_false(k_event_test(ev, PD_EVENT_TCPC_RESET));
+}
+
+ZTEST(nct38xx_hard_reset, test_hard_reset_reinit_gpio_not_ready)
+{
+	const struct device *dev =
+		nct38xx_get_gpio_device_from_port(NCT38XX_PORT);
+	struct device_state *state;
+	uint16_t init_power_status_mask;
+	uint16_t expected_hr_alert_mask;
+	uint16_t val;
+	int original_res;
+	bool original_init;
+	int rv;
+
+	init_nct38xx_for_hard_reset(&init_power_status_mask,
+				    &expected_hr_alert_mask);
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_POWER_STATUS_MASK,
+					     TCPC_REG_POWER_STATUS_MASK_ALL));
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT_MASK, 0x7fff));
+
+	zassert_not_null(dev);
+	zassert_true(device_is_ready(dev));
+	state = (struct device_state *)dev->state;
+	original_res = state->init_res;
+	original_init = state->initialized;
+
+	state->initialized = false;
+	state->init_res = -1;
+	zassert_false(device_is_ready(dev));
+
+	rv = nct38xx_tcpm_drv.hard_reset_reinit(NCT38XX_PORT);
+
+	state->initialized = original_init;
+	state->init_res = original_res;
+	zassert_true(device_is_ready(dev));
+
+	zassert_equal(rv, EC_ERROR_BUSY);
+
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_POWER_STATUS_MASK, &val));
+	zassert_equal(val, init_power_status_mask);
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK, &val));
+	zassert_equal(val, expected_hr_alert_mask & ~TCPC_REG_ALERT_VENDOR_DEF);
+}
+
+ZTEST(nct38xx_hard_reset, test_hard_reset_reinit_tcpci_fail)
+{
+	struct i2c_common_emul_data *common_data =
+		emul_tcpci_generic_get_i2c_common_data(NCT38XX_EMUL);
+	uint16_t init_power_status_mask;
+	uint16_t expected_hr_alert_mask;
+	uint16_t val;
+	int rv;
+
+	init_nct38xx_for_hard_reset(&init_power_status_mask,
+				    &expected_hr_alert_mask);
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_POWER_STATUS_MASK,
+					     TCPC_REG_POWER_STATUS_MASK_ALL));
+	zassert_ok(nct38xx_emul_test_set_reg(TCPC_REG_ALERT_MASK, 0x7fff));
+
+	i2c_common_emul_set_write_fail_reg(common_data, TCPC_REG_ALERT_MASK);
+	rv = nct38xx_tcpm_drv.hard_reset_reinit(NCT38XX_PORT);
+	i2c_common_emul_set_write_fail_reg(common_data,
+					   I2C_COMMON_EMUL_NO_FAIL_REG);
+
+	zassert_not_equal(rv, EC_SUCCESS);
+	zassert_ok(nct38xx_emul_test_get_reg(TCPC_REG_ALERT_MASK, &val));
+	zassert_false(val & TCPC_REG_ALERT_VENDOR_DEF);
 }

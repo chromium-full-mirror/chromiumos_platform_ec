@@ -61,6 +61,26 @@ test_mockable void nct38xx_reset_notify(int port)
 	boot_type[port] = NCT38XX_BOOT_UNKNOWN;
 }
 
+static int nct38xx_update_alert_mask(int port, uint16_t mask)
+{
+	/*
+	 * Enable the Vendor Define alert event only when the NCT38XX GPIO
+	 * feature is defined
+	 */
+	if (IS_ENABLED(CONFIG_GPIO_NCT38XX)) {
+		const struct device *dev =
+			nct38xx_get_gpio_device_from_port(port);
+
+		if (!device_is_ready(dev)) {
+			LOG_ERR_DEVICE_NOT_READY(dev);
+			return EC_ERROR_BUSY;
+		}
+		mask |= TCPC_REG_ALERT_VENDOR_DEF;
+	}
+
+	return tcpc_update16(port, TCPC_REG_ALERT_MASK, mask, MASK_SET);
+}
+
 int nct38xx_init(int port)
 {
 	int rv;
@@ -156,26 +176,7 @@ int nct38xx_init(int port)
 	 *
 	 * Wake up on faults
 	 */
-	reg = TCPC_REG_ALERT_FAULT;
-
-	/*
-	 * Enable the Vendor Define alert event only when the IO expander
-	 * feature is defined
-	 */
-	if (IS_ENABLED(CONFIG_IO_EXPANDER_NCT38XX) ||
-	    IS_ENABLED(CONFIG_GPIO_NCT38XX)) {
-		const struct device *dev =
-			nct38xx_get_gpio_device_from_port(port);
-
-		if (!device_is_ready(dev)) {
-			LOG_ERR_DEVICE_NOT_READY(dev);
-			return EC_ERROR_BUSY;
-		}
-		reg |= TCPC_REG_ALERT_VENDOR_DEF;
-	}
-
-	rv = tcpc_update16(port, TCPC_REG_ALERT_MASK, reg, MASK_SET);
-
+	rv = nct38xx_update_alert_mask(port, TCPC_REG_ALERT_FAULT);
 	if (rv)
 		return rv;
 
@@ -398,6 +399,20 @@ static void nct38xx_lock(int port, int lock)
 }
 #endif
 
+static int nct38xx_hard_reset_reinit(int port)
+{
+	int rv;
+
+	rv = tcpci_hard_reset_reinit(port);
+	if (rv)
+		return rv;
+
+	if (IS_ENABLED(CONFIG_GPIO_NCT38XX))
+		rv = nct38xx_update_alert_mask(port, 0);
+
+	return rv;
+}
+
 const struct tcpm_drv nct38xx_tcpm_drv = {
 	.init = &nct38xx_tcpm_init,
 	.release = &tcpci_tcpm_release,
@@ -442,7 +457,7 @@ const struct tcpm_drv nct38xx_tcpm_drv = {
 	.set_frs_enable = &nct38xx_set_frs_enable,
 #endif
 	.handle_fault = &nct3807_handle_fault,
-	.hard_reset_reinit = &tcpci_hard_reset_reinit,
+	.hard_reset_reinit = &nct38xx_hard_reset_reinit,
 
 #ifdef CONFIG_MFD_NCT38XX
 	.lock = &nct38xx_lock,
