@@ -336,10 +336,8 @@ struct pdc_data_t {
 	 * long enough that PDC should accept SRDY.
 	 */
 	struct k_work_delayable new_power_contract;
-	/* Deferred handler to trigger internal event. Used by
-	 * set_state_delayed_post.
-	 * */
-	struct k_work_delayable delayed_post;
+	/* Timer to trigger internal event after a delay */
+	struct k_timer delayed_post;
 	/* Set when aNEG may be used. */
 	atomic_t set_rdo_possible;
 	/* Set when SRDY may be used. */
@@ -438,6 +436,8 @@ static enum state_t get_state(struct pdc_data_t *data)
 
 static void set_state(struct pdc_data_t *data, const enum state_t next_state)
 {
+	k_timer_stop(&data->delayed_post);
+
 	/* Make sure the run functions are executed for these states
 	 * on transitions.
 	 */
@@ -460,8 +460,9 @@ static void set_state_delayed_post(struct pdc_data_t *data,
 				   const enum state_t next_state,
 				   const int delay_ms)
 {
+	k_timer_stop(&data->delayed_post);
 	smf_set_state(SMF_CTX(data), &states[next_state]);
-	k_work_reschedule(&data->delayed_post, K_MSEC(delay_ms));
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
 }
 
 /* Run the current state again after a given delay.
@@ -469,14 +470,13 @@ static void set_state_delayed_post(struct pdc_data_t *data,
 static void rerun_state_delayed_post(struct pdc_data_t *data,
 				     const int delay_ms)
 {
-	k_work_reschedule(&data->delayed_post, K_MSEC(delay_ms));
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
 }
 
-static void tps_delayed_post(struct k_work *work)
+static void tps_delayed_post(struct k_timer *timer)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, delayed_post);
+		CONTAINER_OF(timer, struct pdc_data_t, delayed_post);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -3573,7 +3573,7 @@ static int pdc_init(const struct device *dev)
 	k_timer_init(&data->data_ready, tps_check_data_ready, NULL);
 	k_work_init_delayable(&data->new_power_contract,
 			      tps_notify_new_power_contract);
-	k_work_init_delayable(&data->delayed_post, tps_delayed_post);
+	k_timer_init(&data->delayed_post, tps_delayed_post, NULL);
 
 	data->cmd = CMD_NONE;
 	data->init_done = false;
@@ -3664,12 +3664,15 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 		/* We only handle IRQs on idle. */
 		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
 			if (check_comms_suspended()) {
+				k_timer_stop(&data->delayed_post);
 				irq_pending_for_idle = false;
 			} else if (handle_irqs(data) < 0) {
-				k_work_reschedule(
+				k_timer_start(
 					&data->delayed_post,
-					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY));
+					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY),
+					K_NO_WAIT);
 			} else {
+				k_timer_stop(&data->delayed_post);
 				irq_pending_for_idle = false;
 			}
 		}
