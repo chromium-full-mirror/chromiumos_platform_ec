@@ -1931,6 +1931,44 @@ def _test_command(test: TestConfig, zephyr: bool) -> Optional[bytes]:
     return f"\nztest run-testcase {suite}\n".encode()
 
 
+_IMAGE_BOOTED_REGEX = re.compile(r"\[Image: (\w+),")
+
+
+def wait_for_boot(
+    console: BinaryIO,
+    target_image: ImageType,
+    logs: list[bytes],
+    deadline: float,
+) -> bool:
+    """Wait for the EC console to finish booting into target_image.
+
+    Reads console lines until deadline (a time.monotonic() timestamp),
+    appending every line read to logs in-place.
+    """
+    current_image: Optional[str] = None
+
+    while (now := time.monotonic()) < deadline:
+        try:
+            line = readline(console, deadline - now)
+        except EOFError:
+            logging.error("Console disconnected")
+            return False
+        if not line:
+            continue
+
+        logs.append(line)
+        line_str = line.decode(errors="replace")
+        logging.debug(line_str.rstrip())
+
+        if banner_match := _IMAGE_BOOTED_REGEX.search(line_str):
+            current_image = banner_match.group(1)
+        elif current_image == target_image.name and "Inits done" in line_str:
+            return True
+
+    logging.error("Timed out waiting for %s image to boot", target_image.name)
+    return False
+
+
 def run_test(
     test: TestConfig,
     board_config: BoardConfig,
