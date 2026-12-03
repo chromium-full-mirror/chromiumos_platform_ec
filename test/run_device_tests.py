@@ -1931,39 +1931,83 @@ def _test_command(test: TestConfig, zephyr: bool) -> Optional[bytes]:
     return f"\nztest run-testcase {suite}\n".encode()
 
 
+_MIN_BOOT_PROBE_INTERVAL = timedelta(seconds=1)
 _IMAGE_BOOTED_REGEX = re.compile(r"\[Image: (\w+),")
+_SYSINFO_COPY_REGEX = re.compile(r"^(?:\S*[>$]\s*)?Copy:\s+(\w+)\s*$")
 
 
 def wait_for_boot(
     console: BinaryIO,
     target_image: ImageType,
     logs: list[bytes],
+    probe_interval: timedelta,
     deadline: float,
 ) -> bool:
     """Wait for the EC console to finish booting into target_image.
 
     Reads console lines until deadline (a time.monotonic() timestamp),
-    appending every line read to logs in-place.
+    appending every line read to logs in-place. Periodically probes the console
+    with sysinfo every probe_interval (clamped to at least
+    _MIN_BOOT_PROBE_INTERVAL) until target_image is confirmed, accepting a
+    matching "Copy: <target>" response only after a probe sent after the last
+    boot banner.
     """
+    probe_interval_secs = max(
+        probe_interval, _MIN_BOOT_PROBE_INTERVAL
+    ).total_seconds()
+    next_probe_time = time.monotonic() + probe_interval_secs
     current_image: Optional[str] = None
+    probe_sent = False
+    partial_line = bytearray()
 
-    while (now := time.monotonic()) < deadline:
-        try:
-            line = readline(console, deadline - now)
-        except EOFError:
-            logging.error("Console disconnected")
-            return False
-        if not line:
-            continue
+    try:
+        while (now := time.monotonic()) < deadline:
+            if now >= next_probe_time:
+                # An in-flight probe may answer after wait_for_boot() returns
+                # and be scanned by process_console_output_line() in
+                # run_test(); sysinfo output does not match any
+                # pass/fail/finish regexes.
+                console.write(b"\nsysinfo\n")
+                console.flush()
+                probe_sent = True
+                next_probe_time = now + probe_interval_secs
+            read_timeout = min(deadline - now, next_probe_time - now)
 
-        logs.append(line)
-        line_str = line.decode(errors="replace")
-        logging.debug(line_str.rstrip())
+            try:
+                line = readline(console, read_timeout)
+            except EOFError:
+                logging.error("Console disconnected")
+                return False
+            if not line:
+                continue
 
-        if banner_match := _IMAGE_BOOTED_REGEX.search(line_str):
-            current_image = banner_match.group(1)
-        elif current_image == target_image.name and "Inits done" in line_str:
-            return True
+            partial_line.extend(line)
+            if not line.endswith(b"\n"):
+                continue
+
+            complete_line = bytes(partial_line)
+            partial_line.clear()
+            logs.append(complete_line)
+            line_str = complete_line.decode(errors="replace")
+            logging.debug(line_str.rstrip())
+
+            if banner_match := _IMAGE_BOOTED_REGEX.search(line_str):
+                current_image = banner_match.group(1)
+                probe_sent = False
+                next_probe_time = time.monotonic() + probe_interval_secs
+            elif (
+                current_image == target_image.name and "Inits done" in line_str
+            ):
+                return True
+            elif (
+                probe_sent
+                and (copy_match := _SYSINFO_COPY_REGEX.match(line_str))
+                and copy_match.group(1) == target_image.name
+            ):
+                return True
+    finally:
+        if partial_line:
+            logs.append(bytes(partial_line))
 
     logging.error("Timed out waiting for %s image to boot", target_image.name)
     return False
