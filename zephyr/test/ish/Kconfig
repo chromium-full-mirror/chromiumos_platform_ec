@@ -10,4 +10,10 @@ config TEST_ISH_HECI
 	  covering HECI host command dispatch, sleep state transitions, and
 	  MKBP event delivery over HECI.
 
+config TEST_ISH_HECI_CORE
+	bool "Run ISH HECI core bus message tests"
+	help
+	  Build and run unit tests for
+	  zephyr/subsys/host_service/heci/heci_core.c.
+
 source "Kconfig.zephyr"

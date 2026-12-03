@@ -12,6 +12,8 @@
 #include "stdint.h"
 #include "system.h"
 
+#include <stdio.h>
+
 #include <zephyr/device.h>
 #include <zephyr/drivers/bbram.h>
 #include <zephyr/drivers/watchdog.h>

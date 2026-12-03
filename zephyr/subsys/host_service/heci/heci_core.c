@@ -974,6 +974,7 @@ static void heci_process_bus_message(struct heci_bus_msg_t *msg)
 	/* should never get this */
 	case HECI_BUS_MSG_CLIENT_DISCONNECT_RESP:
 		LOG_ERR("receiving DISCONNECT_RESP message");
+		break;
 	default:
 		break;
 	}
