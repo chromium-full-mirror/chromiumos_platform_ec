@@ -111,8 +111,11 @@ def deploy_remote(target_host: str, remote_image: Optional[str]) -> int:
             f"{target_host}:{remote_setup_script}",
         ]
     )
+    setup_cmd = [remote_setup_script]
+    if remote_image:
+        setup_cmd.append(remote_image)
     try:
-        run_ssh_cmd(target_host, [remote_setup_script, remote_image])
+        run_ssh_cmd(target_host, setup_cmd)
     finally:
         run_ssh_cmd(target_host, ["rm", "-f", remote_setup_script], check=False)
 

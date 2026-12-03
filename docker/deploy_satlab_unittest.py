@@ -71,7 +71,16 @@ class RemoteTarTests(unittest.TestCase):
         )
         self.assertIn("tag", cmds[1])
         self.assertEqual(cmds[2][0], "scp")
-        self.assertIn("/tmp/setup_satlab.sh", cmds[3])
+        self.assertEqual(
+            cmds[3],
+            [
+                "ssh",
+                "satlab",
+                "PATH=/usr/local/bin:$PATH",
+                "/tmp/setup_satlab.sh",
+                f"{deploy_satlab.DEFAULT_REGISTRY_IMAGE}:release",
+            ],
+        )
         self.assertEqual(
             cmds[4],
             [
@@ -135,7 +144,15 @@ class RemoteTarTests(unittest.TestCase):
             ],
         )
         self.assertFalse(mock_run.call_args_list[2].kwargs["check"])
-        self.assertIn("/tmp/setup_satlab.sh", cmds[4])
+        self.assertEqual(
+            cmds[4],
+            [
+                "ssh",
+                "satlab",
+                "PATH=/usr/local/bin:$PATH",
+                "/tmp/setup_satlab.sh",
+            ],
+        )
         self.assertEqual(
             cmds[5],
             [
