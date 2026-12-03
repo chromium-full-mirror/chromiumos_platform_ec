@@ -12,3 +12,18 @@ include("${ZEPHYR_BASE}/cmake/linker/ld/${COMPILER}/linker_flags.cmake" OPTIONAL
 
 # Add the -no-pie option to the linker flags to match the compilation options
 set_property(TARGET linker PROPERTY no_position_independent "-no-pie")
+
+if(NOT CONFIG_NATIVE_BUILD)
+  # Repeat -Os/-Oz explicitly on TARGET linker so setting this property stops
+  # INHERITED directory lookup from inheriting C/C++ compiler flags.
+  set_property(TARGET linker PROPERTY optimization_size
+    -Os
+    ${LINKERFLAGPREFIX},-O2
+    ${LINKERFLAGPREFIX},--icf=safe
+  )
+  set_property(TARGET linker PROPERTY optimization_size_aggressive
+    -Oz
+    ${LINKERFLAGPREFIX},-O2
+    ${LINKERFLAGPREFIX},--icf=safe
+  )
+endif()
