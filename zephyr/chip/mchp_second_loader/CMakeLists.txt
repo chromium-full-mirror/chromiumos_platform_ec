@@ -31,7 +31,16 @@ target_include_directories(second_loader PRIVATE
   )
 target_include_directories(second_loader PRIVATE "${zephyr_includes}")
 
-target_compile_options(second_loader PRIVATE "${zephyr_compile_options};$<TARGET_PROPERTY:compiler,prohibit_lto>")
+# second_loader runs with __NO_SYSTEM_INIT=1 (before FPU enable) and a minimal
+# linker script without unwind sections, so force soft-float and omit unwind
+# tables even when the main Zephyr image enables CONFIG_FPU=y.
+target_compile_options(second_loader PRIVATE
+  "${zephyr_compile_options}"
+  "$<TARGET_PROPERTY:compiler,prohibit_lto>"
+  "$<$<STREQUAL:${COMPILER},clang>:-mfpu=none>"
+  -mfloat-abi=soft
+  -fno-unwind-tables
+)
 target_compile_definitions(second_loader PRIVATE
     __NO_SYSTEM_INIT=1
     __STACK_SIZE=0x000007FC

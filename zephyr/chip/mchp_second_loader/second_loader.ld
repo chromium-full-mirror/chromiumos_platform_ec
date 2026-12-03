@@ -78,7 +78,7 @@ SECTIONS
 	.stack_dummy (COPY):
 	{
 		*(.stack*)
-	} > DATA_SRAM
+	}
 
 	/* Set stack top to end of RAM, and stack limit move down by
 	 * size of stack_dummy section */
@@ -88,4 +88,10 @@ SECTIONS
 
 	/* Check if data + heap + stack exceeds RAM limit */
 	ASSERT(__StackLimit >= __bss_end__, "region RAM overflowed with stack")
+
+	/DISCARD/ :
+	{
+		*(.ARM.exidx*)
+		*(.ARM.extab*)
+	}
 }
