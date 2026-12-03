@@ -39,10 +39,6 @@
 
 #if defined(CHIP_VARIANT_STM32L476)
 #include "config-stm32l476.h"
-#elif defined(CHIP_VARIANT_STM32L15X)
-#include "config-stm32l15x.h"
-#elif defined(CHIP_VARIANT_STM32L100)
-#include "config-stm32l100.h"
 #elif defined(CHIP_VARIANT_STM32L442)
 #include "config-stm32l442.h"
 #elif defined(CHIP_VARIANT_STM32L552XE)
@@ -52,8 +48,6 @@
 #elif defined(CHIP_FAMILY_STM32F4)
 /* STM32F4 family */
 #include "config-stm32f4.h"
-#elif defined(CHIP_VARIANT_STM32F373)
-#include "config-stm32f373.h"
 #elif defined(CHIP_VARIANT_STM32F09X)
 /* STM32F09xx */
 #include "config-stm32f09x.h"

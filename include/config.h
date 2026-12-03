@@ -4135,9 +4135,6 @@
 /* Compile charger detect for STM32 */
 #undef CONFIG_STM32_CHARGER_DETECT
 
-/* Fake hibernate mode */
-#undef CONFIG_STM32L_FAKE_HIBERNATE
-
 /*
  * Compile common code to handle simple switch inputs such as the recovery
  * button input from the servo debug interface.

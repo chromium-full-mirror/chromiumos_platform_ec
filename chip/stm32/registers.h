@@ -520,8 +520,6 @@ struct sai_registers_t {
 
 #if defined(CHIP_FAMILY_STM32F0)
 #include "registers-stm32f0.h"
-#elif defined(CHIP_FAMILY_STM32F3)
-#include "registers-stm32f3.h"
 #elif defined(CHIP_FAMILY_STM32F4)
 #include "registers-stm32f4.h"
 #elif defined(CHIP_FAMILY_STM32F7)
@@ -530,8 +528,6 @@ struct sai_registers_t {
 #include "registers-stm32g4.h"
 #elif defined(CHIP_FAMILY_STM32H7)
 #include "registers-stm32h7.h"
-#elif defined(CHIP_FAMILY_STM32L)
-#include "registers-stm32l.h"
 #elif defined(CHIP_FAMILY_STM32L4)
 #include "registers-stm32l4.h"
 #elif defined(CHIP_FAMILY_STM32L5)

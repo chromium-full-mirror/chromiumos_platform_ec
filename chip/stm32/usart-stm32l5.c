@@ -9,7 +9,7 @@
 #include "hooks.h"
 #include "registers.h"
 #include "task.h"
-#include "usart-stm32l.h"
+#include "usart-stm32l5.h"
 #include "util.h"
 
 /*

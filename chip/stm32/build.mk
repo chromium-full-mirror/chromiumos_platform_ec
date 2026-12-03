@@ -10,9 +10,8 @@ ifeq ($(CHIP_FAMILY),stm32f0)
 # STM32F0xx sub-family has a Cortex-M0 ARM core
 CORE:=cortex-m0
 CFLAGS_CPU+=-mcpu=cortex-m0
-else ifeq ($(CHIP_FAMILY),$(filter $(CHIP_FAMILY),stm32f3 stm32l4 stm32f4 \
-stm32g4))
-# STM32F3xx and STM32L4xx sub-family has a Cortex-M4 ARM core
+else ifeq ($(CHIP_FAMILY),$(filter $(CHIP_FAMILY),stm32l4 stm32f4 stm32g4))
+# STM32L4xx, STM32F4xx, and STM32G4xx sub-families have a Cortex-M4 ARM core
 CORE:=cortex-m
 # Allow the full Cortex-M4 instruction set
 CFLAGS_CPU+=-mcpu=cortex-m4
@@ -41,7 +40,7 @@ chip-$(or $(CHIP_FAMILY_STM32H7),)+=debug.o
 chip-$(CONFIG_DMA_CROS)+=dma$(DMA_TYPE).o
 chip-$(CONFIG_COMMON_RUNTIME)+=bkpdata.o system.o
 chip-y+=clock-$(CHIP_FAMILY).o
-ifeq ($(CHIP_FAMILY),$(filter $(CHIP_FAMILY),stm32f0 stm32f3 stm32f4))
+ifeq ($(CHIP_FAMILY),$(filter $(CHIP_FAMILY),stm32f0 stm32f4))
 chip-y+=clock-f.o
 endif
 chip-$(CONFIG_FPU)+=fpu.o
@@ -72,7 +71,6 @@ chip-$(CONFIG_FLASH_PHYSICAL)+=flash-$(CHIP_FAMILY).o
 endif
 ifdef CONFIG_FLASH_PHYSICAL
 chip-$(CHIP_FAMILY_STM32F0)+=flash-f.o
-chip-$(CHIP_FAMILY_STM32F3)+=flash-f.o
 chip-$(CHIP_FAMILY_STM32F4)+=flash-f.o
 endif
 chip-$(CONFIG_ADC)+=adc-$(CHIP_FAMILY).o
