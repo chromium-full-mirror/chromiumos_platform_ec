@@ -175,8 +175,7 @@ RUN mkdir -p /usr/share/ec-devutils
 RUN userdel -r ubuntu
 
 # Copy the entrypoint script
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
 
 # Set the entrypoint
 ENTRYPOINT ["/entrypoint.sh"]

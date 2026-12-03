@@ -31,7 +31,6 @@ if [ "$(id -u)" = "0" ]; then
         usermod -aG dialout,plugdev hostuser
         # Let the build user install the monitor binaries
         chown -R "${HOST_UID}:${HOST_GID}" /usr/share/ec-devutils
-        chmod 755 /entrypoint.sh
         exec gosu hostuser /bin/bash /entrypoint.sh "$@"
     fi
 fi
