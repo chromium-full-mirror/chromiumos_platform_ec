@@ -4,5 +4,5 @@
  */
 
 &ram_unpadded {
-	reg = <0x000000 DT_SIZE_K(128)>;
+	reg = <0x10000000 DT_SIZE_K(128)>;
 };

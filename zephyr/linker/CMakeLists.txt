@@ -36,5 +36,7 @@ if(DEFINED CONFIG_PLATFORM_EC_NOINIT_END_OF_RAM_SECTION)
 endif()
 
 if(CONFIG_SOC_IT8XXX2)
-  zephyr_linker_sources(SECTIONS ite_unpadded.ld)
+  # Sort after iterables-rom.ld ("default") and noinit-end-of-ram-section.ld
+  # ("zzz") so .ite_unpadded_{rom,ram}_end reflect final ROM/RAM usage.
+  zephyr_linker_sources(SECTIONS SORT_KEY zzzz ite_unpadded.ld)
 endif()
