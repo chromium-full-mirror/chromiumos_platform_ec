@@ -67,20 +67,52 @@ led_command_control(struct ec_host_cmd_handler_args *args)
 {
 	const struct ec_params_led_control *p = args->input_buf;
 	struct ec_response_led_control *r = args->output_buf;
-	int i;
+	const uint8_t *req_brightness;
+	uint8_t brightness[EC_LED_COLOR_COUNT] = { 0 };
+	uint8_t brightness_range[EC_LED_COLOR_COUNT] = { 0 };
+	size_t req_colors;
+	size_t rsp_colors;
+	size_t i;
 
-	args->output_buf_size = sizeof(*r);
-	memset(r->brightness_range, 0, sizeof(r->brightness_range));
+	if (args->input_buf_size <
+	    offsetof(struct ec_params_led_control, brightness))
+		return EC_HOST_CMD_REQUEST_TRUNCATED;
+
+	req_colors = args->input_buf_size -
+		     offsetof(struct ec_params_led_control, brightness);
+	if (req_colors == 0 && (p->flags & EC_LED_FLAGS_QUERY))
+		rsp_colors = sizeof(r->brightness_range);
+	else
+		rsp_colors = min(req_colors, sizeof(r->brightness_range));
+	rsp_colors = min(rsp_colors, (size_t)args->output_buf_max);
 
 	if (!led_is_supported(p->led_id))
 		return EC_HOST_CMD_INVALID_PARAM;
 
-	led_get_brightness_range(p->led_id, r->brightness_range);
+	led_get_brightness_range(p->led_id, brightness_range);
+	if (rsp_colors > 0)
+		memcpy(r->brightness_range, brightness_range, rsp_colors);
+	args->output_buf_size = rsp_colors;
 	if (p->flags & EC_LED_FLAGS_QUERY)
 		return EC_HOST_CMD_SUCCESS;
 
+	/*
+	 * Copy only the brightness channels actually sent by the caller so
+	 * stale bytes in the shared host-command RX buffer are treated as 0
+	 * for older callers (e.g. pre-magenta 6-color ectool).
+	 */
+	req_brightness = (const uint8_t *)args->input_buf +
+			 offsetof(struct ec_params_led_control, brightness);
+	if (req_colors > 0)
+		memcpy(brightness, req_brightness,
+		       min(req_colors, sizeof(brightness)));
+
 	for (i = 0; i < EC_LED_COLOR_COUNT; i++)
-		if (r->brightness_range[i] == 0 && p->brightness[i] != 0)
+		if (brightness_range[i] == 0 && brightness[i] != 0)
+			return EC_HOST_CMD_INVALID_PARAM;
+
+	for (i = EC_LED_COLOR_COUNT; i < req_colors; i++)
+		if (req_brightness[i] != 0)
 			return EC_HOST_CMD_INVALID_PARAM;
 
 	if (p->flags & EC_LED_FLAGS_AUTO) {
@@ -88,16 +120,15 @@ led_command_control(struct ec_host_cmd_handler_args *args)
 		if (!IS_ENABLED(CONFIG_LED_ONOFF_STATES))
 			board_led_auto_control();
 	} else {
-		if (led_set_brightness(p->led_id, p->brightness) != EC_SUCCESS)
+		if (led_set_brightness(p->led_id, brightness) != EC_SUCCESS)
 			return EC_HOST_CMD_INVALID_PARAM;
 		led_auto_control(p->led_id, 0);
 	}
 
 	return EC_HOST_CMD_SUCCESS;
 }
-EC_HOST_CMD_HANDLER(EC_CMD_LED_CONTROL, led_command_control, EC_VER_MASK(1),
-		    struct ec_params_led_control,
-		    struct ec_response_led_control);
+EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_LED_CONTROL, led_command_control,
+			    EC_VER_MASK(1));
 
 /* Trigger board-specific LED diagnostics for a power-on sequence failure.
  *
