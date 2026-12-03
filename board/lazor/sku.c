@@ -77,6 +77,22 @@ __override uint16_t board_get_ps8xxx_product_id(int port)
 	return PS8805_PRODUCT_ID;
 }
 
+__override int board_get_version(void)
+{
+	static int brd_id = -1;
+
+	if (brd_id == -1) {
+		int bits[3];
+
+		bits[0] = gpio_get_ternary(GPIO_BOARD_VERSION1);
+		bits[1] = gpio_get_ternary(GPIO_BOARD_VERSION2);
+		bits[2] = gpio_get_ternary(GPIO_BOARD_VERSION3);
+		brd_id = binary_first_base3_from_bits(bits, ARRAY_SIZE(bits));
+	}
+
+	return brd_id;
+}
+
 int board_has_da9313(void)
 {
 	return get_model() == LAZOR;
