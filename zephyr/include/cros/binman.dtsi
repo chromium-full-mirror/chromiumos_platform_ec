@@ -37,7 +37,11 @@
 					type = "blob";
 					filename = "zephyr_ro.bin";
 					elf-filename = "zephyr_ro.elf";
-					elf-base-sym = "rom_start";
+					/*
+					 * Use __rom_start_address instead of section name
+					 * rom_start, since lld does not emit section symbols.
+					 */
+					elf-base-sym = "__rom_start_address";
 				};
 				ro-frid {
 					type = "blob";
@@ -72,7 +76,11 @@
 					type = "blob";
 					filename = "zephyr_rw.bin";
 					elf-filename = "zephyr_rw.elf";
-					elf-base-sym = "rom_start";
+					/*
+					 * Use __rom_start_address instead of section name
+					 * rom_start, since lld does not emit section symbols.
+					 */
+					elf-base-sym = "__rom_start_address";
 				};
 				rw-fwid {
 					compatible = "cros-ec,flash-layout";
