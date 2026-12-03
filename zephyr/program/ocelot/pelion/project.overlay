@@ -59,6 +59,14 @@ tach_fan0: &tach0 {};
 		compatible = "cros-ec,cse-early-rec";
 		cse-early-rec-gpios = <&gpioj 3 (GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH)>;
 	};
+
+	ufsc_policies: ufsc-policies {
+		compatible = "cros-ec,cbi-ufsc-policies";
+
+		kb_backlight_policy: kb-backlight {
+			enable-value = <&ufsc_kb_backlight_present>;
+		};
+	};
 };
 
 /* pelion overrides follow... */
