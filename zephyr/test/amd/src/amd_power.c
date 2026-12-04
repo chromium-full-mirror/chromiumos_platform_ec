@@ -934,6 +934,53 @@ ZTEST(amd_power, test_power_button_init_ap_idle)
 		      interrupt_pwr_btn_monitor_fake.call_count);
 }
 
+static void verify_power_button_init_preserves_press(uint32_t reset_flag)
+{
+	static const struct device *gpio_dev = GPIO_DEVICE;
+
+	/* Clear our counts */
+	RESET_FAKE(interrupt_pwr_btn_monitor);
+
+	system_set_reset_flags(reset_flag);
+
+	/*
+	 * Lock scheduling so power_button_task cannot consume
+	 * PWRBTN_STATE_PRESSED before set_initial_pwrbtn_state() runs.
+	 */
+	k_sched_lock();
+	power_button_simulate_press(300);
+	set_initial_pwrbtn_state();
+	k_sched_unlock();
+
+	zassert_false(system_get_reset_flags() & reset_flag);
+
+	/* Let power_button_task drive PWRBTN_OUT_PIN low for the press */
+	k_sleep(K_MSEC(50));
+	zassert_equal(gpio_emul_output_get(gpio_dev, PWRBTN_OUT_PIN), 0);
+
+	/*
+	 * Wait for the simulated 300 ms press to release and for the chipset
+	 * task's 1 s G3->S5 signal wait to time out back to G3.
+	 */
+	k_sleep(K_MSEC(1000));
+	zassert_equal(gpio_emul_output_get(gpio_dev, PWRBTN_OUT_PIN), 1);
+	zassert_equal(power_get_state(), POWER_G3, "power_state=%d",
+		      power_get_state());
+	zassert_equal(2, interrupt_pwr_btn_monitor_fake.call_count,
+		      "Interrupt pin asserted only %d times.",
+		      interrupt_pwr_btn_monitor_fake.call_count);
+}
+
+ZTEST(amd_power, test_power_button_init_ap_off_already_pressed)
+{
+	verify_power_button_init_preserves_press(EC_RESET_FLAG_AP_OFF);
+}
+
+ZTEST(amd_power, test_power_button_init_ap_idle_already_pressed)
+{
+	verify_power_button_init_preserves_press(EC_RESET_FLAG_AP_IDLE);
+}
+
 ZTEST(amd_power, test_power_button_sysjump_init_pressed)
 {
 	struct ec_params_config_power_button pwr_btn_p = {
