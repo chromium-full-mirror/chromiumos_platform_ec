@@ -48,7 +48,7 @@ void watchdog_init_warning_timer(void)
 	task_enable_irq(ITIM_INT(ITIM_WDG_NO));
 }
 
-static timestamp_t last_watchdog_touch;
+static volatile timestamp_t last_watchdog_touch;
 void watchdog_stop_and_unlock(void)
 {
 	/*
@@ -73,23 +73,14 @@ static void touch_watchdog_count(void)
 	last_watchdog_touch = get_time();
 }
 
-static void watchdog_reload_warning_timer(void)
-{
-	/* Disable warning timer module  */
-	CLEAR_BIT(NPCX_ITCTS(ITIM_WDG_NO), NPCX_ITCTS_ITEN);
-	/* Wait for module disable to take effect before updating count */
-	while (IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO), NPCX_ITCTS_ITEN))
-		;
+enum wdg_reload_state {
+	WDG_RELOAD_IDLE,
+	WDG_RELOAD_DISABLING,
+	WDG_RELOAD_ENABLING,
+};
 
-	/* Reload the warning timer count */
-	NPCX_ITCNT(ITIM_WDG_NO) = CONFIG_AUX_TIMER_PERIOD_MS;
-
-	/* enable warning timer module  */
-	SET_BIT(NPCX_ITCTS(ITIM_WDG_NO), NPCX_ITCTS_ITEN);
-	/* Wait for module enable */
-	while (!IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO), NPCX_ITCTS_ITEN))
-		;
-}
+static volatile enum wdg_reload_state wdg_reload_state;
+static volatile uint32_t wdg_reload_gen;
 
 void __keep watchdog_check(uint32_t excep_lr, uint32_t excep_sp)
 {
@@ -130,18 +121,74 @@ const struct irq_priority __keep IRQ_PRIORITY(ITIM_INT(ITIM_WDG_NO))
 
 void chip_watchdog_reload(void)
 {
-	/* Disable watchdog interrupt */
-	task_disable_irq(ITIM_INT(ITIM_WDG_NO));
+	uint32_t key;
+	uint32_t start_gen;
 
-	watchdog_reload_warning_timer();
+	/*
+	 * Advance the warning-timer reload cooperatively across tasks and
+	 * interrupts so PRIMASK is only held around short state transitions
+	 * rather than across the 32 kHz ITEN synchronizer waits, while
+	 * preventing a preempting caller from leaving another caller spinning
+	 * forever on ITEN.
+	 */
+	key = irq_lock();
+	start_gen = wdg_reload_gen;
+	if (wdg_reload_state == WDG_RELOAD_IDLE) {
+		/*
+		 * Disable warning timer interrupt and ensure NVIC masks it
+		 * before irq_unlock() so watchdog_check() cannot RMW ITEN back
+		 * to 1 while disabling (ARM AN321 section 4.6).
+		 */
+		task_disable_irq(ITIM_INT(ITIM_WDG_NO));
+		asm volatile("dsb; isb" ::: "memory");
+		CLEAR_BIT(NPCX_ITCTS(ITIM_WDG_NO), NPCX_ITCTS_ITEN);
+		wdg_reload_state = WDG_RELOAD_DISABLING;
+	}
+	irq_unlock(key);
 
+	while (wdg_reload_gen == start_gen) {
+		if (wdg_reload_state == WDG_RELOAD_DISABLING) {
+			if (IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO),
+				       NPCX_ITCTS_ITEN))
+				continue;
+
+			key = irq_lock();
+			if (wdg_reload_gen == start_gen &&
+			    wdg_reload_state == WDG_RELOAD_DISABLING &&
+			    !IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO),
+					NPCX_ITCTS_ITEN)) {
+				/* Reload warning timer count and re-enable */
+				NPCX_ITCNT(ITIM_WDG_NO) =
+					CONFIG_AUX_TIMER_PERIOD_MS;
+				SET_BIT(NPCX_ITCTS(ITIM_WDG_NO),
+					NPCX_ITCTS_ITEN);
+				wdg_reload_state = WDG_RELOAD_ENABLING;
+			}
+			irq_unlock(key);
+		} else if (wdg_reload_state == WDG_RELOAD_ENABLING) {
+			if (!IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO),
+					NPCX_ITCTS_ITEN))
+				continue;
+
+			key = irq_lock();
+			if (wdg_reload_gen == start_gen &&
+			    wdg_reload_state == WDG_RELOAD_ENABLING &&
+			    IS_BIT_SET(NPCX_ITCTS(ITIM_WDG_NO),
+				       NPCX_ITCTS_ITEN)) {
 #if 1 /* mark this for testing watchdog */
-	/* Touch watchdog & reset software counter */
-	touch_watchdog_count();
+				/* Touch watchdog & reset software counter */
+				touch_watchdog_count();
 #endif
-
-	/* Enable watchdog interrupt */
-	task_enable_irq(ITIM_INT(ITIM_WDG_NO));
+				wdg_reload_state = WDG_RELOAD_IDLE;
+				wdg_reload_gen++;
+				/* Clear any pending warning IRQ before
+				 * re-enabling */
+				task_clear_pending_irq(ITIM_INT(ITIM_WDG_NO));
+				task_enable_irq(ITIM_INT(ITIM_WDG_NO));
+			}
+			irq_unlock(key);
+		}
+	}
 }
 
 int watchdog_init(void)
