@@ -2669,7 +2669,7 @@ static void pd_init_tasks(void)
 			drp_state[i] = PD_DRP_FORCE_SINK;
 	else if (chipset_in_state(CHIPSET_STATE_ANY_SUSPEND))
 		for (i = 0; i < board_get_usb_pd_port_count(); i++)
-			drp_state[i] = PD_DRP_TOGGLE_OFF;
+			drp_state[i] = pd_get_drp_state_in_suspend();
 	else /* CHIPSET_STATE_ON */
 		for (i = 0; i < board_get_usb_pd_port_count(); i++)
 			drp_state[i] = PD_DRP_TOGGLE_ON;
@@ -4759,7 +4759,7 @@ static void pd_chipset_suspend(void)
 	int i;
 
 	for (i = 0; i < board_get_usb_pd_port_count(); i++)
-		pd_set_dual_role(i, PD_DRP_TOGGLE_OFF);
+		pd_set_dual_role(i, pd_get_drp_state_in_suspend());
 	CPRINTS("PD:S0->S3");
 }
 DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, pd_chipset_suspend, HOOK_PRIO_DEFAULT);
@@ -4769,7 +4769,7 @@ static void pd_chipset_startup(void)
 	int i;
 
 	for (i = 0; i < board_get_usb_pd_port_count(); i++) {
-		pd_set_dual_role_no_wakeup(i, PD_DRP_TOGGLE_OFF);
+		pd_set_dual_role_no_wakeup(i, pd_get_drp_state_in_suspend());
 		pd[i].flags |= PD_FLAGS_CHECK_IDENTITY;
 		task_set_event(PD_PORT_TO_TASK_ID(i),
 			       PD_EVENT_POWER_STATE_CHANGE |
