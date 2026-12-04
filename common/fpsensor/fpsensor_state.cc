@@ -116,6 +116,7 @@ void fp_reset_context()
 			sizeof(global_context.user_id));
 	fp_disable_positive_match_secret(
 		&global_context.positive_match_secret_state);
+	fp_clear_events();
 	for (uint16_t idx = 0; idx < FP_MAX_FINGER_COUNT; idx++)
 		fp_clear_finger_context(idx);
 }

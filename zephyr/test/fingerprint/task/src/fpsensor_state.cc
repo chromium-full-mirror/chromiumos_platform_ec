@@ -530,6 +530,14 @@ ZTEST_USER(fpsensor_state, test_fp_clear_events)
 	zassert_equal(fp_pop_event(), std::nullopt);
 }
 
+ZTEST_USER(fpsensor_state, test_fp_reset_context_clears_events)
+{
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_IMAGE_READY), EC_SUCCESS);
+	fp_reset_context();
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
 ZTEST_USER(fpsensor_state, test_fp_get_next_event_unavailable)
 {
 	fp_event_t event = 0xDEADBEEF;
