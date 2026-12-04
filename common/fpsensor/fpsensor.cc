@@ -279,10 +279,152 @@ static void fp_process_finger(void)
 	overall_time_us = time_since32(overall_t0);
 	send_mkbp_event(evt);
 }
-#endif /* HAVE_FP_PRIVATE_DRIVER */
 
 static enum ec_error_list encrypt_template(uint16_t fgr);
 static enum ec_status fp_commit_template(std::span<const uint8_t> context);
+
+/*
+ * Handles the events fp_task woke up for. Returns false if fp_task must go
+ * back to waiting for events right away, without the vendor data write back.
+ */
+static bool fp_handle_event(uint32_t evt, int &timeout_us)
+{
+	if (evt & TASK_EVENT_UPDATE_CONFIG) {
+		uint32_t mode = global_context.sensor_mode;
+		gpio_disable_interrupt(GPIO_FPS_INT);
+		if ((mode ^ enroll_session) & FP_MODE_ENROLL_SESSION) {
+			int ret = 0;
+			if (mode & FP_MODE_ENROLL_SESSION) {
+				ret = fp_enrollment_begin();
+				if (ret)
+					global_context.sensor_mode &=
+						~FP_MODE_ENROLL_SESSION;
+			} else {
+				fp_enrollment_finish(nullptr);
+			}
+			enroll_session = ret ? 0 :
+					       (mode & FP_MODE_ENROLL_SESSION);
+		}
+		if (!is_finger_needed(mode)) {
+			enum fp_capture_type capture_type =
+				FP_CAPTURE_TYPE(mode);
+			global_context.current_capture_type =
+				FP_CAPTURE_TYPE_INVALID;
+			if (!fp_acquire_image(fp_buffer, capture_type)) {
+				global_context.current_capture_type =
+					capture_type;
+			}
+			global_context.sensor_mode &=
+				~(FP_MODE_CAPTURE | FP_MODE_CAPTURE_TYPE_MASK);
+			send_mkbp_event(EC_MKBP_FP_IMAGE_READY);
+			return false;
+		} else if (global_context.sensor_mode &
+			   FP_MODE_ANY_DETECT_FINGER) {
+			/* wait for a finger on the sensor */
+			fp_configure_detect();
+		}
+		if (global_context.sensor_mode & FP_MODE_DEEPSLEEP)
+			/* Shutdown the sensor */
+			fp_sensor_low_power();
+		if (global_context.sensor_mode & FP_MODE_FINGER_UP)
+			/* Poll the sensor to detect finger removal */
+			timeout_us = FINGER_POLLING_DELAY;
+		else
+			timeout_us = -1;
+		if (mode & FP_MODE_ANY_DETECT_FINGER) {
+			if (mode & FP_MODE_ANY_WAIT_IRQ) {
+				gpio_clear_pending_interrupt(GPIO_FPS_INT);
+				gpio_enable_interrupt(GPIO_FPS_INT);
+			}
+		} else if (mode & FP_MODE_RESET_SENSOR) {
+			fp_reset_and_clear_context();
+			global_context.sensor_mode &= ~FP_MODE_RESET_SENSOR;
+		} else if (mode & FP_MODE_SENSOR_MAINTENANCE) {
+			fp_maintenance();
+			global_context.sensor_mode &=
+				~FP_MODE_SENSOR_MAINTENANCE;
+		} else if (mode & FP_MODE_ENCRYPT_TEMPLATE) {
+			global_context.fp_encryption_status &=
+				~FP_ENCRYPTED_TEMPLATE_READY;
+			if (global_context.template_encrypted_id !=
+			    FP_NO_SUCH_TEMPLATE) {
+				ScopedFastCpu fast_cpu;
+
+				if (encrypt_template(
+					    global_context
+						    .template_encrypted_id) ==
+				    EC_SUCCESS) {
+					global_context.fp_encryption_status |=
+						FP_ENCRYPTED_TEMPLATE_READY;
+				}
+			}
+			global_context.sensor_mode &= ~FP_MODE_ENCRYPT_TEMPLATE;
+		} else if (mode & FP_MODE_DECRYPT_TEMPLATE) {
+			ScopedFastCpu fast_cpu;
+
+			enum ec_status res =
+				fp_commit_template(global_context.user_id);
+			atomic_set(&global_context.template_decryption_result,
+				   res);
+			global_context.sensor_mode &= ~FP_MODE_DECRYPT_TEMPLATE;
+		} else {
+			fp_sensor_low_power();
+		}
+	} else if (evt & (TASK_EVENT_SENSOR_IRQ | TASK_EVENT_TIMER)) {
+		enum finger_state st = FINGER_NONE;
+
+		overall_t0 = get_time();
+		/*
+		 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
+		 * migration to Zephyr is completed.
+		 */
+		gpio_disable_interrupt(GPIO_FPS_INT);
+		if (global_context.sensor_mode & FP_MODE_ANY_DETECT_FINGER) {
+			st = fp_finger_status();
+			if (st == FINGER_PRESENT &&
+			    global_context.sensor_mode & FP_MODE_FINGER_DOWN) {
+				CPRINTS("Finger!");
+				global_context.sensor_mode &=
+					~FP_MODE_FINGER_DOWN;
+				send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
+			}
+			if (st == FINGER_NONE &&
+			    global_context.sensor_mode & FP_MODE_FINGER_UP) {
+				global_context.sensor_mode &=
+					~FP_MODE_FINGER_UP;
+				timeout_us = -1;
+				send_mkbp_event(EC_MKBP_FP_FINGER_UP);
+			}
+		}
+
+		if (st == FINGER_PRESENT &&
+		    (global_context.sensor_mode & FP_MODE_ANY_CAPTURE)) {
+			CPRINTS("Finger down (capture mode)!");
+			/*
+			 * Send FINGER_DOWN immediately upon detection
+			 * during a capture session so the host can
+			 * accurately measure interaction latency.
+			 */
+			send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
+			fp_process_finger();
+		}
+
+		if (global_context.sensor_mode & FP_MODE_ANY_WAIT_IRQ) {
+			fp_configure_detect();
+			gpio_clear_pending_interrupt(GPIO_FPS_INT);
+			gpio_enable_interrupt(GPIO_FPS_INT);
+		} else if (!(global_context.sensor_mode & FP_MODE_FINGER_UP)) {
+			if (evt & (TASK_EVENT_SENSOR_IRQ))
+				gpio_clear_pending_interrupt(GPIO_FPS_INT);
+			fp_sensor_low_power();
+		}
+	}
+	fp_btn_ign_out::update(global_context.sensor_mode);
+	fp_led::update_mode(global_context.sensor_mode);
+
+	return true;
+}
+#endif /* HAVE_FP_PRIVATE_DRIVER */
 
 extern "C" void fp_task(void)
 {
@@ -302,8 +444,6 @@ extern "C" void fp_task(void)
 		sizeof(fp_buffer));
 
 	while (1) {
-		enum finger_state st = FINGER_NONE;
-
 		/* Unlock PM while waiting for an event except for an
 		 * enrollment process.
 		 */
@@ -322,151 +462,8 @@ extern "C" void fp_task(void)
 			pm_locked = true;
 		}
 
-		if (evt & TASK_EVENT_UPDATE_CONFIG) {
-			uint32_t mode = global_context.sensor_mode;
-			gpio_disable_interrupt(GPIO_FPS_INT);
-			if ((mode ^ enroll_session) & FP_MODE_ENROLL_SESSION) {
-				int ret = 0;
-				if (mode & FP_MODE_ENROLL_SESSION) {
-					ret = fp_enrollment_begin();
-					if (ret)
-						global_context.sensor_mode &=
-							~FP_MODE_ENROLL_SESSION;
-				} else {
-					fp_enrollment_finish(nullptr);
-				}
-				enroll_session =
-					ret ? 0 :
-					      (mode & FP_MODE_ENROLL_SESSION);
-			}
-			if (!is_finger_needed(mode)) {
-				enum fp_capture_type capture_type =
-					FP_CAPTURE_TYPE(mode);
-				global_context.current_capture_type =
-					FP_CAPTURE_TYPE_INVALID;
-				if (!fp_acquire_image(fp_buffer,
-						      capture_type)) {
-					global_context.current_capture_type =
-						capture_type;
-				}
-				global_context.sensor_mode &=
-					~(FP_MODE_CAPTURE |
-					  FP_MODE_CAPTURE_TYPE_MASK);
-				send_mkbp_event(EC_MKBP_FP_IMAGE_READY);
-				continue;
-			} else if (global_context.sensor_mode &
-				   FP_MODE_ANY_DETECT_FINGER) {
-				/* wait for a finger on the sensor */
-				fp_configure_detect();
-			}
-			if (global_context.sensor_mode & FP_MODE_DEEPSLEEP)
-				/* Shutdown the sensor */
-				fp_sensor_low_power();
-			if (global_context.sensor_mode & FP_MODE_FINGER_UP)
-				/* Poll the sensor to detect finger removal */
-				timeout_us = FINGER_POLLING_DELAY;
-			else
-				timeout_us = -1;
-			if (mode & FP_MODE_ANY_DETECT_FINGER) {
-				if (mode & FP_MODE_ANY_WAIT_IRQ) {
-					gpio_clear_pending_interrupt(
-						GPIO_FPS_INT);
-					gpio_enable_interrupt(GPIO_FPS_INT);
-				}
-			} else if (mode & FP_MODE_RESET_SENSOR) {
-				fp_reset_and_clear_context();
-				global_context.sensor_mode &=
-					~FP_MODE_RESET_SENSOR;
-			} else if (mode & FP_MODE_SENSOR_MAINTENANCE) {
-				fp_maintenance();
-				global_context.sensor_mode &=
-					~FP_MODE_SENSOR_MAINTENANCE;
-			} else if (mode & FP_MODE_ENCRYPT_TEMPLATE) {
-				global_context.fp_encryption_status &=
-					~FP_ENCRYPTED_TEMPLATE_READY;
-				if (global_context.template_encrypted_id !=
-				    FP_NO_SUCH_TEMPLATE) {
-					ScopedFastCpu fast_cpu;
-
-					if (encrypt_template(
-						    global_context
-							    .template_encrypted_id) ==
-					    EC_SUCCESS) {
-						global_context
-							.fp_encryption_status |=
-							FP_ENCRYPTED_TEMPLATE_READY;
-					}
-				}
-				global_context.sensor_mode &=
-					~FP_MODE_ENCRYPT_TEMPLATE;
-			} else if (mode & FP_MODE_DECRYPT_TEMPLATE) {
-				ScopedFastCpu fast_cpu;
-
-				enum ec_status res = fp_commit_template(
-					global_context.user_id);
-				atomic_set(&global_context
-						    .template_decryption_result,
-					   res);
-				global_context.sensor_mode &=
-					~FP_MODE_DECRYPT_TEMPLATE;
-			} else {
-				fp_sensor_low_power();
-			}
-		} else if (evt & (TASK_EVENT_SENSOR_IRQ | TASK_EVENT_TIMER)) {
-			overall_t0 = get_time();
-			/*
-			 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
-			 * migration to Zephyr is completed.
-			 */
-			gpio_disable_interrupt(GPIO_FPS_INT);
-			if (global_context.sensor_mode &
-			    FP_MODE_ANY_DETECT_FINGER) {
-				st = fp_finger_status();
-				if (st == FINGER_PRESENT &&
-				    global_context.sensor_mode &
-					    FP_MODE_FINGER_DOWN) {
-					CPRINTS("Finger!");
-					global_context.sensor_mode &=
-						~FP_MODE_FINGER_DOWN;
-					send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
-				}
-				if (st == FINGER_NONE &&
-				    global_context.sensor_mode &
-					    FP_MODE_FINGER_UP) {
-					global_context.sensor_mode &=
-						~FP_MODE_FINGER_UP;
-					timeout_us = -1;
-					send_mkbp_event(EC_MKBP_FP_FINGER_UP);
-				}
-			}
-
-			if (st == FINGER_PRESENT &&
-			    (global_context.sensor_mode &
-			     FP_MODE_ANY_CAPTURE)) {
-				CPRINTS("Finger down (capture mode)!");
-				/*
-				 * Send FINGER_DOWN immediately upon detection
-				 * during a capture session so the host can
-				 * accurately measure interaction latency.
-				 */
-				send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
-				fp_process_finger();
-			}
-
-			if (global_context.sensor_mode & FP_MODE_ANY_WAIT_IRQ) {
-				fp_configure_detect();
-				gpio_clear_pending_interrupt(GPIO_FPS_INT);
-				gpio_enable_interrupt(GPIO_FPS_INT);
-			} else if (!(global_context.sensor_mode &
-				     FP_MODE_FINGER_UP)) {
-				if (evt & (TASK_EVENT_SENSOR_IRQ))
-					gpio_clear_pending_interrupt(
-						GPIO_FPS_INT);
-				fp_sensor_low_power();
-			}
-		}
-		fp_btn_ign_out::update(global_context.sensor_mode);
-		fp_led::update_mode(global_context.sensor_mode);
+		if (!fp_handle_event(evt, timeout_us))
+			continue;
 	}
 #else /* !HAVE_FP_PRIVATE_DRIVER */
 	while (1) {
