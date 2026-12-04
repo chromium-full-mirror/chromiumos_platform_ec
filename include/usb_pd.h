@@ -1198,7 +1198,7 @@ enum pd_states {
 #define PD_FLAGS_LPM_REQUESTED BIT(17) /* Tracks SW LPM state */
 #define PD_FLAGS_LPM_ENGAGED BIT(18) /* Tracks HW LPM state */
 #define PD_FLAGS_LPM_TRANSITION BIT(19) /* Tracks HW LPM transition */
-#define PD_FLAGS_LPM_EXIT BIT(19) /* Tracks HW LPM exit */
+#define PD_FLAGS_LPM_EXIT BIT(20) /* Tracks HW LPM exit */
 #endif
 /*
  * Tracks whether port negotiation may have stalled due to not starting reset

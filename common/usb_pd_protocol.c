@@ -4546,8 +4546,11 @@ void pd_task(void *u)
 				uint64_t now;
 
 				now = get_time().val;
-				if (now < pd[port].low_power_exit_time)
+				if (now < pd[port].low_power_exit_time) {
+					timeout = pd[port].low_power_exit_time -
+						  now;
 					break;
+				}
 
 				CPRINTS("TCPC p%d Exit Low Power Mode done",
 					port);
