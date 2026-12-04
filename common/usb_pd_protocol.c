@@ -1374,6 +1374,9 @@ bool pd_is_disconnected(int port)
 #ifdef CONFIG_USB_PD_DUAL_ROLE
 	       || pd[port].task_state == PD_STATE_SNK_DISCONNECTED
 #endif
+#ifdef CONFIG_USB_PD_DUAL_ROLE_AUTO_TOGGLE
+	       || pd[port].task_state == PD_STATE_DRP_AUTO_TOGGLE
+#endif
 		;
 }
 
@@ -3109,11 +3112,13 @@ void pd_task(void *u)
 #ifdef CONFIG_USB_PD_DUAL_ROLE_AUTO_TOGGLE
 			/*
 			 * Attempt TCPC auto DRP toggle if it is
-			 * not already auto toggling and not try.src
+			 * not already auto toggling and not try.src,
+			 * and dual role toggling is allowed.
 			 */
 			if (auto_toggle_supported &&
 			    !(pd[port].flags & PD_FLAGS_TCPC_DRP_TOGGLE) &&
-			    !is_try_src(port) && cc_is_open(cc1, cc2)) {
+			    !is_try_src(port) && cc_is_open(cc1, cc2) &&
+			    (drp_state[port] == PD_DRP_TOGGLE_ON)) {
 				set_state(port, PD_STATE_DRP_AUTO_TOGGLE);
 				timeout = 2 * MSEC;
 				break;
@@ -4558,18 +4563,13 @@ void pd_task(void *u)
 			}
 #endif
 
-			/*
-			 * Check for connection
-			 *
-			 * Send FALSE for supports_auto_toggle to not change
-			 * the current return value of UNATTACHED instead of
-			 * the auto-toggle ATTACHED_WAIT response for TCPMv1.
-			 */
+			/* Check for connection */
 			tcpm_get_cc(port, &cc1, &cc2);
 
 			next_state = drp_auto_toggle_next_state(
 				&pd[port].drp_sink_time, pd[port].power_role,
-				drp_state[port], cc1, cc2, false);
+				drp_state[port], cc1, cc2,
+				auto_toggle_supported);
 
 #ifdef CONFIG_USB_PD_TCPC_LOW_POWER
 			/*
@@ -4589,7 +4589,8 @@ void pd_task(void *u)
 					next_state = DRP_TC_UNATTACHED_SRC;
 			}
 
-			if (next_state == DRP_TC_UNATTACHED_SNK) {
+			if (next_state == DRP_TC_UNATTACHED_SNK ||
+			    next_state == DRP_TC_ATTACHED_WAIT_SNK) {
 				/*
 				 * The TCPCI comes out of auto toggle with
 				 * a prospective connection.  It is expecting
@@ -4604,7 +4605,8 @@ void pd_task(void *u)
 				pd_set_power_role(port, PD_ROLE_SINK);
 				timeout = 2 * MSEC;
 				set_state(port, PD_STATE_SNK_DISCONNECTED);
-			} else if (next_state == DRP_TC_UNATTACHED_SRC) {
+			} else if (next_state == DRP_TC_UNATTACHED_SRC ||
+				   next_state == DRP_TC_ATTACHED_WAIT_SRC) {
 				/*
 				 * The TCPCI comes out of auto toggle with
 				 * a prospective connection.  It is expecting
@@ -4621,11 +4623,21 @@ void pd_task(void *u)
 				set_state(port, PD_STATE_SRC_DISCONNECTED);
 			} else {
 				/*
-				 * We are staying in PD_STATE_DRP_AUTO_TOGGLE,
-				 * therefore enable auto-toggle.
+				 * Staying in PD_STATE_DRP_AUTO_TOGGLE: enable
+				 * TCPC auto-toggle only when DRP toggling is
+				 * on, and request LPM so non-open cases
+				 * (E-marked cable without sink, or
+				 * TOGGLE_OFF/FORCE_SINK after 100 ms) enter
+				 * low power mode instead of polling.
 				 */
-				tcpm_enable_drp_toggle(port);
-				pd[port].flags |= PD_FLAGS_TCPC_DRP_TOGGLE;
+				if (drp_state[port] == PD_DRP_TOGGLE_ON) {
+					tcpm_enable_drp_toggle(port);
+					pd[port].flags |=
+						PD_FLAGS_TCPC_DRP_TOGGLE;
+				}
+#ifdef CONFIG_USB_PD_TCPC_LOW_POWER
+				pd[port].flags |= PD_FLAGS_LPM_REQUESTED;
+#endif
 				set_state(port, PD_STATE_DRP_AUTO_TOGGLE);
 			}
 
