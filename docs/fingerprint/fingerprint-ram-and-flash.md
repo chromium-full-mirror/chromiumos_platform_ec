@@ -196,3 +196,104 @@ sector erases based on request alignment and length.
 [npcx flash bank size]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/shim/chip/npcx/include/flash_chip.h;l=13-25;drc=dce3480b76cc821862bf61dfaf9421e9601e048a
 [`flash_npcx_nor_erase()`]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/drivers/flash/flash_npcx_fiu_nor.c;l=376-392;drc=a1bd78740120c2eeb799312356800548ee8be579
 [`zephyr/program/fpmcu/BUILD.py`]: ../../zephyr/program/fpmcu/BUILD.py
+
+## EM32F967 (Niedzica, Nysa)
+
+Flash for EC (`flash0`): [536 KB][em32f967 flash0] (`0x86000`, 8 KB erase block
+size, XIP-mapped at `0x10000000`), followed by [20 KB `base_image` (`0x86000`)
+and 4 KB `factory_test_info` (`0x8b000`)][em32f967 extra partitions].
+
+Total SRAM: [272 KB (`0x20000000`)][em32f967 total sram], configured as
+[271 KB `sram0`][em32f967 sram0] plus [1 KB at the top of SRAM reserved for
+SDCP buffers][em32f967 sdcp sram].
+
+### Flash {#em32f967-flash}
+
+Flash section        | Offset    | Size                                         | Notes
+-------------------- | --------- | -------------------------------------------- | -----
+Read-only (`WP_RO`)  | `0x0`     | [128 KB][em32f967 WP_RO]                     | [`KEY_RO`][em32f967 KEY_RO] (1 KB) at `0x1fbe0`; [32-byte `ro-checksum`][em32f967 ro-checksum] at `0x1ffe0`.
+Rollback             | `0x20000` | [16 KB (two 8 KB sectors)][em32f967 Rollback] | [44 bytes in each of the two sections]
+Read-write (`EC_RW`) | `0x24000` | [392 KB (`0x62000`)][em32f967 EC_RW]         | [`RW_FWID`][em32f967 RW_FWID] pinned at `0x24144`.
+
+[em32f967 flash0]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/dts/arm/elan/em32fxxx.dtsi;l=232-237;drc=a02ec4c409d148e3a707230d4f8ef1f1bca5ea85
+[em32f967 extra partitions]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/common.dtsi;l=134-141;drc=44d835a505cb88c6da4a808bb344af3569524665
+[em32f967 total sram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/dts/arm/elan/em32fxxx.dtsi;l=269-272;drc=a02ec4c409d148e3a707230d4f8ef1f1bca5ea85
+[em32f967 sram0]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/soc.dtsi;l=12-17;drc=510b4f45df8a9a881b19b2fd9d11fe50d3173f84
+[em32f967 sdcp sram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/soc.dtsi;l=20-58;drc=510b4f45df8a9a881b19b2fd9d11fe50d3173f84
+[em32f967 WP_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/common.dtsi;l=56-60;drc=44d835a505cb88c6da4a808bb344af3569524665
+[em32f967 KEY_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/rwsig.dtsi;l=10-15;drc=9e1e1d8919ccb60540ab7c20f98329dfda245152
+[em32f967 ro-checksum]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/common.dtsi;l=73-79;drc=44d835a505cb88c6da4a808bb344af3569524665
+[em32f967 Rollback]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/common.dtsi;l=84-96;drc=44d835a505cb88c6da4a808bb344af3569524665
+[em32f967 EC_RW]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/em32f967/common.dtsi;l=98-100;drc=44d835a505cb88c6da4a808bb344af3569524665
+[em32f967 RW_FWID]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/BUILD.py;l=193-196;drc=be2006084b7b24ddcc4d70677108064b86db7b7a
+
+## ET171 (Sanok, Srebrna, Stobnica, Smolec)
+
+QSPI NOR Flash (`p25q16`): [2 MB total][et171 p25q16] (4 KB erase sectors), of
+which 1 MB (`0x100000`, XIP-mapped at `0x80000000`) holds the EC image
+(`ec.bin`). On Egis 660 boards, the second 1 MB starts with
+`fingerprint_sensor_vendor_data` at `0x100000` (52 KB on
+[`srebrna`][srebrna vendor data] and [`stobnica`][stobnica vendor data], 8 KB
+on [`smolec`][smolec vendor data]).
+
+Total SRAM: [384 KB (`0x00000000`)][et171 total sram], configured as
+[383 KB `sram` starting at `0x400`][et171 sram], with the [first 1 KB reserved
+for SDCP and retained-RAM BBRAM][et171 sdcp bbram].
+
+### Flash {#et171-flash}
+
+Flash section        | Offset    | Size                                       | Notes
+-------------------- | --------- | ------------------------------------------ | -----
+Read-only (`WP_RO`)  | `0x0`     | [256 KB][et171 WP_RO]                      | 4 KB `flash-header` (SDCP header) + 252 KB `EC_RO`; [`KEY_RO`][et171 KEY_RO] (1 KB) at `0x3fbc0`, [64-byte `sig-ro`][et171 sig-ro] at `0x3ffc0`.
+Rollback             | `0x40000` | [8 KB (two 4 KB sectors)][et171 Rollback]  | [44 bytes in each of the two sections]
+Read-write (`EC_RW`) | `0x42000` | [760 KB (`0xbe000`)][et171 EC_RW]          | [`RW_FWID`][et171 RW_FWID] pinned at `0x42104`.
+
+[et171 p25q16]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/common.dtsi;l=124-131;drc=b87a766e8569618e7c61a16800b857ea8d127142
+[srebrna vendor data]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/srebrna.dts;l=57-60;drc=1f6b2f0b86130b465f2d8934b4fa24bef52dbf29
+[stobnica vendor data]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/stobnica.dts;l=58-61;drc=1f6b2f0b86130b465f2d8934b4fa24bef52dbf29
+[smolec vendor data]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/smolec.dts;l=63-66;drc=1f6b2f0b86130b465f2d8934b4fa24bef52dbf29
+[et171 total sram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/dts/riscv/egis/egis_et171.dtsi;l=38-42;drc=a02ec4c409d148e3a707230d4f8ef1f1bca5ea85
+[et171 sram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/soc.dtsi;l=35-42;drc=fe5efe01f2bd1a7019267785a4a191351ed4072b
+[et171 sdcp bbram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/soc.dtsi;l=15-33;drc=fe5efe01f2bd1a7019267785a4a191351ed4072b
+[et171 WP_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/common.dtsi;l=61-72;drc=b87a766e8569618e7c61a16800b857ea8d127142
+[et171 KEY_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/rwsig.dtsi;l=10-15;drc=9e1e1d8919ccb60540ab7c20f98329dfda245152
+[et171 sig-ro]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/rwsig.dtsi;l=17-21;drc=9e1e1d8919ccb60540ab7c20f98329dfda245152
+[et171 Rollback]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/common.dtsi;l=88-100;drc=b87a766e8569618e7c61a16800b857ea8d127142
+[et171 EC_RW]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/et171/common.dtsi;l=102-104;drc=b87a766e8569618e7c61a16800b857ea8d127142
+[et171 RW_FWID]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/BUILD.py;l=165-174;drc=be2006084b7b24ddcc4d70677108064b86db7b7a
+
+## FT9001 (Chobienia, Chudow)
+
+QSPI NOR Flash (`flash0`): [2 MB total][ft9001 flash0] (4 KB erase sectors,
+XIP-mapped at `0x10000000`). The first
+[512 KB (`0x00000`–`0x7ffff`)][ft9001 bootloader] holds the vendor bootloader;
+the 1 MB EC image (`ec.bin`) is flashed at physical offset `0x80000`.
+
+RAM: 256 KB internal SRAM ([224 KB `sram0` at `0x20000000` + 32 KB DTCM
+`sramd0` at `0x1fff8000`][ft9001 sram], with [1 KB of DTCM reserved for SDCP
+and retained-RAM BBRAM][ft9001 dtcm]) plus [2 MB PSRAM
+(`0x18000000`)][ft9001 psram] (used for fingerprint frames and templates).
+
+### Flash {#ft9001-flash}
+
+Offsets below are relative to `ec.bin` (add `0x80000` for physical flash
+offsets).
+
+Flash section        | Offset    | Size                                       | Notes
+-------------------- | --------- | ------------------------------------------ | -----
+Read-only (`WP_RO`)  | `0x0`     | [512 KB][ft9001 WP_RO]                     | 4 KB `flash-header` (config page) + 508 KB `EC_RO`; [`KEY_RO`][ft9001 KEY_RO] (1 KB) at `0x7fbe0`, [32-byte `ro-checksum`][ft9001 ro-checksum] at `0x7ffe0`.
+Rollback             | `0x80000` | [8 KB (two 4 KB sectors)][ft9001 Rollback] | [Physical `0x100000` / `0x101000`][ft9001 physical rollback]. [44 bytes in each of the two sections]
+Read-write (`EC_RW`) | `0x82000` | [504 KB (`0x7e000`)][ft9001 EC_RW]         | [`RW_FWID`][ft9001 RW_FWID] pinned at `0x82274`.
+
+[ft9001 flash0]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/dts/arm/focaltech/ft9001/ft9001.dtsi;l=67-74;drc=a02ec4c409d148e3a707230d4f8ef1f1bca5ea85
+[ft9001 bootloader]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=120-123;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 sram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/zephyr/dts/arm/focaltech/ft9001/ft9001.dtsi;l=35-44;drc=a02ec4c409d148e3a707230d4f8ef1f1bca5ea85
+[ft9001 dtcm]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/soc.dtsi;l=15-57;drc=3464e55e7a996f77bd175b980ab00838ab959588
+[ft9001 psram]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/third_party/zephyrproject/modules/hal/focaltech_module/dts/arm/ft/ft90/ft9001.dtsi;l=43-47;drc=2313d995e74cb173cc56957d0418beb00c5afee7
+[ft9001 WP_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=41-53;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 KEY_RO]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/rwsig.dtsi;l=10-16;drc=93efde27eca7db72ce31133c5e9382ae31315b4d
+[ft9001 ro-checksum]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=66-72;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 Rollback]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=77-89;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 physical rollback]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=125-133;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 EC_RW]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/ft9001/common.dtsi;l=91-93;drc=a5081a12b8dfacb3a7e170185c2767d8451bb6d2
+[ft9001 RW_FWID]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/program/fpmcu/BUILD.py;l=215-218;drc=be2006084b7b24ddcc4d70677108064b86db7b7a
