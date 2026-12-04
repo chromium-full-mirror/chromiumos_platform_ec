@@ -1,3 +1,8 @@
+/* Copyright 2012 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
 /* SHA-256 and SHA-512 implementation based on code by Oliver Gay
  * <olivier.gay@a3.epfl.ch> under a BSD-style license. See below.
  */
@@ -121,12 +126,36 @@ static void SHA256_transform(struct sha256_ctx *ctx, const uint8_t *message,
 	uint32_t t1, t2;
 	const unsigned char *sub_block;
 	int i, j;
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ || \
+				__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+	const bool aligned = ((uintptr_t)message & 3) == 0;
+#endif
 
 	for (i = 0; i < (int)block_nb; i++) {
 		sub_block = message + (i << 6);
 
-		for (j = 0; j < 16; j++)
-			PACK32(&sub_block[j << 2], &w[j]);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ || \
+				__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+		if (aligned) {
+			const uint32_t *w_in =
+				(const uint32_t *)(const void *)sub_block;
+
+			/*
+			 * Read aligned flash/RAM words as 32-bit loads so
+			 * memory-mapped SPI flash does not pay 4x byte reads.
+			 */
+			for (j = 0; j < 16; j++)
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+				w[j] = __builtin_bswap32(w_in[j]);
+#else
+				w[j] = w_in[j];
+#endif
+		} else
+#endif
+		{
+			for (j = 0; j < 16; j++)
+				PACK32(&sub_block[j << 2], &w[j]);
+		}
 
 #ifdef CONFIG_SHA256_UNROLLED
 		for (j = 16; j < 64; j += 8) {

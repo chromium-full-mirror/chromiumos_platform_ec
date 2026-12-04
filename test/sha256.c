@@ -8,6 +8,7 @@
 #include "common.h"
 #include "console.h"
 #include "sha256.h"
+#include "shared_mem.h"
 #include "test_util.h"
 #include "util.h"
 
@@ -189,6 +190,52 @@ void run_test(int argc, const char **argv)
 			 sha256_2888_output)) {
 		test_fail();
 		return;
+	}
+
+	ccprintf("Testing aligned/unaligned long message (361 bytes)\n");
+	{
+		char *buf;
+		int off;
+		int prefix;
+
+		if (shared_mem_acquire(sizeof(sha256_2888_input) + 3, &buf) !=
+		    EC_SUCCESS) {
+			ccprintf("shared_mem_acquire failed\n");
+			test_fail();
+			return;
+		}
+		for (off = 0; off < 4; off++) {
+			memcpy(buf + off, sha256_2888_input,
+			       sizeof(sha256_2888_input));
+			if (!test_sha256((const uint8_t *)(buf + off),
+					 sizeof(sha256_2888_input),
+					 sha256_2888_output)) {
+				shared_mem_release(buf);
+				test_fail();
+				return;
+			}
+		}
+		/* Exercise unaligned shifted_data in multi-block update. */
+		for (prefix = 1; prefix < 4; prefix++) {
+			struct sha256_ctx ctx;
+
+			memcpy(buf, sha256_2888_input + prefix,
+			       sizeof(sha256_2888_input) - prefix);
+			SHA256_init(&ctx);
+			SHA256_update(&ctx, sha256_2888_input, prefix);
+			SHA256_update(&ctx, (const uint8_t *)buf,
+				      sizeof(sha256_2888_input) - prefix);
+			if (memcmp(SHA256_final(&ctx), sha256_2888_output,
+				   SHA256_DIGEST_SIZE) != 0) {
+				ccprintf(
+					"SHA256 split test failed (prefix=%d)\n",
+					prefix);
+				shared_mem_release(buf);
+				test_fail();
+				return;
+			}
+		}
+		shared_mem_release(buf);
 	}
 
 	ccprintf("HMAC: Testing short key\n");
