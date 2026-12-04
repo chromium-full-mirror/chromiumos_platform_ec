@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "common.h"
 #include "compile_time_macros.h"
 #include "ec_commands.h"
@@ -16,10 +15,14 @@
 #include "fpsensor_driver.h"
 #include "fpsensor_matcher.h"
 #include "host_command.h"
+#include "mkbp_event.h"
 #include "openssl/mem.h"
 #include "system.h"
 #include "task.h"
 #include "util.h"
+
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/ringq.h>
 
 #ifdef CONFIG_ZEPHYR
 #include <zephyr/shell/shell.h>
@@ -54,7 +57,6 @@ struct fpsensor_context global_context = {
 	.template_newly_enrolled = FP_NO_SUCH_TEMPLATE,
 	.templ_valid = 0,
 	.templ_dirty = 0,
-	.fp_events = 0,
 	.sensor_mode = 0,
 	.current_capture_type = FP_CAPTURE_TYPE_INVALID,
 	.fp_image_frame_params_cache = {},
@@ -68,6 +70,11 @@ struct fpsensor_context global_context = {
 		}},
 	.fp_positive_match_salt = {{0}},
         .template_encrypted_id = FP_NO_SUCH_TEMPLATE,
+	.fp_events_buf = {},
+	.fp_events_ringq = SYS_RINGQ_INIT(
+		global_context.fp_events_buf, sizeof(fp_event_t),
+		CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE),
+	.fp_events_lock = {},
 };
 
 int fp_tpm_seed_is_set(void)
@@ -137,32 +144,64 @@ void fp_reset_and_clear_context(void)
 
 enum ec_error_list fp_push_event(fp_event_t event)
 {
-	atomic_or(&global_context.fp_events, event);
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_put(&global_context.fp_events_ringq, &event);
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
+		CPRINTS("FP event queue full, dropping event 0x%x", event);
+		return EC_ERROR_OVERFLOW;
+	}
+
 	return EC_SUCCESS;
 }
 
-std::optional<fp_event_t> fp_pop_event(void)
+static std::optional<fp_event_t> fp_pop_event_internal(bool *has_more)
 {
-	fp_event_t event = atomic_clear(&global_context.fp_events);
+	fp_event_t event = 0;
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_get(&global_context.fp_events_ringq, &event);
 
-	if (event == 0) {
+	if (has_more != nullptr) {
+		*has_more = !sys_ringq_empty(&global_context.fp_events_ringq);
+	}
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
 		return std::nullopt;
 	}
 	return event;
 }
 
+std::optional<fp_event_t> fp_pop_event(void)
+{
+	return fp_pop_event_internal(nullptr);
+}
+
 void fp_clear_events(void)
 {
-	atomic_clear(&global_context.fp_events);
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+
+	sys_ringq_reset(&global_context.fp_events_ringq);
+	k_spin_unlock(&global_context.fp_events_lock, key);
 }
 
 int fp_get_next_event(uint8_t *out)
 {
-	fp_event_t event_out = fp_pop_event().value_or(0);
+	bool has_more = false;
+	std::optional<fp_event_t> event_out = fp_pop_event_internal(&has_more);
 
-	memcpy(out, &event_out, sizeof(event_out));
+	if (!event_out.has_value()) {
+		return -EC_ERROR_UNAVAILABLE;
+	}
 
-	return sizeof(event_out);
+	memcpy(out, &*event_out, sizeof(*event_out));
+
+	if (has_more) {
+		mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
+	}
+
+	return sizeof(*event_out);
 }
 DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_FINGERPRINT, fp_get_next_event);
 

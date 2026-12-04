@@ -170,7 +170,10 @@ ZTEST_USER(fpsensor_match, test_match_no_templates_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_NO_TEMPLATES);
@@ -265,7 +268,10 @@ ZTEST_USER(fpsensor_match, test_match_no_match_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), EC_MKBP_FP_ERR_MATCH_NO);
 	zassert_equal(EC_MKBP_FP_MATCH_IDX(fp_events),
@@ -350,7 +356,10 @@ ZTEST_USER(fpsensor_match, test_match_success_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), EC_MKBP_FP_ERR_MATCH_YES);
 	zassert_equal(EC_MKBP_FP_MATCH_IDX(fp_events), 0);
@@ -391,7 +400,10 @@ ZTEST_USER(fpsensor_match, test_match_success_template_updated_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_YES_UPDATED);
@@ -433,7 +445,10 @@ ZTEST_USER(fpsensor_match, test_match_success_template_update_failed_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_YES_UPDATE_FAILED);
@@ -728,7 +743,10 @@ ZTEST_USER(fpsensor_match, test_match_error_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_NO_INTERNAL);
@@ -834,8 +852,13 @@ void assert_match_mkbp_event(uint32_t expected_err, uint32_t expected_idx)
 	uint32_t fp_events = 0;
 
 	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN,
+		      "Expected FINGER_DOWN first, got 0x%08" PRIx32,
+		      fp_events);
+
+	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
 	const uint32_t expected_events =
-		EC_MKBP_FP_FINGER_DOWN | EC_MKBP_FP_MATCH | expected_err |
+		EC_MKBP_FP_MATCH | expected_err |
 		(expected_idx << EC_MKBP_FP_MATCH_IDX_OFFSET);
 	zassert_equal(fp_events, expected_events,
 		      "fp_events=0x%08" PRIx32 " expected=0x%08" PRIx32
@@ -1210,7 +1233,6 @@ static void fpsensor_before(void *f)
 		.action = FP_CONTEXT_ASYNC,
 		.userid = FAKE_USER_ID,
 	};
-	uint32_t fp_events;
 
 	fingerprint_set_state(fp_sim, &state);
 	RESET_FAKE(mkbp_send_event);
@@ -1237,7 +1259,7 @@ static void fpsensor_before(void *f)
 	ec_cmd_fp_context_v1(NULL, &fp_context_params);
 
 	/* Clear MKBP events from previous tests. */
-	fp_get_next_event((uint8_t *)&fp_events);
+	fp_clear_events();
 }
 
 static void fpsensor_after(void *)

@@ -231,7 +231,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step)
 	 * - Reported enroll progress is correct
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), 0);
 	zassert_equal(EC_MKBP_FP_ENROLL_PROGRESS(fp_events), enroll_percent);
@@ -290,7 +293,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step_failure)
 	 * - No progress is reported
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_ENROLL_INTERNAL);
@@ -366,7 +372,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step_low_quality_warning)
 	 * - Correct progress is reported
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_ENROLL_LOW_QUALITY);
@@ -444,7 +453,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step_finish_failed)
 	 * - Reported enroll progress is correct
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_ENROLL_INTERNAL);
@@ -521,7 +533,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_step_finish_success)
 	 * - Reported enroll progress is correct
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), 0);
 	zassert_equal(EC_MKBP_FP_ENROLL_PROGRESS(fp_events), enroll_percent);
@@ -587,7 +602,10 @@ ZTEST_USER(fpsensor_enroll, test_enroll_max_capacity_reached)
 	 * - Internal error was returned
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_ENROLL);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_ENROLL_INTERNAL);
@@ -895,8 +913,11 @@ void assert_enroll_mkbp_event(uint32_t expected_err, uint32_t expected_progress)
 	uint32_t fp_events = 0;
 
 	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
 	const uint32_t expected_events =
-		EC_MKBP_FP_FINGER_DOWN | EC_MKBP_FP_ENROLL | expected_err |
+		EC_MKBP_FP_ENROLL | expected_err |
 		(expected_progress << EC_MKBP_FP_ENROLL_PROGRESS_OFFSET);
 	zassert_equal(fp_events, expected_events);
 }
@@ -1004,7 +1025,6 @@ static void fpsensor_before(void *f)
 		.mode = 0,
 	};
 	struct ec_response_fp_mode response;
-	uint32_t fp_events;
 
 	/* Reset global context to a clean state. */
 	fp_reset_and_clear_context();
@@ -1030,7 +1050,7 @@ static void fpsensor_before(void *f)
 	RESET_FAKE(mock_alg_match);
 
 	/* Clear MKBP events from previous tests. */
-	fp_get_next_event((uint8_t *)&fp_events);
+	fp_clear_events();
 }
 
 static void fpsensor_after(void *)

@@ -268,8 +268,14 @@ ZTEST_USER(fpsensor_capture, test_finger_capture_simple_image_scan_good)
 		      EC_MKBP_EVENT_FINGERPRINT);
 
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
-	zassert_true(fp_events & EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(mkbp_send_event_fake.call_count, 3);
+	zassert_equal(mkbp_send_event_fake.arg0_history[2],
+		      EC_MKBP_EVENT_FINGERPRINT);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_equal(fp_events, EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(mkbp_send_event_fake.call_count, 3);
 
 	/* Ping fpsensor task the second time. */
 	fingerprint_run_callback(fp_sim);
@@ -288,7 +294,7 @@ ZTEST_USER(fpsensor_capture, test_finger_capture_simple_image_scan_good)
 
 	/* Assert no secondary FINGER_DOWN event was dispatched. */
 	zassert_equal(
-		mkbp_send_event_fake.call_count, 2,
+		mkbp_send_event_fake.call_count, 3,
 		"No additional MKBP event should be sent after capture mode is deactivated");
 }
 
@@ -366,11 +372,16 @@ ZTEST_USER(fpsensor_capture,
 
 	/*
 	 * Confirm that both EC_MKBP_FP_FINGER_DOWN and FP_IMAGE_READY MKBP
-	 * events were sent.
+	 * events were sent as separate events in order.
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
-	zassert_true(fp_events & EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_equal(fp_events, EC_MKBP_FP_IMAGE_READY);
+
+	zassert_equal(fp_get_next_event((uint8_t *)&fp_events),
+		      -EC_ERROR_UNAVAILABLE);
 }
 
 ZTEST_USER(fpsensor_capture,
@@ -655,6 +666,7 @@ static void fpsensor_before(void *f)
 	k_msleep(1);
 
 	fingerprint_set_state(fp_sim, &state);
+	fp_clear_events();
 	RESET_FAKE(mkbp_send_event);
 }
 

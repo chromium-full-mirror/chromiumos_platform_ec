@@ -77,6 +77,7 @@ static void fpsensor_debug_reset(void *fixture)
 	is_locked = 0;
 	global_context.sensor_mode = 0;
 	global_context.current_capture_type = FP_CAPTURE_SIMPLE_IMAGE;
+	fp_clear_events();
 #ifndef CONFIG_HW_TEST_FPSENSOR_DEBUG
 	struct fingerprint_sensor_state state;
 

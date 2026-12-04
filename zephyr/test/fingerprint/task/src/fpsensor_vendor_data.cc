@@ -383,7 +383,6 @@ static void fpsensor_before(void *f)
 		.acquire_image_result = FINGERPRINT_SENSOR_SCAN_GOOD,
 		.last_acquire_image_mode = -1,
 	};
-	uint32_t fp_events;
 
 	ARG_UNUSED(f);
 
@@ -406,7 +405,7 @@ static void fpsensor_before(void *f)
 	enroll_percent = 0;
 
 	/* Clear MKBP events from previous tests. */
-	fp_get_next_event((uint8_t *)&fp_events);
+	fp_clear_events();
 
 	/* Start from a flash region that doesn't contain the test data. */
 	cros_flash_emul_protect_reset();
