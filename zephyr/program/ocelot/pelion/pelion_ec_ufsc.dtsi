@@ -57,3 +57,48 @@
 	};
 };
 
+&ufsc_lid_sensor {
+	ufsc_lid_lisde12tr: lid-lisde12tr {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <0>;
+	};
+	ufsc_lid_lis2dh12: lid-lis2dh12 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <1>;
+	};
+	ufsc_lid_lis2dw12: lid-lis2dw12 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <2>;
+	};
+	ufsc_lid_bma422: lid-bma422 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <3>;
+	};
+};
+
+&ufsc_base_sensor {
+	ufsc_base_lisde12tr: base-lisde12tr {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <0>;
+	};
+	ufsc_base_lis2dw12: base-lis2dw12 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <1>;
+	};
+	ufsc_base_bma422: base-bma422 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <2>;
+	};
+	ufsc_base_icm426xx: base-icm426xx {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <3>;
+	};
+};
