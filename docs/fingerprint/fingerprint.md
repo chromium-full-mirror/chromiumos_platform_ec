@@ -227,12 +227,14 @@ require already-functioning RO firmware running on the FPMCU. It’s meant to be
 used in production to update the RW firmware. `fp_updater.sh` was used prior to
 M77; `bio_fw_updater` replaces it.
 
-It's also possible to use the updater to update the RO firmware if you disable
-*both* HW and SW write protect, which we use for updating development devices
-that do not have write protect enabled (dogfood devices, EVT, etc.)
+It's also possible to use the updater to update the RO firmware when RO is not
+write-protected (`RO_NOW` is clear; see [Firmware Write Protection] for how
+hardware and software write protection interact), which we use for updating
+development devices that do not have write protect enabled (dogfood devices,
+EVT, etc.).
 
-In production, only the RW portion of the firmware can be updated (unless the
-user disables [hardware write protection]).
+In production, only the RW portion of the firmware can be updated unless write
+protection is disabled so that `RO_NOW` is clear.
 
 ## Factory / RMA / Development Updates {#factory-rma-dev-updates}
 
@@ -615,7 +617,8 @@ that are connected via UART use [`cros_ec_uart.c`].
 [`hatch_fp`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/hatch_fp/
 [`bloonchipper`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/bloonchipper/
 [`dartmonkey`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/dartmonkey/
-[hardware write protection]: ../write_protection.md
+[hardware write protection]: ../write_protection.md#hw_wp
+[Firmware Write Protection]: ../write_protection.md
 [`flash_fp_mcu`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/util/flash_fp_mcu
 [`stm32mon`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/e1f3f89e7ea7945adddd0c2e6838f5e59856cff2/util/stm32mon.c#14
 [`futility`]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/HEAD/futility/
