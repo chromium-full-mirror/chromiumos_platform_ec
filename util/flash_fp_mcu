@@ -46,17 +46,20 @@ readonly EXIT_CONFIG=4
 readonly EXIT_PRECONDITION=5
 readonly EXIT_RUNTIME=6
 
-# Process commandline flags
-FLAGS "${@}" || exit "${EXIT_ARGUMENT}"
-eval set -- "${FLAGS_ARGV}"
-
 readonly CROS_EC_SPI_MODALIAS_STR="of:NcrfpTCgoogle,cros-ec-spi"
 readonly CROS_EC_FP_SPI_MODALIAS_STR="spi:cros-ec-fp"
 
 readonly CROS_EC_UART_MODALIAS_STR="of:NcrfpTCgoogle,cros-ec-uart"
 
 # Clean up any remaining gpioset processes on exit.
-trap 'kill "${GPIO_ACTIVE_PIDS[@]}" 2>/dev/null' EXIT
+cleanup_gpios() {
+  if [[ "${#GPIO_ACTIVE_PIDS[@]}" -gt 0 ]]; then
+    kill "${GPIO_ACTIVE_PIDS[@]}" 2>/dev/null || true
+    wait "${GPIO_ACTIVE_PIDS[@]}" 2>/dev/null || true
+    GPIO_ACTIVE_PIDS=()
+  fi
+}
+trap cleanup_gpios EXIT
 
 klog() {
   echo "flash_fp_mcu: $*" > /dev/kmsg
@@ -240,7 +243,9 @@ _gpioset_hold() {
 
   # Kill any gpioset processes for this GPIO before spawning a new one.
   if [[ -n "${GPIO_ACTIVE_PIDS[${signal}]}" ]]; then
-    kill "${GPIO_ACTIVE_PIDS[${signal}]}"
+    local pid="${GPIO_ACTIVE_PIDS[${signal}]}"
+    kill "${pid}" 2>/dev/null || true
+    wait "${pid}" 2>/dev/null || true
     unset "GPIO_ACTIVE_PIDS[${signal}]"
   fi
 
@@ -1521,4 +1526,9 @@ main() {
   exit "${ret}"
 }
 
-main "$@"
+if [[ "${FLASH_FP_MCU_SOURCE_ONLY:-0}" != "1" ]]; then
+  # Process commandline flags
+  FLAGS "${@}" || exit "${EXIT_ARGUMENT}"
+  eval set -- "${FLAGS_ARGV}"
+  main "$@"
+fi
