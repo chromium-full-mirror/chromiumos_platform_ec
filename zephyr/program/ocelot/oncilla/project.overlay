@@ -42,9 +42,9 @@ tach_fan0: &tach0 {};
 #include "keyboard.dtsi"
 #include "led_pins.dtsi"
 #include "led_policy.dtsi"
+#include "usba.dtsi"
+#include "usb_typec.dtsi"
 #include "../ite_hibernate.dtsi"
-#include "../rvp_usba.dtsi"
-#include "../rvp_usbc.dtsi"
 
 /* oncilla overrides follow... */
 / {
@@ -79,18 +79,3 @@ tach_fan0: &tach0 {};
 		spi-zero-frame = <0xC0>;
 	};
 };
-
-/* Update board-specific references  */
-&pdc_rtk_c0 {
-	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
-};
-&pdc_rtk_c1 {
-	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
-};
-&pdc_ti_c0 {
-	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
-};
-&pdc_ti_c1 {
-	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
-};
-
