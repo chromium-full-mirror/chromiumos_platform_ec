@@ -25,6 +25,10 @@
 
 #define FLASH_SYSJUMP_TAG 0x5750 /* "WP" - Write Protect */
 #define FLASH_HOOK_VERSION 1
+/* Reload watchdog every 16 KiB written to prevent HOOKS starvation */
+#define FLASH_WRITE_WATCHDOG_RELOAD_SIZE (16 * 1024)
+BUILD_ASSERT(POWER_OF_TWO(FLASH_WRITE_WATCHDOG_RELOAD_SIZE) &&
+	     FLASH_WRITE_WATCHDOG_RELOAD_SIZE >= CONFIG_FLASH_WRITE_IDEAL_SIZE);
 
 static int all_protected; /* Has all-flash protection been requested? */
 static int addr_prot_start;
@@ -581,6 +585,10 @@ int crec_flash_physical_write(int offset, int size, const char *data)
 		data += write_len;
 		dest_addr += write_len;
 		size -= write_len;
+
+		if ((dest_addr & (FLASH_WRITE_WATCHDOG_RELOAD_SIZE - 1)) <
+		    write_len)
+			watchdog_reload();
 	}
 
 	/* Enable tri-state */
