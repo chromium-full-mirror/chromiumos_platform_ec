@@ -85,8 +85,21 @@ fp_command_establish_session(struct host_cmd_handler_args *args)
 		return EC_RES_ACCESS_DENIED;
 	}
 
-	/* Do not establish session if any operation on templates is running */
-	if (global_context.sensor_mode & FP_MODES_TEMPLATE_OPERATION) {
+	/*
+	 * Do not establish a session while fp_task could still write state
+	 * from the previous session after the reset below:
+	 * - the host requested a mode that fp_task has not finished handling,
+	 *   or one that waits for a finger. FP_MODE_DEEPSLEEP is the only bit
+	 *   that stays set while fp_task is idle.
+	 * - fp_task is handling an event. The host can clear sensor_mode with
+	 *   FP_MODE(0) at any time, so sensor_mode alone is not enough.
+	 * - an enrollment is open. fp_task closes it only after it handles
+	 *   the mode change.
+	 * Don't change any state before this check, so the host can retry
+	 * with the same request.
+	 */
+	if ((global_context.sensor_mode & ~FP_MODE_DEEPSLEEP) ||
+	    fp_task_session_busy()) {
 		return EC_RES_BUSY;
 	}
 

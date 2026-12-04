@@ -99,11 +99,43 @@ static void send_mkbp_event(uint32_t event)
 #ifdef HAVE_FP_PRIVATE_DRIVER
 
 /*
- * contains the bit FP_MODE_ENROLL_SESSION if a finger enrollment is on-going.
- * It is used to detect the ENROLL_SESSION transition when sensor_mode is
- * updated by the host.
+ * Non-zero if a finger enrollment is on-going. It is used to detect the
+ * ENROLL_SESSION transition when sensor_mode is updated by the host.
+ *
+ * Only fp_task writes it. It is atomic because EC_CMD_FP_ESTABLISH_SESSION
+ * reads it from the host command task: the host can clear
+ * FP_MODE_ENROLL_SESSION in sensor_mode at any time, but the enrollment stays
+ * open until fp_task calls fp_enrollment_finish().
  */
-static uint32_t enroll_session;
+static atomic_t enrollment_active;
+
+/*
+ * Non-zero while fp_task handles an event (mode change, sensor IRQ or timer).
+ * Only fp_task writes it. EC_CMD_FP_ESTABLISH_SESSION reads it from the host
+ * command task and refuses to reset the context while it is set, since the
+ * host can clear sensor_mode with FP_MODE(0) at any time and fp_task would
+ * otherwise act on, or write, state from the previous session after the reset
+ * (e.g. a captured frame, a template or the positive match secret).
+ */
+static atomic_t fp_task_busy;
+
+namespace
+{
+/* Sets fp_task_busy for its lifetime. */
+class ScopedFpTaskBusy {
+    public:
+	ScopedFpTaskBusy()
+	{
+		atomic_set(&fp_task_busy, 1);
+	}
+	~ScopedFpTaskBusy()
+	{
+		atomic_set(&fp_task_busy, 0);
+	}
+	ScopedFpTaskBusy(const ScopedFpTaskBusy &) = delete;
+	ScopedFpTaskBusy &operator=(const ScopedFpTaskBusy &) = delete;
+};
+} // namespace
 
 static uint32_t fp_process_enroll(void)
 {
@@ -114,7 +146,7 @@ static uint32_t fp_process_enroll(void)
 		CPRINTS("Error: Max templates reached.");
 		fp_enrollment_finish(nullptr);
 		global_context.sensor_mode &= ~FP_MODE_ENROLL_SESSION;
-		enroll_session &= ~FP_MODE_ENROLL_SESSION;
+		atomic_set(&enrollment_active, 0);
 		return EC_MKBP_FP_ENROLL |
 		       EC_MKBP_FP_ERRCODE(EC_MKBP_FP_ERR_ENROLL_INTERNAL);
 	}
@@ -161,7 +193,7 @@ static uint32_t fp_process_enroll(void)
 			}
 		}
 		global_context.sensor_mode &= ~FP_MODE_ENROLL_SESSION;
-		enroll_session &= ~FP_MODE_ENROLL_SESSION;
+		atomic_set(&enrollment_active, 0);
 	}
 	return EC_MKBP_FP_ENROLL | EC_MKBP_FP_ERRCODE(res) |
 	       (percent << EC_MKBP_FP_ENROLL_PROGRESS_OFFSET);
@@ -289,12 +321,21 @@ static enum ec_status fp_commit_template(std::span<const uint8_t> context);
  */
 static bool fp_handle_event(uint32_t evt, int &timeout_us)
 {
+	/*
+	 * Refuse EC_CMD_FP_ESTABLISH_SESSION until this event has been handled.
+	 * The event is handled from the sensor_mode read under the guard, so a
+	 * session established before it is taken only affects how the new mode
+	 * is applied, never state from the previous session.
+	 */
+	ScopedFpTaskBusy busy;
+
 	if (evt & TASK_EVENT_UPDATE_CONFIG) {
 		uint32_t mode = global_context.sensor_mode;
 		gpio_disable_interrupt(GPIO_FPS_INT);
-		if ((mode ^ enroll_session) & FP_MODE_ENROLL_SESSION) {
+		const bool enroll_requested = mode & FP_MODE_ENROLL_SESSION;
+		if (enroll_requested != (atomic_get(&enrollment_active) != 0)) {
 			int ret = 0;
-			if (mode & FP_MODE_ENROLL_SESSION) {
+			if (enroll_requested) {
 				ret = fp_enrollment_begin();
 				if (ret)
 					global_context.sensor_mode &=
@@ -302,8 +343,8 @@ static bool fp_handle_event(uint32_t evt, int &timeout_us)
 			} else {
 				fp_enrollment_finish(nullptr);
 			}
-			enroll_session = ret ? 0 :
-					       (mode & FP_MODE_ENROLL_SESSION);
+			atomic_set(&enrollment_active,
+				   (enroll_requested && !ret) ? 1 : 0);
 		}
 		if (!is_finger_needed(mode)) {
 			enum fp_capture_type capture_type =
@@ -472,6 +513,15 @@ extern "C" void fp_task(void)
 		send_mkbp_event(evt);
 	}
 #endif /* !HAVE_FP_PRIVATE_DRIVER */
+}
+
+bool fp_task_session_busy()
+{
+#ifdef HAVE_FP_PRIVATE_DRIVER
+	return atomic_get(&fp_task_busy) || atomic_get(&enrollment_active);
+#else
+	return false;
+#endif
 }
 
 static enum ec_status fp_command_info(struct host_cmd_handler_args *args)

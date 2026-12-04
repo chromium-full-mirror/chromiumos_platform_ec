@@ -2118,6 +2118,23 @@ test_fp_command_reestablish_session_corrupted_seed(void)
 	return EC_SUCCESS;
 }
 
+test_static enum ec_error_list
+test_fp_command_establish_session_deepsleep_allowed(void)
+{
+	std::array<uint8_t, SHA256_DIGEST_LENGTH> session_key{};
+
+	fp_reset_and_clear_context();
+	reset_session();
+	/* FP_MODE_DEEPSLEEP is the only bit that stays set while idle. */
+	global_context.sensor_mode = FP_MODE_DEEPSLEEP;
+
+	TEST_EQ(establish_session(session_key), EC_SUCCESS, "%d");
+
+	global_context.sensor_mode = 0;
+
+	return EC_SUCCESS;
+}
+
 test_static enum ec_error_list test_fp_command_establish_session_busy(void)
 {
 	enum ec_status rv;
@@ -2129,6 +2146,11 @@ test_static enum ec_error_list test_fp_command_establish_session_busy(void)
 		FP_MODE_RESET_SENSOR,
 		FP_MODE_ENCRYPT_TEMPLATE,
 		FP_MODE_DECRYPT_TEMPLATE,
+		FP_MODE_FINGER_DOWN,
+		FP_MODE_FINGER_UP,
+		FP_MODE_CAPTURE,
+		FP_MODE_SENSOR_MAINTENANCE,
+		FP_MODE_DEEPSLEEP | FP_MODE_FINGER_DOWN,
 	};
 
 	fp_reset_and_clear_context();
@@ -2138,7 +2160,7 @@ test_static enum ec_error_list test_fp_command_establish_session_busy(void)
 	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET;
 
 	for (uint32_t mode : modes) {
-		/* Pretend that an operation on templates is running. */
+		/* Pretend that fp_task has a mode to handle. */
 		global_context.sensor_mode = mode;
 
 		rv = test_send_host_command(EC_CMD_FP_ESTABLISH_SESSION, 0,
@@ -2194,6 +2216,7 @@ void run_test(int argc, const char **argv)
 	RUN_TEST(test_fp_command_establish_and_load_pairing_key);
 	RUN_TEST(test_fp_command_load_pairing_key_invalid);
 	RUN_TEST(test_fp_command_establish_session);
+	RUN_TEST(test_fp_command_establish_session_deepsleep_allowed);
 	RUN_TEST(test_fp_command_establish_session_busy);
 	RUN_TEST(test_fp_command_establish_session_clears_context);
 	RUN_TEST(test_fp_command_establish_session_corrupted_seed);
