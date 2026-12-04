@@ -3810,7 +3810,7 @@ void pd_task(void *u)
 #endif
 
 			/* Source connection monitoring */
-			if (!cc_is_open(cc1, cc2)) {
+			if (cc_is_rp(cc1) || cc_is_rp(cc2)) {
 				pd[port].cc_state = PD_CC_NONE;
 				hard_reset_count = 0;
 				new_cc_state = PD_CC_NONE;
@@ -3858,11 +3858,12 @@ void pd_task(void *u)
 
 #ifdef CONFIG_USB_PD_TCPC_LOW_POWER
 			/*
-			 * If we are remaining in the SNK_DISCONNECTED state,
-			 * let's go into low power mode and wait for a change on
-			 * CC status.
+			 * If remaining in the SNK_DISCONNECTED state (not
+			 * waiting to software-toggle to SRC), go into low power
+			 * mode and wait for a change on CC status.
 			 */
-			pd[port].flags |= PD_FLAGS_LPM_REQUESTED;
+			if (drp_state[port] != PD_DRP_TOGGLE_ON)
+				pd[port].flags |= PD_FLAGS_LPM_REQUESTED;
 #endif /* CONFIG_USB_PD_TCPC_LOW_POWER */
 			break;
 
