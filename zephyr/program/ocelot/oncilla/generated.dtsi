@@ -12,26 +12,25 @@
 
 	named-adc-channels {
 		compatible = "named-adc-channels";
-
 		adc_charger_amon_bmon: charger_amon_bmon {
 			enum-name = "ADC_AMON_BMON";
 			io-channels = <&adc0 1>;
 		};
-		adc_temp_ambient: temp_ambient {
-			enum-name = "ADC_TEMP_SENSOR_2_AMBIENT";
-			io-channels = <&adc0 5>;
+		adc_cpu_vr_therm: temp_cpu_vr {
+			enum-name = "ADC_TEMP_SENSOR_3";
+			io-channels = <&adc0 2>;
 		};
-		adc_temp_skin: temp_skin {
+		adc_ssd_therm: temp_ssd {
 			enum-name = "ADC_TEMP_SENSOR_4";
 			io-channels = <&adc0 3>;
 		};
-		adc_temp_vr: temp_vr {
-			enum-name = "ADC_TEMP_SENSOR_PP3300_REGULATOR";
-			io-channels = <&adc0 2>;
-		};
-		adc_temp_ddr_soc: temp_ddr_soc {
-			enum-name = "ADC_TEMP_SENSOR_1_DDR_SOC";
+		adc_dram_therm: temp_dram {
+			enum-name = "ADC_TEMP_SENSOR_1";
 			io-channels = <&adc0 4>;
+		};
+		adc_fan_therm: temp_fan {
+			enum-name = "ADC_TEMP_SENSOR_2";
+			io-channels = <&adc0 5>;
 		};
 	};
 

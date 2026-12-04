@@ -24,7 +24,6 @@ gpio_lid: &gpio_lid_open {};
 gpio_pwrbtn: &gpio_gsc_ec_pwr_btn_odl {};
 gpio_fan_control: &gpio_en_pp5000_fan {};
 gpio_all_sys_pwr_good: &gpio_all_sys_pwrgd_r {};
-gpio_temp_sensor_power_good: &gpio_en_s5_rails {};
 gpio_batt_led: &gpio_led_1_l {};
 gpio_chgr_led: &gpio_led_2_l {};
 /* Power sequencing */
@@ -40,12 +39,12 @@ tach_fan0: &tach0 {};
 #include "i2c.dtsi"
 #include "interrupts.dtsi"
 #include "pwm.dtsi"
+#include "temp_sensors.dtsi"
 #include "../ite_hibernate.dtsi"
 #include "../rvp_usba.dtsi"
 #include "../rvp_usbc.dtsi"
 #include "../rvp_keyboard.dtsi"
 #include "../rvp_leds.dtsi"
-#include "../rvp_temp_sensors.dtsi"
 
 /* oncilla overrides follow... */
 / {

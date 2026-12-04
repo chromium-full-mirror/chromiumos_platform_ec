@@ -1,0 +1,67 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+#include <cros/thermistor/thermistor.dtsi>
+/ {
+	temp_cpu_vr_thermistor: cpu-vr-thermistor {
+		compatible = "cros-ec,temp-sensor-thermistor";
+		thermistor = <&thermistor_3V3_30K9_47K_4050B>;
+		adc = <&adc_cpu_vr_therm>;
+	};
+	temp_ssd_thermistor: ssd-thermistor {
+		compatible = "cros-ec,temp-sensor-thermistor";
+		thermistor = <&thermistor_3V3_30K9_47K_4050B>;
+		adc = <&adc_ssd_therm>;
+	};
+	temp_fan_thermistor: fan-thermistor {
+		compatible = "cros-ec,temp-sensor-thermistor";
+		thermistor = <&thermistor_3V3_30K9_47K_4050B>;
+		adc = <&adc_fan_therm>;
+	};
+	temp_dram_thermistor: dram-thermistor {
+		compatible = "cros-ec,temp-sensor-thermistor";
+		thermistor = <&thermistor_3V3_30K9_47K_4050B>;
+		adc = <&adc_dram_therm>;
+	};
+	named-temp-sensors {
+		compatible = "cros-ec,temp-sensors";
+		temp_cpu_vr: cpu-vr-thermistor {
+			temp-fan-off = <40>;
+			temp-fan-max = <70>;
+			temp-host-high = <75>;
+			temp-host-halt = <85>;
+			temp-host-release-high = <70>;
+			temp-host-release-halt = <80>;
+			sensor = <&temp_cpu_vr_thermistor>;
+			power-good-pin = <&gpio_pwr_rsmrst_pwrgd>;
+		};
+		temp_ssd: ssd-thermistor {
+			temp-host-high = <75>;
+			temp-host-halt = <85>;
+			temp-host-release-high = <70>;
+			temp-host-release-halt = <80>;
+			sensor = <&temp_ssd_thermistor>;
+			power-good-pin = <&gpio_pwr_rsmrst_pwrgd>;
+		};
+		temp_fan: fan-thermistor {
+			temp-host-high = <80>;
+			temp-host-halt = <90>;
+			temp-host-release-high = <75>;
+			temp-host-release-halt = <85>;
+			sensor = <&temp_fan_thermistor>;
+			power-good-pin = <&gpio_pwr_rsmrst_pwrgd>;
+		};
+		temp_dram: dram-thermistor {
+			temp-host-high = <80>;
+			temp-host-halt = <90>;
+			temp-host-release-high = <75>;
+			temp-host-release-halt = <85>;
+			sensor = <&temp_dram_thermistor>;
+			power-good-pin = <&gpio_pwr_rsmrst_pwrgd>;
+		};
+	};
+};
+&thermistor_3V3_30K9_47K_4050B {
+	status = "okay";
+};
