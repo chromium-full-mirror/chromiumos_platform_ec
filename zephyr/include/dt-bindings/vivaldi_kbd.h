@@ -65,4 +65,28 @@
 	VIVALDI_KEYS_STRAUSS_T14 \
 	KBD_RC(0, 12) /* T15 */
 
+/* Horus helper macros */
+
+/** Horus mapping for 14 function keys */
+#define VIVALDI_KEYS_HORUS_T14  \
+	KBD_RC(0, 2) /* T1 */   \
+	KBD_RC(3, 2) /* T2 */   \
+	KBD_RC(7, 15) /* T3 */  \
+	KBD_RC(1, 13) /* T4 */  \
+	KBD_RC(0, 9) /* T5 */   \
+	KBD_RC(2, 3) /* T6 */   \
+	KBD_RC(0, 7) /* T7 */   \
+	KBD_RC(3, 12) /* T8 */  \
+	KBD_RC(0, 8) /* T9 */   \
+	KBD_RC(4, 15) /* T10 */ \
+	KBD_RC(0, 11) /* T11 */ \
+	KBD_RC(0, 12) /* T12 */ \
+	KBD_RC(6, 7) /* T13 */  \
+	KBD_RC(6, 1) /* T14 */
+
+/** Horus mapping for 15 function keys */
+#define VIVALDI_KEYS_HORUS_T15 \
+	VIVALDI_KEYS_HORUS_T14 \
+	KBD_RC(0, 6) /* T15 */
+
 #endif /* PLATFORM_EC_ZEPHYR_INCLUDE_DT_BINDINGS_VIVALDI_KBD_H_ */
