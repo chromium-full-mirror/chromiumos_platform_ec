@@ -135,9 +135,30 @@ void fp_reset_and_clear_context(void)
 		CPRINTS("Failed to init sensor");
 }
 
+enum ec_error_list fp_push_event(fp_event_t event)
+{
+	atomic_or(&global_context.fp_events, event);
+	return EC_SUCCESS;
+}
+
+std::optional<fp_event_t> fp_pop_event(void)
+{
+	fp_event_t event = atomic_clear(&global_context.fp_events);
+
+	if (event == 0) {
+		return std::nullopt;
+	}
+	return event;
+}
+
+void fp_clear_events(void)
+{
+	atomic_clear(&global_context.fp_events);
+}
+
 int fp_get_next_event(uint8_t *out)
 {
-	fp_event_t event_out = atomic_clear(&global_context.fp_events);
+	fp_event_t event_out = fp_pop_event().value_or(0);
 
 	memcpy(out, &event_out, sizeof(event_out));
 

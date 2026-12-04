@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "common.h"
 #include "ec_commands.h"
 #include "fpsensor/fpsensor.h"
@@ -276,8 +275,12 @@ static int command_fpenroll(const struct shell *sh, size_t argc, char **argv)
 				       FP_MODE_ENROLL_IMAGE);
 		if (rc != EC_SUCCESS)
 			break;
-		const fp_event_t event =
-			atomic_clear(&global_context.fp_events);
+		fp_event_t event = 0;
+		while (auto next = fp_pop_event()) {
+			if (*next & EC_MKBP_FP_ENROLL) {
+				event = *next;
+			}
+		}
 		percent = EC_MKBP_FP_ENROLL_PROGRESS(event);
 		CPRINTS("Enroll capture: %s (%d%%)",
 			enroll_str[EC_MKBP_FP_ERRCODE(event) & 3], percent);
@@ -366,7 +369,12 @@ static int command_fpmatch(const struct shell *sh, size_t argc, char **argv)
 		return -EACCES;
 
 	const enum ec_error_list rc = fp_console_action(FP_MODE_MATCH);
-	const fp_event_t event = atomic_clear(&global_context.fp_events);
+	fp_event_t event = 0;
+	while (auto next = fp_pop_event()) {
+		if (*next & EC_MKBP_FP_MATCH) {
+			event = *next;
+		}
+	}
 
 	if (rc == EC_SUCCESS && event & EC_MKBP_FP_MATCH) {
 		const uint32_t match_errcode = EC_MKBP_FP_ERRCODE(event);
@@ -392,7 +400,7 @@ static int command_fpclear(const struct shell *sh, size_t argc, char **argv)
 	if (rc != EC_SUCCESS)
 		CPRINTS("Failed to clear fingerprint context: %d", rc);
 
-	atomic_clear(&global_context.fp_events);
+	fp_clear_events();
 
 	return ec_error_to_errno(rc);
 }
@@ -549,8 +557,12 @@ static int command_fpenroll(int argc, const char **argv)
 				       FP_MODE_ENROLL_IMAGE);
 		if (rc != EC_SUCCESS)
 			break;
-		const fp_event_t event =
-			atomic_clear(&global_context.fp_events);
+		fp_event_t event = 0;
+		while (auto next = fp_pop_event()) {
+			if (*next & EC_MKBP_FP_ENROLL) {
+				event = *next;
+			}
+		}
 		percent = EC_MKBP_FP_ENROLL_PROGRESS(event);
 		CPRINTS("Enroll capture: %s (%d%%)",
 			enroll_str[EC_MKBP_FP_ERRCODE(event) & 3], percent);
@@ -635,7 +647,12 @@ static int command_fpmatch(int argc, const char **argv)
 		return EC_ERROR_ACCESS_DENIED;
 
 	const enum ec_error_list rc = fp_console_action(FP_MODE_MATCH);
-	const fp_event_t event = atomic_clear(&global_context.fp_events);
+	fp_event_t event = 0;
+	while (auto next = fp_pop_event()) {
+		if (*next & EC_MKBP_FP_MATCH) {
+			event = *next;
+		}
+	}
 
 	if (rc == EC_SUCCESS && event & EC_MKBP_FP_MATCH) {
 		const uint32_t match_errcode = EC_MKBP_FP_ERRCODE(event);
@@ -661,7 +678,7 @@ static int command_fpclear(int argc, const char **argv)
 	if (rc != EC_SUCCESS)
 		CPRINTS("Failed to clear fingerprint context: %d", rc);
 
-	atomic_clear(&global_context.fp_events);
+	fp_clear_events();
 
 	return rc;
 }

@@ -15,6 +15,7 @@
 #include <ec_commands.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <optional>
 #include <span>
 
 /* Define the missing FFF mocks for the linker */
@@ -506,6 +507,22 @@ ZTEST_USER(fpsensor_state, test_fp_clear_finger_context_cleanses_valid_slots)
 	}
 }
 
+ZTEST_USER(fpsensor_state, test_fp_pop_event)
+{
+	zassert_equal(fp_pop_event(), std::nullopt);
+
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_pop_event(), EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_clear_events)
+{
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	fp_clear_events();
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
 static void *fpsensor_setup(void)
 {
 	/* Start shimmed tasks. */
@@ -519,6 +536,7 @@ static void fpsensor_state_before(void *f)
 {
 	/* Reset context before each test case. */
 	fp_reset_and_clear_context();
+	fp_clear_events();
 
 	/* Reset manual mock states. */
 	validate_request_call_count = 0;
