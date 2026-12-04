@@ -13,9 +13,9 @@
  * Map I2C buses to common names
  */
 i2c_port_pd1: &i2c1 {};
-i2c_port_pd2: &i2c3 {};
+i2c_port_pwrmon: &i2c2 {};
+i2c_port_ish: &i2c3 {};
 i2c_port_charger: &i2c4 {};
-i2c_port_ish: &i2c5 {};
 /*
  * Map GPIOs used for interrupts to common names
  */
@@ -37,10 +37,11 @@ tach_fan0: &tach0 {};
 #include "battery.dtsi"
 #include "console.dtsi"
 #include "fan.dtsi"
+#include "i2c.dtsi"
+#include "interrupts.dtsi"
+#include "pwm.dtsi"
 #include "../ite_hibernate.dtsi"
 #include "../rvp_usba.dtsi"
-#include "../rvp_i2c.dtsi"
-#include "../rvp_interrupts.dtsi"
 #include "../rvp_usbc.dtsi"
 #include "../rvp_keyboard.dtsi"
 #include "../rvp_leds.dtsi"
@@ -68,15 +69,7 @@ tach_fan0: &tach0 {};
 &sha0 {
 	status = "okay";
 };
-&pwm1 {
-	status = "okay";
-};
-&pwm2 {
-	status = "disabled";
-};
-&pwm3 {
-	status = "disabled";
-};
+
 /* Update board-specific references  */
 &pdc_rtk_c0 {
 	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
@@ -93,11 +86,3 @@ tach_fan0: &tach0 {};
 &kblight {
 	pwms = <&pwm1 PWM_CHANNEL_1 PWM_HZ(324) PWM_POLARITY_NORMAL>;
 };
-
-/delete-node/ &rvp_board_id;
-/delete-node/ &int_dc_jack_present;
-/delete-node/ &int_volume_down;
-/delete-node/ &int_volume_up;
-/delete-node/ &imvp_rt3645;
-/delete-node/ &it8801_mfd;
-/delete-node/ &int_tablet_mode;
