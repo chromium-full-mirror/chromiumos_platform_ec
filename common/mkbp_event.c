@@ -528,12 +528,16 @@ mkbp_get_next_event(struct ec_host_cmd_handler_args *args)
 		r->event_type = evt;
 
 		/*
-		 * get_data() can return -EC_ERROR_BUSY which indicates that the
-		 * next element in the keyboard FIFO does not match what we were
-		 * called with.  For example, get_data is expecting a keyboard
-		 * matrix, however the next element in the FIFO is a button
-		 * event instead.  Therefore, we have to service that button
-		 * event first.
+		 * get_data() can return:
+		 * - -EC_ERROR_BUSY: the next element in the keyboard FIFO does
+		 *   not match what we were called with.  For example, get_data
+		 *   is expecting a keyboard matrix, however the next element in
+		 *   the FIFO is a button event instead.  Therefore, we have to
+		 *   service that button event first.
+		 * - -EC_ERROR_UNAVAILABLE: the source no longer has any pending
+		 *   event data (e.g. its queue was cleared after
+		 *   mkbp_send_event() was called).  Leave the event bit cleared
+		 *   and continue checking other sources.
 		 */
 		data_size = src->get_data((uint8_t *)&r->data);
 		if (data_size == -EC_ERROR_BUSY) {
@@ -541,7 +545,8 @@ mkbp_get_next_event(struct ec_host_cmd_handler_args *args)
 			state.events |= BIT(evt);
 			k_mutex_unlock(&state.lock);
 		}
-	} while (data_size == -EC_ERROR_BUSY);
+	} while (data_size == -EC_ERROR_BUSY ||
+		 data_size == -EC_ERROR_UNAVAILABLE);
 
 	/*
 	 * Drop last columns if we send a key matrix with numpad to a v0 or v1

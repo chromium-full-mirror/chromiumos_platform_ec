@@ -7,6 +7,7 @@
 #include "console.h"
 #include "hooks.h"
 #include "host_command.h"
+#include "keyboard_scan.h"
 #include "lpc.h"
 #include "mkbp_event.h"
 #include "mkbp_fifo.h"
@@ -31,6 +32,9 @@
  */
 FAKE_VOID_FUNC(interrupt_gpio_monitor, const struct device *,
 	       struct gpio_callback *, gpio_port_pins_t);
+
+FAKE_VALUE_FUNC(int, test_unavailable_get_data, uint8_t *);
+DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_FINGERPRINT, test_unavailable_get_data);
 
 /**
  * @brief Fixture to hold state while the suite is running.
@@ -252,6 +256,70 @@ ZTEST(mkbp_event, test_host_command_get_events__get_event_v2)
 	zassert_true((response.event_type & EC_MKBP_HAS_MORE_EVENTS) == 0,
 		     "Expected no EC_MKBP_HAS_MORE_EVENTS but got 0x%x",
 		     response.event_type);
+}
+
+ZTEST(mkbp_event, test_host_command_get_events__source_unavailable)
+{
+	const struct device *gpio_dev = DEVICE_DT_GET(
+		DT_GPIO_CTLR(DT_NODELABEL(gpio_ap_ec_int_l), gpios));
+	const int gpio_pin = DT_GPIO_PIN(DT_NODELABEL(gpio_ap_ec_int_l), gpios);
+	struct ec_response_get_next_event response;
+	int ret;
+
+	test_unavailable_get_data_fake.return_val = -EC_ERROR_UNAVAILABLE;
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_FINGERPRINT));
+	zassert_equal(0, gpio_emul_output_get(gpio_dev, gpio_pin));
+
+	ret = ec_cmd_get_next_event(NULL, &response);
+	zassert_equal(EC_RES_UNAVAILABLE, ret,
+		      "Expected EC_RES_UNAVAILABLE but got %d", ret);
+	zassert_equal(1, test_unavailable_get_data_fake.call_count);
+	zassert_equal(1, gpio_emul_output_get(gpio_dev, gpio_pin));
+	zassert_equal(2, interrupt_gpio_monitor_fake.call_count);
+}
+
+ZTEST(mkbp_event, test_host_command_get_events__skip_unavailable_source)
+{
+	const struct device *gpio_dev = DEVICE_DT_GET(
+		DT_GPIO_CTLR(DT_NODELABEL(gpio_ap_ec_int_l), gpios));
+	const int gpio_pin = DT_GPIO_PIN(DT_NODELABEL(gpio_ap_ec_int_l), gpios);
+	const struct ec_response_get_next_event_v1 expected_event = {
+		.event_type = EC_MKBP_EVENT_KEY_MATRIX,
+		.data.key_matrix = { 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8,
+				     0x9, 0xa, 0xb, 0xc, 0xd },
+	};
+	struct ec_response_get_next_event_v1 response = { 0 };
+	int ret;
+
+	/*
+	 * Service one KEY_MATRIX event first so the round-robin cursor starts
+	 * after EC_MKBP_EVENT_KEY_MATRIX (0) and visits
+	 * EC_MKBP_EVENT_FINGERPRINT (5) before KEY_MATRIX.
+	 */
+	ret = mkbp_fifo_add(expected_event.event_type,
+			    expected_event.data.key_matrix);
+	zassert_equal(EC_SUCCESS, ret);
+	activate_mkbp_with_events(BIT(expected_event.event_type));
+	zassert_equal(EC_RES_SUCCESS,
+		      ec_cmd_get_next_event_v2(NULL, &response));
+
+	memset(&response, 0, sizeof(response));
+	test_unavailable_get_data_fake.return_val = -EC_ERROR_UNAVAILABLE;
+	ret = mkbp_fifo_add(expected_event.event_type,
+			    expected_event.data.key_matrix);
+	zassert_equal(EC_SUCCESS, ret);
+	activate_mkbp_with_events(BIT(EC_MKBP_EVENT_FINGERPRINT) |
+				  BIT(expected_event.event_type));
+
+	ret = ec_cmd_get_next_event_v2(NULL, &response);
+	zassert_equal(EC_RES_SUCCESS, ret, "Expected EC_RES_SUCCESS but got %d",
+		      ret);
+	zassert_equal(1, test_unavailable_get_data_fake.call_count);
+	zassert_equal(expected_event.event_type, response.event_type,
+		      "Got event type 0x%02x", response.event_type);
+	zassert_mem_equal(&expected_event.data.key_matrix,
+			  &response.data.key_matrix, keyboard_get_cols());
+	zassert_equal(1, gpio_emul_output_get(gpio_dev, gpio_pin));
 }
 
 ZTEST(mkbp_event, test_no_ap_response)
@@ -807,6 +875,7 @@ static void reset_events(void *data)
 	/* Mock reset */
 	RESET_FAKE(interrupt_gpio_monitor);
 	RESET_FAKE(mkbp_send_event);
+	RESET_FAKE(test_unavailable_get_data);
 	mkbp_send_event_fake.return_val = 1;
 }
 
