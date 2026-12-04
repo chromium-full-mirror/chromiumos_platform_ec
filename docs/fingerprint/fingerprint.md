@@ -361,9 +361,12 @@ Signature verification succeeded.
 
 ### Showing Key ID (fingerprint) for running FW
 
-[Asked on chromeos-chatty-firmware][chatty-firmware-q] about adding an EC
-command to show the Key ID (fingerprint) from the RO version. This would make it
-a lot easier during both development and testing.
+Use `ectool` on the DUT to query `EC_CMD_RWSIG_INFO` from the running FPMCU:
+
+```bash
+(dut) $ ectool --name=cros_fp rwsig info
+(dut) $ ectool --name=cros_fp rwsig dump key_id
+```
 
 ## Power
 
@@ -625,7 +628,6 @@ that are connected via UART use [`cros_ec_uart.c`].
 [`sign_official_build.sh`]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/HEAD/scripts/image_signing/sign_official_build.sh
 [vboot_key_id]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/e7db36856ce418552637d1981c173d22dfe5bf39/firmware/2lib/include/2id.h#5
 [vb2_public_key]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/e7db36856ce418552637d1981c173d22dfe5bf39/firmware/2lib/include/2rsa.h#14
-[chatty-firmware-q]: https://groups.google.com/a/google.com/d/msg/chromeos-chatty-firmware/ZSg423wsFPg/26UbdGwjFQAJ
 [`fp_updater.sh`]: http://go/cros-fp-updater-nocturne-source
 [`bio_fw_updater`]: https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/biod/tools
 [`flashrom`]: https://chromium.googlesource.com/chromiumos/third_party/flashrom/
