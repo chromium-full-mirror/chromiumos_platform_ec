@@ -59,17 +59,23 @@ static timestamp_t encryption_deadline;
 /* Delay between 2 s of the sensor to detect finger removal */
 #define FINGER_POLLING_DELAY (100 * MSEC)
 
-/* Timing statistics. */
-static uint32_t capture_time_us;
-static uint32_t matching_time_us;
-static uint32_t overall_time_us;
-static timestamp_t overall_t0;
-static uint8_t timestamps_invalid;
-/*
- * Last matched template index, persisted for telemetry (EC_CMD_FP_STATS).
- * Unlike global_context, this is not cleared when the secret is read.
- */
-static int8_t stats_template_matched;
+namespace
+{
+/* Timing and match statistics reported by EC_CMD_FP_STATS. */
+struct FpStats {
+	timestamp_t overall_t0{};
+	uint32_t capture_time_us = 0;
+	uint32_t matching_time_us = 0;
+	uint32_t overall_time_us = 0;
+	uint8_t timestamps_invalid = 0;
+	/*
+	 * Last matched template index, persisted for telemetry.
+	 * Unlike global_context, this is not cleared when the secret is read.
+	 */
+	int8_t template_matched = 0;
+};
+FpStats fp_stats;
+} // namespace
 
 BUILD_ASSERT(sizeof(struct ec_fp_template_encryption_metadata) % 4 == 0);
 
@@ -205,8 +211,8 @@ static uint32_t fp_process_match(void)
 	int res = -1;
 	uint32_t updated = 0;
 	uint32_t matched_idx = FP_NO_SUCH_TEMPLATE;
-	timestamps_invalid = 0;
-	stats_template_matched = static_cast<int8_t>(FP_NO_SUCH_TEMPLATE);
+	fp_stats.timestamps_invalid = 0;
+	fp_stats.template_matched = static_cast<int8_t>(FP_NO_SUCH_TEMPLATE);
 
 	/* match finger against current templates */
 	fp_disable_positive_match_secret(
@@ -218,7 +224,7 @@ static uint32_t fp_process_match(void)
 	if (templ_count > FP_MAX_FINGER_COUNT) {
 		CPRINTS("Error: Invalid template count %d", templ_count);
 		res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-		timestamps_invalid |= FPSTATS_MATCHING_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 	} else if (templ_count) {
 		int32_t fgr = FP_NO_SUCH_TEMPLATE;
 		res = fp_finger_match(fp_template[0], templ_count, fp_buffer,
@@ -235,14 +241,15 @@ static uint32_t fp_process_match(void)
 			 */
 			if (fgr >= 0 && fgr < templ_count) {
 				matched_idx = static_cast<uint32_t>(fgr);
-				stats_template_matched = fgr;
+				fp_stats.template_matched = fgr;
 				fp_enable_positive_match_secret(
 					fgr,
 					&global_context
 						 .positive_match_secret_state);
 			} else {
 				res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-				timestamps_invalid |= FPSTATS_MATCHING_INV;
+				fp_stats.timestamps_invalid |=
+					FPSTATS_MATCHING_INV;
 			}
 		} else if (res < 0) {
 			/*
@@ -252,7 +259,7 @@ static uint32_t fp_process_match(void)
 			 * happened.
 			 */
 			res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-			timestamps_invalid |= FPSTATS_MATCHING_INV;
+			fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 		}
 
 		fp_led::update_match(fp_match_success(res));
@@ -262,10 +269,10 @@ static uint32_t fp_process_match(void)
 	} else {
 		CPRINTS("No enrolled templates");
 		res = EC_MKBP_FP_ERR_MATCH_NO_TEMPLATES;
-		timestamps_invalid |= FPSTATS_MATCHING_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 	}
 
-	matching_time_us = time_since32(t0);
+	fp_stats.matching_time_us = time_since32(t0);
 	return EC_MKBP_FP_MATCH | EC_MKBP_FP_ERRCODE(res) |
 	       ((matched_idx << EC_MKBP_FP_MATCH_IDX_OFFSET) &
 		EC_MKBP_FP_MATCH_IDX_MASK);
@@ -280,9 +287,9 @@ static void fp_process_finger(void)
 
 	CPRINTS("Capturing ...");
 	int res = fp_acquire_image(fp_buffer, capture_type);
-	capture_time_us = time_since32(t0);
+	fp_stats.capture_time_us = time_since32(t0);
 	if (res) {
-		timestamps_invalid |= FPSTATS_CAPTURE_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_CAPTURE_INV;
 		return;
 	}
 
@@ -308,7 +315,7 @@ static void fp_process_finger(void)
 	global_context.sensor_mode &=
 		~(FP_MODE_ANY_CAPTURE | FP_MODE_CAPTURE_TYPE_MASK |
 		  FP_MODE_MATCH_NO_TEMPLATE_UPDATE);
-	overall_time_us = time_since32(overall_t0);
+	fp_stats.overall_time_us = time_since32(fp_stats.overall_t0);
 	send_mkbp_event(evt);
 }
 
@@ -414,7 +421,7 @@ static bool fp_handle_event(uint32_t evt, int &timeout_us)
 	} else if (evt & (TASK_EVENT_SENSOR_IRQ | TASK_EVENT_TIMER)) {
 		enum finger_state st = FINGER_NONE;
 
-		overall_t0 = get_time();
+		fp_stats.overall_t0 = get_time();
 		/*
 		 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
 		 * migration to Zephyr is completed.
@@ -895,13 +902,13 @@ static enum ec_status fp_command_stats(struct host_cmd_handler_args *args)
 {
 	auto *r = static_cast<struct ec_response_fp_stats *>(args->response);
 
-	r->capture_time_us = capture_time_us;
-	r->matching_time_us = matching_time_us;
-	r->overall_time_us = overall_time_us;
-	r->overall_t0.lo = overall_t0.le.lo;
-	r->overall_t0.hi = overall_t0.le.hi;
-	r->timestamps_invalid = timestamps_invalid;
-	r->template_matched = stats_template_matched;
+	r->capture_time_us = fp_stats.capture_time_us;
+	r->matching_time_us = fp_stats.matching_time_us;
+	r->overall_time_us = fp_stats.overall_time_us;
+	r->overall_t0.lo = fp_stats.overall_t0.le.lo;
+	r->overall_t0.hi = fp_stats.overall_t0.le.hi;
+	r->timestamps_invalid = fp_stats.timestamps_invalid;
+	r->template_matched = fp_stats.template_matched;
 
 	args->response_size = sizeof(*r);
 	return EC_RES_SUCCESS;
