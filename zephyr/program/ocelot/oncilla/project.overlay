@@ -7,7 +7,7 @@
 
 /* oncilla project DTS includes */
 #include "binman.dtsi"
-#include "generated.dtsi"
+#include "gpio.dtsi"
 #include "power_signals.dtsi"
 /*
  * Map I2C buses to common names
@@ -40,18 +40,14 @@ tach_fan0: &tach0 {};
 #include "interrupts.dtsi"
 #include "pwm.dtsi"
 #include "temp_sensors.dtsi"
+#include "keyboard.dtsi"
 #include "../ite_hibernate.dtsi"
 #include "../rvp_usba.dtsi"
 #include "../rvp_usbc.dtsi"
-#include "../rvp_keyboard.dtsi"
 #include "../rvp_leds.dtsi"
 
 /* oncilla overrides follow... */
 / {
-	chosen {
-		cros-ec,keyboard = &kbd;
-	};
-
 	ap-power-events {
 		compatible = "cros-ec,ap-power-events";
 		/* GPIO H0: Power down signal(C_EC_PDB_CTRL_R) for codec amplifier */
@@ -82,6 +78,4 @@ tach_fan0: &tach0 {};
 &pdc_ti_c1 {
 	irq-gpios = <&gpiof 5 GPIO_ACTIVE_LOW>;
 };
-&kblight {
-	pwms = <&pwm1 PWM_CHANNEL_1 PWM_HZ(324) PWM_POLARITY_NORMAL>;
-};
+

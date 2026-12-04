@@ -79,9 +79,7 @@
 		};
 		/* GPC1: pd_ec i2c clk          */
 		/* GPC2: pd_ec i2c data         */
-		gpio_led_ec_do_argb_do_ls: led_ec_do_argb_do_ls {
-			gpios = <&gpioc 3 (GPIO_OUTPUT)>;
-		};
+		/* GPC3: led_ec_do_argb_do_ls   */
 		gpio_en_pp5000_fan: en_pp5000_fan {
 			gpios = <&gpioc 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH)>;
 		};
@@ -270,66 +268,4 @@
 			<&gpioi 6 0>, /* SPARE GPI6 EC_KB_BL_EN         */
 			<&gpioj 4 0>; /* SPARE GPJ4 EC_CAM_FW_WP#       */
 	};
-};
-
-&kbd {
-	status = "okay";
-	pinctrl-0 = <
-		&ksi0_default
-		&ksi1_default
-		&ksi2_default
-		&ksi4_default
-		&ksi5_default
-		&ksi6_default
-		&ksi7_default
-		&kso0_default
-		&kso10_default
-		&kso11_default
-		&kso12_default
-		&kso13_default
-		&kso14_default
-		&kso15_default
-		&kso16_default
-		&kso17_default
-		&kso1_default
-		&kso2_default
-		&kso3_default
-		&kso4_default
-		&kso5_default
-		&kso6_default
-		&kso7_default
-		&kso8_default
-		&kso9_default
-	>;
-	pinctrl-1 = <
-		&ksi0_sleep
-		&ksi1_sleep
-		&ksi2_sleep
-		&ksi4_sleep
-		&ksi5_sleep
-		&ksi6_sleep
-		&ksi7_sleep
-		&kso0_sleep
-		&kso10_sleep
-		&kso11_sleep
-		&kso12_sleep
-		&kso13_sleep
-		&kso14_sleep
-		&kso15_sleep
-		&kso16_sleep
-		&kso17_sleep
-		&kso1_sleep
-		&kso2_sleep
-		&kso3_sleep
-		&kso4_sleep
-		&kso5_sleep
-		&kso6_sleep
-		&kso7_sleep
-		&kso8_sleep
-		&kso9_sleep
-	>;
-	pinctrl-names = "default", "sleep";
-
-	/* KSO16: Reassign function to GPB2 */
-	kso16-gpios = <&gpiob 2 (GPIO_OPEN_DRAIN | GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 };
