@@ -25,26 +25,38 @@ The main source code for fingerprint sensor functionality lives in the
 
 ## Hardware {#hardware}
 
-The following "boards" (specified by the `BOARD` environment variable when
-building the EC code) are for fingerprint:
+The following "boards" (specified by the `BOARD` environment variable in legacy
+EC or as the `zmake` project name in Zephyr) are for fingerprint:
 
-MCU                      | Sensor      | Firmware (EC "board")                          | Dev Board                                  | Nucleo Board
------------------------- | ----------- | ---------------------------------------------- | ------------------------------------------ | ------------
-[STM32H743] \(Cortex-M7) | [FPC 1145]  | `dartmonkey`<br>(aka `nocturne_fp`, `nami_fp`) | [Icetower v3] <br>(Previously Dragontalon) | [Nucleo H743ZI2]
-[STM32F412] \(Cortex-M4) | [FPC 1025]  | `bloonchipper`<br>(aka `hatch_fp`)             | [Dragonclaw v4]                            | [Nucleo F412ZG]
-[NPCX99FP] \(Cortex-M4)  | [FPC 1025]  | `helipilot`                                    | [Quincy v3]                                | N/A
-[NPCX99FP] \(Cortex-M4)  | [Elan 80SG] | `buccaneer`                                    | [Quincy v3]                                | N/A
+MCU                      | Sensor             | Host Bus        | Firmware (EC "board")                          | Dev Board                                  | Nucleo Board
+------------------------ | ------------------ | --------------- | ---------------------------------------------- | ------------------------------------------ | ------------
+[STM32H743] \(Cortex-M7) | [FPC 1145]         | SPI             | `dartmonkey`<br>(aka `nocturne_fp`, `nami_fp`) | [Icetower v3] <br>(Previously Dragontalon) | [Nucleo H743ZI2]
+[STM32F412] \(Cortex-M4) | [FPC 1025]         | SPI, UART       | `bloonchipper`<br>(aka `hatch_fp`)             | [Dragonclaw v4]                            | [Nucleo F412ZG]
+[NPCX99FP] \(Cortex-M4)  | [FPC 1025]         | SPI (SHI), UART | `helipilot`                                    | [Quincy v3]                                | N/A
+[NPCX99FP] \(Cortex-M4)  | [Elan 80SG]        | SPI (SHI), UART | `buccaneer`                                    | [Quincy v3]                                | N/A
+EM32F967 (Cortex-M4)     | [Elan I80SA]       | USB             | `niedzica`                                     | N/A                                        | N/A
+EM32F967 (Cortex-M4)     | [Elan HV515RC]     | USB             | `nysa`                                         | N/A                                        | N/A
+ET171 (Andes RISC-V)     | [Egis 630]         | USB             | `sanok`                                        | N/A                                        | N/A
+ET171 (Andes RISC-V)     | [Egis 660]         | USB             | `srebrna`, `stobnica`, `smolec`                | N/A                                        | N/A
+FT9001 (Cortex-M4)       | [FocalTech FT9849] | USB             | `chobienia`                                    | N/A                                        | N/A
+FT9001 (Cortex-M4)       | [FocalTech FT9869] | USB             | `chudow`                                       | N/A                                        | N/A
 
 RAM and Flash details for each board are in the [Fingerprint MCU RAM and Flash]
 document.
 
 ### Sensor Template Sizes
 
-Sensor      | Fingerprint Template Size
------------ | ---------------------------------
-[FPC 1145]  | [~48 KB][FPC 1145 Template Size]
-[FPC 1025]  | [~5 KB][FPC 1025 Template Size]
-[Elan 80SG] | [~19 KB][Elan 80SG Template Size]
+Sensor             | Fingerprint Template Size
+------------------ | ----------------------------------------
+[FPC 1145]         | [~46 KiB][FPC 1145 Template Size]
+[FPC 1025]         | [~5 KiB][FPC 1025 Template Size]
+[Elan 80SG]        | [~19 KiB][Elan 80SG Template Size]
+[Elan I80SA]       | [~34 KiB][Elan I80SA Template Size]
+[Elan HV515RC]     | [~34 KiB][Elan HV515RC Template Size]
+[Egis 630]         | [20 KiB][Egis 630 Template Size]
+[Egis 660]         | [~18 KiB][Egis 660 Template Size]
+[FocalTech FT9849] | [84 KiB][FocalTech FT98XX Template Size]
+[FocalTech FT9869] | [84 KiB][FocalTech FT98XX Template Size]
 
 ### Determining Hardware {#chromeos-config-fingerprint}
 
@@ -665,7 +677,18 @@ that are connected via UART use [`cros_ec_uart.c`].
 [FPC 1145 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/127521b109be8aac352e80e319e46ed123360408/driver/fingerprint/fpc/libfp/fpc1145_private.h#46
 [FPC 1025 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/127521b109be8aac352e80e319e46ed123360408/driver/fingerprint/fpc/bep/fpc1025_private.h#44
 [Elan 80SG Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/5b62e59cc5a1f50a2ae04d9f6eba49502dccfbf8/zephyr/subsys/fingerprint/alg/Kconfig#68
+[Elan I80SA Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#92
+[Elan HV515RC Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#93
+[Egis 630 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#89
+[Egis 660 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#90
+[FocalTech FT98XX Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#95
 [Elan 80SG]: ../../zephyr/drivers/fingerprint/fingerprint_elan80sg_config.h
+[Elan I80SA]: ../../zephyr/drivers/fingerprint/fingerprint_elani80sa_config.h
+[Elan HV515RC]: ../../zephyr/drivers/fingerprint/fingerprint_elanhv515rc_config.h
+[Egis 630]: ../../zephyr/program/fpmcu/et171/sanok.dts
+[Egis 660]: ../../zephyr/program/fpmcu/et171/srebrna.dts
+[FocalTech FT9849]: ../../zephyr/program/fpmcu/ft9001/chobienia.dts
+[FocalTech FT9869]: ../../zephyr/program/fpmcu/ft9001/chudow.dts
 [Dragonclaw v4]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board
 [Icetower v3]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board
 [Quincy v3]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board
