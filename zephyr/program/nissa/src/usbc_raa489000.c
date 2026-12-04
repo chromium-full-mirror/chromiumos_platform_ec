@@ -11,6 +11,7 @@
 #include "hooks.h"
 #include "system.h"
 #include "usb_mux.h"
+#include "usb_pd.h"
 
 #include <zephyr/logging/log.h>
 
@@ -216,6 +217,9 @@ void board_reset_pd_mcu(void)
 void board_process_pd_alert(int port)
 {
 	const struct gpio_dt_spec *gpio;
+
+	if (!board_is_usb_pd_port_present(port))
+		return;
 
 	if (port == 0) {
 		gpio = GPIO_DT_FROM_NODELABEL(gpio_usb_c0_int_odl);
