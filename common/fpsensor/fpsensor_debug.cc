@@ -276,7 +276,8 @@ static int command_fpenroll(const struct shell *sh, size_t argc, char **argv)
 				       FP_MODE_ENROLL_IMAGE);
 		if (rc != EC_SUCCESS)
 			break;
-		const uint32_t event = atomic_clear(&global_context.fp_events);
+		const fp_event_t event =
+			atomic_clear(&global_context.fp_events);
 		percent = EC_MKBP_FP_ENROLL_PROGRESS(event);
 		CPRINTS("Enroll capture: %s (%d%%)",
 			enroll_str[EC_MKBP_FP_ERRCODE(event) & 3], percent);
@@ -365,7 +366,7 @@ static int command_fpmatch(const struct shell *sh, size_t argc, char **argv)
 		return -EACCES;
 
 	const enum ec_error_list rc = fp_console_action(FP_MODE_MATCH);
-	const uint32_t event = atomic_clear(&global_context.fp_events);
+	const fp_event_t event = atomic_clear(&global_context.fp_events);
 
 	if (rc == EC_SUCCESS && event & EC_MKBP_FP_MATCH) {
 		const uint32_t match_errcode = EC_MKBP_FP_ERRCODE(event);
@@ -548,7 +549,8 @@ static int command_fpenroll(int argc, const char **argv)
 				       FP_MODE_ENROLL_IMAGE);
 		if (rc != EC_SUCCESS)
 			break;
-		const uint32_t event = atomic_clear(&global_context.fp_events);
+		const fp_event_t event =
+			atomic_clear(&global_context.fp_events);
 		percent = EC_MKBP_FP_ENROLL_PROGRESS(event);
 		CPRINTS("Enroll capture: %s (%d%%)",
 			enroll_str[EC_MKBP_FP_ERRCODE(event) & 3], percent);
@@ -633,7 +635,7 @@ static int command_fpmatch(int argc, const char **argv)
 		return EC_ERROR_ACCESS_DENIED;
 
 	const enum ec_error_list rc = fp_console_action(FP_MODE_MATCH);
-	const uint32_t event = atomic_clear(&global_context.fp_events);
+	const fp_event_t event = atomic_clear(&global_context.fp_events);
 
 	if (rc == EC_SUCCESS && event & EC_MKBP_FP_MATCH) {
 		const uint32_t match_errcode = EC_MKBP_FP_ERRCODE(event);

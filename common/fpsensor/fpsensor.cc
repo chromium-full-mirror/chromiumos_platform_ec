@@ -98,7 +98,7 @@ extern "C" void fps_event(enum gpio_signal signal)
 	task_set_event(TASK_ID_FPSENSOR, TASK_EVENT_SENSOR_IRQ);
 }
 
-static void send_mkbp_event(uint32_t event)
+static void send_mkbp_event(fp_event_t event)
 {
 	atomic_or(&global_context.fp_events, event);
 	mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
@@ -198,7 +198,7 @@ static void vendor_data_sync(void)
 }
 #endif /* CONFIG_PLATFORM_EC_FP_VENDOR_DATA */
 
-static uint32_t fp_process_enroll(void)
+static fp_event_t fp_process_enroll(void)
 {
 	int percent = 0;
 
@@ -261,7 +261,7 @@ static uint32_t fp_process_enroll(void)
 	       (percent << EC_MKBP_FP_ENROLL_PROGRESS_OFFSET);
 }
 
-static uint32_t fp_process_match(void)
+static fp_event_t fp_process_match(void)
 {
 	timestamp_t t0 = get_time();
 	int res = -1;
@@ -350,7 +350,7 @@ static void fp_process_finger(void)
 	}
 
 	global_context.current_capture_type = capture_type;
-	uint32_t evt = EC_MKBP_FP_IMAGE_READY;
+	fp_event_t evt = EC_MKBP_FP_IMAGE_READY;
 
 #ifndef CONFIG_ZEPHYR
 	/* Clean up SPI before clocking up to avoid hang on the dsb

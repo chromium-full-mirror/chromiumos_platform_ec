@@ -173,6 +173,10 @@ void fp_reset_and_clear_context(void);
  */
 bool fp_task_session_busy();
 
+typedef uint32_t fp_event_t;
+static_assert(sizeof(fp_event_t) ==
+	      sizeof(ec_response_get_next_data_v3::fp_events));
+
 /*
  * Get the next FP event.
  *
