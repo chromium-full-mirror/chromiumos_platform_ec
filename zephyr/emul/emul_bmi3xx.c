@@ -395,10 +395,10 @@ static int bmi3xx_emul_handle_read(uint8_t *regs, const struct emul *emul,
 		if (shift_reg == REG16TO8(BMI3_REG_FIFO_FILL_LVL)) {
 			fifo_len = bmi_emul_fifo_len(emul, tag_time, false);
 			/*
-			 * The len is 2-bytes-len, and add an extra redundant
-			 * byte 0x80
+			 * bmi_emul_fifo_len() includes 1 trailing byte from
+			 * the 2-byte empty sentinel, so / 2 is exact words.
 			 */
-			fifo_len = fifo_len / 2 + 1;
+			fifo_len /= 2;
 			regs16[BMI3_REG_FIFO_FILL_LVL] = fifo_len & 0x7ff;
 		}
 		break;
