@@ -1337,8 +1337,7 @@ BLOONCHIPPER_CONFIG = BoardConfig(
     architecture=Architecture.ARM,
     servo_uart_name="raw_fpmcu_console_uart_pty",
     servo_power_enable="fpmcu_pp3300",
-    # TODO(b/410057326): add polling logic to reboot to RW, then decrease this timeout to 2s.
-    reboot_timeout=timedelta(seconds=4),
+    reboot_timeout=timedelta(seconds=2),
     rollback_region0_regex=DATA_ACCESS_VIOLATION_8020000_REGEX,
     rollback_region1_regex=DATA_ACCESS_VIOLATION_8040000_REGEX,
     mpu_regex=DATA_ACCESS_VIOLATION_20000000_REGEX,
@@ -1464,8 +1463,7 @@ SANOK_CONFIG = BoardConfig(
     architecture=Architecture.RISCV,
     servo_uart_name="raw_fpmcu_console_uart_pty",
     servo_power_enable="fpmcu_pp3300",
-    # TODO(b/410057326): use polling instead of hardcoded timeout
-    reboot_timeout=timedelta(seconds=5),
+    reboot_timeout=timedelta(seconds=3),
     # TODO(b/468406461): configure rollback regex.
     rollback_region0_regex=NEVER_MATCH_REGEX,
     rollback_region1_regex=NEVER_MATCH_REGEX,
