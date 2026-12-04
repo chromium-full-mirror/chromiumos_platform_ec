@@ -354,6 +354,21 @@ register_it8xxx2_project(
     ],
 )
 
+register_ish_project(
+    project_name="oncilla-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "oncilla-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "dsp_comms.conf",
+        here / "oncilla-ish" / "prj.conf",
+        here / ".." / ".." / "ish.conf",
+        here / "oncilla-ish" / "motionsense.conf",
+    ],
+)
+
 register_it8xxx2_project(
     project_name="coolum",
     chip="it8xxx2/it82002bw",
