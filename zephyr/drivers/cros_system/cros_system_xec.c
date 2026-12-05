@@ -558,8 +558,6 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 
 #ifdef CONFIG_UART_XEC
 	/* Disable UART0 */
-	/* Flush console before hibernating */
-	cflush();
 	soc_clear_bit8(uart0 + XEC_UART_LD_ACT_OFS, XEC_UART_LD_ACTIVATE_POS);
 #endif
 
