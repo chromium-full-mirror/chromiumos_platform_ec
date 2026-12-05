@@ -1,7 +1,18 @@
 common:
   platform_allow:
     - native_sim
-  extra_configs:
-    - CONFIG_CROS_EC_RO=y
 tests:
-  rwsig.default: {}
+  rwsig.default:
+    extra_configs:
+      - CONFIG_CROS_EC_RO=y
+      - CONFIG_PLATFORM_EC_RSA_KEY_SIZE=2048
+      - CONFIG_PLATFORM_EC_RSA_EXPONENT_3=y
+  rwsig.rw_rsa3072:
+    extra_configs:
+      - CONFIG_CROS_EC_RW=y
+      - CONFIG_PLATFORM_EC_RSA_KEY_SIZE=3072
+      - CONFIG_PLATFORM_EC_SWITCH=n
+      - CONFIG_SERIAL=y
+      - CONFIG_SHELL_BACKEND_DUMMY=y
+      - CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE=1000
+      - CONFIG_SHELL_BACKEND_SERIAL=n
