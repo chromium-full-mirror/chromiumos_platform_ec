@@ -167,7 +167,6 @@ static void thermal_control(void)
 		/* Print temperature sensor values before shutting down AP */
 		if (IS_ENABLED(CONFIG_CMD_TEMP_SENSOR)) {
 			print_temps();
-			cflush();
 		}
 
 		chipset_force_shutdown(CHIPSET_SHUTDOWN_THERMAL);
