@@ -8,7 +8,6 @@
 #include "charge_manager.h"
 #include "charger.h"
 #include "charger/isl923x_public.h"
-#include "console.h"
 #include "extpower.h"
 #include "usb_mux.h"
 #include "usb_pd.h"
@@ -54,7 +53,6 @@ __override void board_hibernate(void)
 		raa489000_hibernate(CHARGER_SECONDARY, true);
 	raa489000_hibernate(CHARGER_PRIMARY, true);
 	LOG_INF("Charger(s) hibernated");
-	cflush();
 }
 
 __override int board_get_leave_safe_mode_delay_ms(void)

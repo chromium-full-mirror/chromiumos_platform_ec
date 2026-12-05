@@ -719,7 +719,6 @@ test_export_static int shutdown_on_critical_battery(void)
 				if (!chipset_in_state(CHIPSET_STATE_ANY_OFF))
 					k_sleep(K_SECONDS(1));
 				CPRINTS("Hibernate due to critical battery");
-				cflush();
 				system_enter_hibernate(0, 0);
 			}
 			break;

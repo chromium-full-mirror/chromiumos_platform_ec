@@ -6,7 +6,6 @@
 #include "battery.h"
 #include "charger.h"
 #include "charger/isl923x_public.h"
-#include "console.h"
 #include "extpower.h"
 #include "usb_pd.h"
 
@@ -56,5 +55,4 @@ __override void board_hibernate(void)
 {
 	raa489000_hibernate(0, true);
 	LOG_INF("Charger(s) hibernated");
-	cflush();
 }

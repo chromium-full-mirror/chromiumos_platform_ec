@@ -1165,8 +1165,6 @@ test_mockable void raa489000_hibernate(int chgnum, bool disable_adc)
 				RAA489000_REG_CONTROL10);
 	}
 #endif
-
-	cflush();
 }
 
 enum ec_error_list isl9238c_hibernate(int chgnum)

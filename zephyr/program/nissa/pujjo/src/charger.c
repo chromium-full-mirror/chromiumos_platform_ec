@@ -6,7 +6,6 @@
 #include "battery.h"
 #include "charger.h"
 #include "charger/isl923x_public.h"
-#include "console.h"
 #include "driver/charger/isl923x.h"
 #include "driver/tcpm/raa489000.h"
 #include "extpower.h"
@@ -52,5 +51,4 @@ __override void board_hibernate(void)
 	/* Shut down the chargers */
 	raa489000_hibernate(0, true);
 	LOG_INF("Charger(s) hibernated");
-	cflush();
 }
