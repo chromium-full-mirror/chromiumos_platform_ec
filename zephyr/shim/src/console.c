@@ -129,6 +129,13 @@ static void shell_uninit_callback(const struct shell *shell, int res)
 		 */
 		uart_irq_tx_disable(uart_shell_dev);
 
+		/* Drain any remaining bytes in the HW TX FIFO (e.g. from
+		 * printk) */
+		uart_tx_flush();
+
+		/* Clear all pending input before enabling RX interrupts */
+		uart_clear_input();
+
 		/* Enable RX interrupts */
 		uart_irq_rx_enable(uart_shell_dev);
 #endif
@@ -168,14 +175,19 @@ int uart_shell_stop(void)
 	 * be sent to the uart via zephyr_fprintf after this point.
 	 */
 	shell_stopped = true;
-	/* Clear all pending input */
-	uart_clear_input();
 
-#if defined(CONFIG_UART_INTERRUPT_DRIVEN)
-	/* Disable RX and TX interrupts */
-	uart_irq_rx_disable(uart_shell_dev);
-	uart_irq_tx_disable(uart_shell_dev);
-#endif
+	/*
+	 * Stop the shell before teardown so shell_thread does not process
+	 * queued RX commands while flushing TX or waiting for shell_uninit().
+	 */
+	if (shell_stop(shell_zephyr) == 0) {
+		/*
+		 * Drain the shell's TX ring buffer before shell_uninit()
+		 * disables TX IRQs. Only flush when the shell was already
+		 * running (shell_stop() returns 0 if the shell was active).
+		 */
+		uart_tx_flush();
+	}
 
 	/* Initialize the uninit signal */
 	k_poll_signal_init(&shell_uninit_signal);
