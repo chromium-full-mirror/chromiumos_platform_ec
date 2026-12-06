@@ -599,6 +599,50 @@ class RunDeviceTestsTest(unittest.TestCase):
             ],
         )
 
+    def test_rwsig_info_registered_for_all_boards_and_variants(self) -> None:
+        renode = run_device_tests.Renode()
+
+        for board_name, board_config in run_device_tests.BOARD_CONFIGS.items():
+            rwsig_tests = {
+                test.config_name: test
+                for test in run_device_tests.AllTests.get_public_tests(
+                    renode, board_config
+                )
+                if test.test_name == "rwsig_info"
+            }
+            expected_configs = [
+                ("rwsig_info", None, None),
+                *[
+                    (
+                        f"rwsig_info_{variant_name}",
+                        variant_info.get("ro_image_path"),
+                        variant_info.get("build_board"),
+                    )
+                    for variant_name, variant_info in (
+                        board_config.variants.items()
+                    )
+                ],
+            ]
+
+            with self.subTest(board=board_name):
+                self.assertEqual(
+                    set(rwsig_tests), {name for name, _, _ in expected_configs}
+                )
+
+            for config_name, ro_image, build_board in expected_configs:
+                with self.subTest(board=board_name, config=config_name):
+                    test = rwsig_tests[config_name]
+                    self.assertEqual(
+                        test.imagetype_to_use, run_device_tests.ImageType.RW
+                    )
+                    self.assertTrue(test.skip_for_ec_legacy)
+                    self.assertFalse(test.skip_for_zephyr)
+                    self.assertEqual(test.ro_image, ro_image)
+                    self.assertEqual(test.build_board, build_board)
+                    self.assertFalse(
+                        renode.skip_test(test, board_config, zephyr=True)
+                    )
+
     def test_run_test_preserves_subsecond_remaining_timeout(self) -> None:
         self.clock.now = 100.0
         self._feed_boot()
