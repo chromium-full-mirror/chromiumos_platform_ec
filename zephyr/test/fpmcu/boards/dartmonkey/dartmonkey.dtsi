@@ -178,7 +178,8 @@
 				     &spi4_miso_pe5 &spi4_mosi_pe6>;
 		spi4_prod_sleep = <&gpio_out_high_pe4 &gpio_out_low_pe2
 				   &gpio_out_low_pe5 &gpio_out_low_pe6>;
-		ec-ro-unused-gpios = <&gpio1 2 0>, <&gpio1 3 0>;
+		spi4-prod-gpios = <&gpio1 0 0>, <&gpio1 1 0>, <&gpio1 2 0>,
+				  <&gpio1 3 0>;
 	};
 
 	spi4: spi4@40013400 {

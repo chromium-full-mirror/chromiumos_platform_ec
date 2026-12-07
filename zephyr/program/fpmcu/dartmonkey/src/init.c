@@ -96,7 +96,23 @@ test_export_static int init_spi_select(void)
 	int ret;
 
 	if (!is_board_prod_hw()) {
-		/* Default devicetree states are already for dev hardware */
+		/*
+		 * Default devicetree states are already for dev hardware
+		 * (PE11-PE14). Disconnect production SPI4 pins (PE2, PE4-PE6)
+		 * to analog mode in case early factory EC RO (v2.0.2887)
+		 * configured them before sysjumping to RW.
+		 */
+		static const struct gpio_dt_spec spi4_prod_gpios[] = {
+			DT_FOREACH_PROP_ELEM_SEP(DT_PATH(zephyr_user),
+						 spi4_prod_gpios,
+						 GPIO_DT_SPEC_GET_BY_IDX, (, ))
+		};
+
+		for (size_t i = 0; i < ARRAY_SIZE(spi4_prod_gpios); i++) {
+			gpio_pin_configure_dt(&spi4_prod_gpios[i],
+					      GPIO_DISCONNECTED);
+		}
+
 		return 0;
 	}
 

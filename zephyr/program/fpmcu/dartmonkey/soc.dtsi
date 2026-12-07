@@ -140,6 +140,8 @@
 				     &spi4_miso_pe5 &spi4_mosi_pe6>;
 		spi4_prod_sleep = <&gpio_out_high_pe4 &gpio_out_low_pe2
 				   &gpio_out_low_pe5 &gpio_out_low_pe6>;
+		spi4-prod-gpios = <&gpioe 2 0>, <&gpioe 4 0>, <&gpioe 5 0>,
+				  <&gpioe 6 0>;
 	};
 };
 

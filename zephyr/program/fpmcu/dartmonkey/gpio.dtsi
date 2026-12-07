@@ -68,3 +68,35 @@
 		};
 	};
 };
+
+/*
+ * Set flags of unused pins as GPIO_ACTIVE_HIGH (0 << 0), which is interpreted
+ * by the GPIO driver as GPIO_DISCONNECTED without setting the pin as either
+ * input or output. The STM32 GPIO driver configures these pins in analog mode
+ * (Hi-Z with Schmitt trigger disabled), preventing floating-input leakage
+ * after a sysjump from early factory EC RO (v2.0.2887) while remaining safe on
+ * boards where the lines are externally driven or pulled up.
+ */
+&gpioc {
+	/*
+	 * PC5 (USER_PRES_L): configured as GPIO_ODR_HIGH by early factory EC
+	 * RO (v2.0.2887) and unused by Zephyr.
+	 */
+	unused {
+		gpio-hog;
+		gpios = <5 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&gpiod {
+	/*
+	 * PD3 (PCH_SLP_SUS_L) and PD8 (PCH_SLP_S4_L): configured as digital
+	 * inputs by early factory EC RO (v2.0.2887), unused by Zephyr,
+	 * unconnected on Greenfoot and newer Chromebooks, and externally
+	 * driven on Nocturne.
+	 */
+	unused {
+		gpio-hog;
+		gpios = <3 GPIO_ACTIVE_HIGH>, <8 GPIO_ACTIVE_HIGH>;
+	};
+};

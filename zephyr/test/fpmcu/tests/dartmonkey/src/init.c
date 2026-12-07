@@ -32,6 +32,9 @@ extern bool is_board_prod;
 
 int init_spi_select(void);
 
+static const struct gpio_dt_spec spi4_prod_gpios[] = { DT_FOREACH_PROP_ELEM_SEP(
+	DT_PATH(zephyr_user), spi4_prod_gpios, GPIO_DT_SPEC_GET_BY_IDX, (, )) };
+
 static const pinctrl_soc_pin_t expected_dev_default_pins[] = {
 	DT_DEP_ORD(DT_NODELABEL(spi4_nss_pe11)),
 	DT_DEP_ORD(DT_NODELABEL(spi4_sck_pe12)),
@@ -152,6 +155,14 @@ static int test_early_init(void)
 
 	gpio_pin_configure(spi_sel_gpio, spi_sel_pin, GPIO_INPUT);
 
+	/*
+	 * Simulate early factory EC RO leaving production SPI4 pins
+	 * configured before sysjumping to RW.
+	 */
+	for (size_t i = 0; i < ARRAY_SIZE(spi4_prod_gpios); i++) {
+		gpio_pin_configure_dt(&spi4_prod_gpios[i], GPIO_OUTPUT_HIGH);
+	}
+
 	if (IS_ENABLED(CONFIG_TEST_BOARD_INIT_PROD)) {
 		gpio_emul_input_set(spi_sel_gpio, spi_sel_pin, 1);
 	} else if (IS_ENABLED(CONFIG_TEST_BOARD_INIT_DEV)) {
@@ -259,6 +270,26 @@ ZTEST(dartmonkey_init, test_boot_init_spi_select)
 	zassert_ok(gpio_emul_flags_get(spi_sel_gpio, spi_sel_pin, &flags));
 	zassert_equal(flags, GPIO_DISCONNECTED,
 		      "fp_spi_sel should remain disconnected");
+
+	/*
+	 * On dev boards, init_spi_select() must disconnect the unused
+	 * production SPI4 pins; on prod boards it must not disconnect them.
+	 */
+	for (size_t i = 0; i < ARRAY_SIZE(spi4_prod_gpios); i++) {
+		zassert_ok(gpio_emul_flags_get(spi4_prod_gpios[i].port,
+					       spi4_prod_gpios[i].pin, &flags));
+		if (IS_ENABLED(CONFIG_TEST_BOARD_INIT_DEV)) {
+			zassert_equal(flags, GPIO_DISCONNECTED,
+				      "Unused prod SPI4 GPIO %zu should be "
+				      "disconnected on dev board",
+				      i);
+		} else {
+			zassert_not_equal(flags, GPIO_DISCONNECTED,
+					  "Prod SPI4 GPIO %zu should not be "
+					  "disconnected on prod board",
+					  i);
+		}
+	}
 
 	/* Subsequent calls to is_board_prod_hw() must return cached result */
 	zassert_equal(is_board_prod_hw(),
