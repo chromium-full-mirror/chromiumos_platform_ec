@@ -109,4 +109,7 @@ config EC_HOST_CMD
 config TACH_RTS5912_ASYNC_FETCH
 	default y
 
+config TACH_RTS5912_DISCARD_SAMPLES
+	default y
+
 orsource "Kconfig.defaults-$(ARCH)"
