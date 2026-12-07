@@ -85,6 +85,21 @@ void remote_lid_switch_set(bool is_open);
  */
 void remote_tablet_switch_set(bool is_360);
 
+#ifdef CONFIG_PLATFORM_EC_DSP_REMOTE_WRITE_PROTECT
+/**
+ * Update the cached write protect state from the EC.
+ *
+ * Called when the EC notifies us of the current write protect state.
+ *
+ * @param is_asserted True if write protect is asserted, false if disabled.
+ */
+void remote_write_protect_set(bool is_asserted);
+#else
+static inline void remote_write_protect_set(bool is_asserted) {
+  ARG_UNUSED(is_asserted);
+}
+#endif /* CONFIG_PLATFORM_EC_DSP_REMOTE_WRITE_PROTECT */
+
 #ifdef CONFIG_PLATFORM_EC_DSP_REMOTE_LID_ANGLE
 /**
  * Enable or disable lid angle peripheral functionality

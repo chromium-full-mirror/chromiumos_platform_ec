@@ -69,4 +69,13 @@ config PLATFORM_EC_DSP_REMOTE_BODY_DETECTION
 	  Use the body detection hooks, but the source of truth is on another
 	  MCU. DSP will broadcast events, while the server will receive them.
 
+config PLATFORM_EC_DSP_REMOTE_WRITE_PROTECT
+	bool "Write protect state is on another MCU"
+	default y if PLATFORM_EC_DSP_CLIENT && !PLATFORM_EC_DSP_SERVICE
+	depends on PLATFORM_EC_DSP_CLIENT
+	help
+	  Receive write protect status from the EC over DSP comms. Defaults to
+	  write-protected (fail closed) until the EC reports that write protect
+	  is disabled.
+
 endif # PLATFORM_EC_DSP_COMMS

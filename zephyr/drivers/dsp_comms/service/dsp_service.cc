@@ -9,6 +9,7 @@
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include "proto/ec_dsp.pb.h"
 #include "pw_assert/check.h"
 #include "tablet_mode.h"
+#include "write_protect.h"
 
 #define DT_DRV_COMPAT cros_dsp_service
 
@@ -303,6 +305,7 @@ bool cros::dsp::service::Driver::HandleDecodedRequest() {
       if (IS_ENABLED(CONFIG_PLATFORM_EC_TABLET_MODE)) {
         dsp_service_hook_tablet_mode_change();
       }
+      dsp_service_update_wp_status();
       return false;
     default:
       LOG_WRN("Unsupported request type");
@@ -323,6 +326,7 @@ cros::dsp::service::Driver::Driver(
       transport_([this](bool has_data) {
         LOG_DBG("NotifyClientCallback(%d)", has_data);
         if (has_data) {
+          atomic_set(&this->sem_released_by_notify_, 1);
           k_sem_give(&this->data_processing_semaphore_);
           int rc = gpio_pin_set_dt(&this->interrupt_, CROS_DSP_GPIO_ON);
           LOG_DBG("asserting GPIO (%d)", rc);
@@ -380,6 +384,8 @@ pw::Status cros::dsp::service::Driver::Init() {
     if (IS_ENABLED(CONFIG_PLATFORM_EC_TABLET_MODE)) {
       dsp_service_hook_tablet_mode_change();
     }
+    dsp_service_update_wp_status();
+    atomic_set(&initialized_, 1);
   }
 
   return pw::OkStatus();
@@ -403,6 +409,49 @@ void dsp_service_hook_tablet_mode_change() {
 }
 DECLARE_HOOK(HOOK_INIT, dsp_service_hook_tablet_mode_change, HOOK_PRIO_DEFAULT);
 #endif /* CONFIG_PLATFORM_EC_TABLET_MODE */
+
+void dsp_service_update_wp_status() {
+  bool is_wp_disabled = !write_protect_is_asserted();
+  LOG_DBG("is_wp_disabled=%d", is_wp_disabled);
+  if (cros::dsp::service::driver.transport_
+          .SetStatusBit(cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED,
+                        is_wp_disabled)
+          .ok()) {
+    atomic_set(&cros::dsp::service::driver.last_wp_disabled_,
+               is_wp_disabled ? 1 : 0);
+  }
+}
+
+#ifdef CONFIG_PLATFORM_EC_HOOK_SECOND
+void cros::dsp::service::Driver::PollWpStatus() {
+  if (!is_initialized()) {
+    return;
+  }
+  bool is_wp_disabled = !write_protect_is_asserted();
+  if (atomic_get(&last_wp_disabled_) == (is_wp_disabled ? 1 : 0)) {
+    return;
+  }
+  if (k_sem_take(&data_processing_semaphore_, K_NO_WAIT) != 0) {
+    return;
+  }
+  atomic_set(&sem_released_by_notify_, 0);
+  dsp_service_update_wp_status();
+  /*
+   * NotifyClientCallback(true) already releases data_processing_semaphore_
+   * before asserting the interrupt GPIO. Only release it here if
+   * SetStatusBit() did not notify (e.g. error or HAS_RESPONSE state) so we
+   * do not race with an I2C target ISR that has already re-acquired it.
+   */
+  if (atomic_get(&sem_released_by_notify_) == 0) {
+    k_sem_give(&data_processing_semaphore_);
+  }
+}
+
+static void dsp_service_poll_wp_status() {
+  cros::dsp::service::driver.PollWpStatus();
+}
+DECLARE_HOOK(HOOK_SECOND, dsp_service_poll_wp_status, HOOK_PRIO_DEFAULT);
+#endif /* CONFIG_PLATFORM_EC_HOOK_SECOND */
 
 #ifdef CONFIG_TEST
 /*

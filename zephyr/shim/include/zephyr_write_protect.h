@@ -6,6 +6,7 @@
 #ifndef PLATFORM_EC_ZEPHYR_SHIM_INCLUDE_ZEPHYR_WRITE_PROTECT_H_
 #define PLATFORM_EC_ZEPHYR_SHIM_INCLUDE_ZEPHYR_WRITE_PROTECT_H_
 
+#include "drivers/dsp_client.h"
 #include "gpio/gpio_int.h"
 #include "gpio_signal.h"
 #include "wp_external.h"
@@ -28,8 +29,17 @@ static inline bool write_protect_is_asserted(void)
 {
 #ifdef CONFIG_WP_ALWAYS
 	return true;
-#elif CONFIG_PLATFORM_EC_WP_EXTERNAL
+#elif defined(CONFIG_PLATFORM_EC_WP_EXTERNAL)
 	return write_protect_is_asserted_external();
+#elif defined(CONFIG_PLATFORM_EC_DSP_REMOTE_WRITE_PROTECT) && \
+	!defined(CONFIG_PLATFORM_EC_DSP_SERVICE)
+	return remote_write_protect_is_asserted();
+#elif !DT_NODE_EXISTS(DT_ALIAS(gpio_wp)) && defined(CONFIG_SOC_FAMILY_INTEL_ISH)
+	/*
+	 * ISH targets without DSP comms or a local WP GPIO have no WP source;
+	 * default to write-protected (fail closed).
+	 */
+	return true;
 #else
 	/*
 	 * Read write protect GPIO. Return the protected state (more safe) in

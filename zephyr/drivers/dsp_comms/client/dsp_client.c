@@ -315,6 +315,7 @@ static void dsp_client_read_status(struct k_work* item) {
   rc = i2c_read_dt(&cfg->i2c, status_buffer, ARRAY_SIZE(status_buffer));
   dsp_client_enable_interrupt(data, true);
   if (rc != 0) {
+    remote_write_protect_set(true);
     k_mutex_unlock(&data->mutex);
     return;
   }
@@ -326,8 +327,20 @@ static void dsp_client_read_status(struct k_work* item) {
 
   if (!decode_status) {
     LOG_ERR("Failed to decode Status");
+    remote_write_protect_set(true);
     return;
   }
+
+  /*
+   * Updating cached WP state does not touch the I2C bus, so apply it
+   * immediately on every status read rather than deferring it behind pending
+   * response handling below.
+   */
+  bool is_wp_disabled = is_status_bit_set(
+      cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED, &data->status);
+  LOG_DBG("is_wp_disabled=%d", is_wp_disabled);
+  remote_write_protect_set(!is_wp_disabled);
+
   bool is_response_ready = is_status_bit_set(
       cros_dsp_comms_StatusFlag_STATUS_FLAG_RESPONSE_READY, &data->status);
   bool is_processing_error = is_status_bit_set(

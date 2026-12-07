@@ -60,7 +60,7 @@
 
     named-gpios {
       gpio_wp_l: wp_l {
-        gpios = <&gpio0 1 (GPIO_INPUT | GPIO_OUTPUT | GPIO_ACTIVE_LOW)>;
+        gpios = <&gpio0 6 (GPIO_INPUT | GPIO_OUTPUT | GPIO_ACTIVE_LOW)>;
       };
       gpio_ec_en_edp_bl: ec_en_edp_bl {
         gpios = <&gpio0 3 GPIO_OUTPUT>;

@@ -18,6 +18,7 @@
 #include "ap_power/ap_power_events.h"
 #include "cros/dsp/client.h"
 #include "cros_board_info.h"
+#include "drivers/dsp_client.h"
 #include "hooks.h"
 #include "lid_switch.h"
 #include "proto/ec_dsp.pb.h"
@@ -25,6 +26,7 @@
 #include "pw_transport/proto/transport.pb.h"
 #include "service/include/cros/dsp/service/driver.hh"
 #include "tablet_mode.h"
+#include "write_protect.h"
 
 // DECLARE_FAKE_VALUE_FUNC(int, crec_flash_unprotected_read, int, int, char *);
 
@@ -103,6 +105,11 @@ class DspComms : public ::testing::Test {
 
     OneTimeInit();
     cbi_create();
+
+    const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+    // wp_l is active-low: physical 1 = WP disabled for deterministic setup.
+    ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 1));
+    dsp_service_update_wp_status();
 
     ClearTransport();
 
@@ -207,6 +214,7 @@ class DspComms : public ::testing::Test {
 
   void TearDown() override {
     gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+    ClearTransport();
     tablet_reset();
     k_msleep(DSP_SERVICE_MODE_HANDLE_DELAY_MS * 5);
   }
@@ -602,6 +610,190 @@ TEST_F(DspComms, DspServiceNotebookModeWhileLidClosed) {
   gpio_emul_input_set(kLidOpenInterruptSpec.port, kLidOpenInterruptSpec.pin, 1);
   k_msleep(100);
   hook_notify(HOOK_LID_CHANGE);
+}
+
+TEST_F(DspComms, WriteProtectStatusFlag) {
+  const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+  cros_dsp_comms_EcService reset_req = {
+      .which_request = cros_dsp_comms_EcService_reset_connection_tag,
+      .request = {},
+  };
+  gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+
+  // Emulate write protect asserted (gpio_wp_l is active-low -> physical 0)
+  // and verify ResetConnectionRequest populates STATUS_FLAG_WP_DISABLED=0.
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  ASSERT_TRUE(write_protect_is_asserted());
+  ASSERT_EQ(0, SendServiceRequest(reset_req));
+  auto status = ReadStatus();
+  ASSERT_FALSE(
+      IsFlagSet(status, cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED));
+
+  // Emulate write protect disabled (gpio_wp_l is active-low -> physical 1)
+  // and verify ResetConnectionRequest populates STATUS_FLAG_WP_DISABLED=1.
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 1));
+  ASSERT_FALSE(write_protect_is_asserted());
+  ASSERT_EQ(0, SendServiceRequest(reset_req));
+  status = ReadStatus();
+  ASSERT_TRUE(
+      IsFlagSet(status, cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED));
+}
+
+TEST_F(DspComms, RemoteWriteProtectPropagation) {
+  const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+
+  // Emulate write protect asserted -> HOOK_SECOND detects change and notifies
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  ASSERT_TRUE(write_protect_is_asserted());
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_TRUE(remote_write_protect_is_asserted());
+
+  // Repeated HOOK_SECOND with unchanged WP must not assert the interrupt pin
+  // (service interrupt is active-low: physical 1 = CROS_DSP_GPIO_OFF).
+  ASSERT_EQ(1,
+            gpio_emul_output_get(kServiceInterruptSpec.port,
+                                 kServiceInterruptSpec.pin));
+  gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+  hook_notify(HOOK_SECOND);
+  ASSERT_EQ(1,
+            gpio_emul_output_get(kServiceInterruptSpec.port,
+                                 kServiceInterruptSpec.pin));
+  ASSERT_EQ(0, gpio_add_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_));
+
+  // Emulate write protect disabled -> HOOK_SECOND detects change and notifies
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 1));
+  ASSERT_FALSE(write_protect_is_asserted());
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_FALSE(remote_write_protect_is_asserted());
+
+  // Verify STATUS_FLAG_WP_DISABLED survives a CBI RPC response (kBitsToKeep)
+  uint32_t ver = 0;
+  uint8_t size = static_cast<uint8_t>(sizeof(ver));
+  ASSERT_EQ(
+      0,
+      cbi_remote_get_board_info(
+          CBI_TAG_BOARD_VERSION, reinterpret_cast<uint8_t*>(&ver), &size));
+  ASSERT_EQ(kDefaultBoardVersion, ver);
+  ASSERT_FALSE(remote_write_protect_is_asserted());
+
+  // Re-assert write protect -> client must return to protected
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  ASSERT_TRUE(write_protect_is_asserted());
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_TRUE(remote_write_protect_is_asserted());
+}
+
+TEST_F(DspComms, WriteProtectUpdatedOnCbiProcessingError) {
+  const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+
+  // Sync client to WP-disabled state first.
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_TRUE(remote_write_protect_is_asserted());
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 1));
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_FALSE(remote_write_protect_is_asserted());
+
+  // Update service WP to asserted without forwarding the interrupt to the
+  // client so the client still holds the stale WP-disabled state.
+  gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  ASSERT_TRUE(write_protect_is_asserted());
+  dsp_service_update_wp_status();
+  ClearTransport();
+  ASSERT_EQ(0, gpio_add_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_));
+  ASSERT_FALSE(remote_write_protect_is_asserted());
+
+  // Trigger a CBI request that returns STATUS_FLAG_PROCESSING_ERROR. The
+  // client must still apply STATUS_FLAG_WP_DISABLED=0 from the status frame.
+  ASSERT_EQ(-EINVAL,
+            dsp_client_get_cbi_flags(
+                kClient, static_cast<cros_dsp_comms_CbiFlag>(99), nullptr));
+  ASSERT_TRUE(remote_write_protect_is_asserted());
+}
+
+TEST_F(DspComms, WriteProtectPollDuringHasResponse) {
+  const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+  cros_dsp_comms_EcService cbi_req = {
+      .which_request = cros_dsp_comms_EcService_get_cbi_flags_tag,
+      .request =
+          {
+              .get_cbi_flags =
+                  {
+                      .which = cros_dsp_comms_CbiFlag_VERSION,
+                  },
+          },
+  };
+  gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+
+  // Stage a CBI response and read the status header so the transport enters
+  // HAS_RESPONSE while the response body is still unread.
+  ASSERT_EQ(0, SendServiceRequest(cbi_req));
+  k_msleep(20);
+  auto status = ReadStatus();
+  ASSERT_TRUE(
+      IsFlagSet(status, cros_dsp_comms_StatusFlag_STATUS_FLAG_RESPONSE_READY));
+  ASSERT_TRUE(
+      IsFlagSet(status, cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED));
+  ASSERT_GT(status.response_length, 0u);
+
+  // Toggle WP during HAS_RESPONSE: SetStatusBit() invokes
+  // NotifyClientCallback(false) without giving data_processing_semaphore_,
+  // so PollWpStatus() must release it before returning.
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  ASSERT_TRUE(write_protect_is_asserted());
+  hook_notify(HOOK_SECOND);
+
+  // Reading the staged CBI response must still succeed (semaphore not leaked)
+  // and transition HAS_RESPONSE -> HAS_STATUS with the updated WP bit.
+  uint8_t resp_buf[CONFIG_PLATFORM_EC_DSP_RESPONSE_BUFFER_SIZE] = {0};
+  ASSERT_LE(status.response_length, sizeof(resp_buf));
+  ASSERT_EQ(0, i2c_read_dt(&kClientBusSpec, resp_buf, status.response_length));
+  cros_dsp_comms_GetCbiFlagsResponse resp =
+      cros_dsp_comms_GetCbiFlagsResponse_init_zero;
+  pb_istream_t istream =
+      pb_istream_from_buffer(resp_buf, status.response_length);
+  ASSERT_TRUE(
+      pb_decode(&istream, cros_dsp_comms_GetCbiFlagsResponse_fields, &resp));
+  ASSERT_EQ(cros_dsp_comms_GetCbiFlagsResponse_flags_32_tag, resp.which_flags);
+  ASSERT_EQ(kDefaultBoardVersion, resp.flags.flags_32);
+
+  status = ReadStatus();
+  ASSERT_FALSE(
+      IsFlagSet(status, cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED));
+}
+
+TEST_F(DspComms, WriteProtectFailsClosedOnStatusReadError) {
+  const struct gpio_dt_spec* wp = GPIO_DT_FROM_ALIAS(gpio_wp);
+
+  // Sync client to WP-disabled state first.
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 0));
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_TRUE(remote_write_protect_is_asserted());
+  ASSERT_EQ(0, gpio_emul_input_set(wp->port, wp->pin, 1));
+  hook_notify(HOOK_SECOND);
+  k_msleep(50);
+  ASSERT_FALSE(remote_write_protect_is_asserted());
+
+  // Drain any pending service status and pulse the client interrupt so
+  // dsp_client_read_status() encounters an I2C read error; cached WP state
+  // must fail closed instead of retaining stale unlocked state.
+  gpio_remove_callback_dt(&kServiceInterruptSpec, &gpio_callbacks_);
+  ClearTransport();
+  ASSERT_EQ(0,
+            gpio_emul_input_set(
+                kClientInterruptSpec.port, kClientInterruptSpec.pin, 0));
+  k_msleep(50);
+  ASSERT_EQ(0,
+            gpio_emul_input_set(
+                kClientInterruptSpec.port, kClientInterruptSpec.pin, 1));
+  ASSERT_TRUE(remote_write_protect_is_asserted());
 }
 
 }  // namespace

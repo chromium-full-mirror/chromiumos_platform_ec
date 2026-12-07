@@ -36,6 +36,7 @@ enum StatusFlag {
 	STATUS_FLAG_TABLET_MODE = 1;
 	STATUS_FLAG_RESPONSE_READY = 2;
 	STATUS_FLAG_PROCESSING_ERROR = 3;
+	STATUS_FLAG_WP_DISABLED = 4;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

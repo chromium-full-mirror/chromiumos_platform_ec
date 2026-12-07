@@ -10,6 +10,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 
 #include "cros_transport.hh"
 #include "proto/ec_dsp.pb.h"
@@ -62,6 +63,7 @@ int dsp_service_buf_read_requested(struct i2c_target_config* cfg,
 void dsp_service_handle_get_cbi_flags_request(struct k_work* work_item);
 void dsp_service_hook_lid_change();
 void dsp_service_hook_tablet_mode_change();
+void dsp_service_update_wp_status();
 #ifdef __cplusplus
 }
 #endif
@@ -100,7 +102,12 @@ class Driver {
       struct k_work* work_item);
   friend void ::dsp_service_hook_lid_change();
   friend void ::dsp_service_hook_tablet_mode_change();
+  friend void ::dsp_service_update_wp_status();
   int get_mode_val() const { return mode_val; }
+  bool is_initialized() const { return atomic_get(&initialized_) != 0; }
+#ifdef CONFIG_PLATFORM_EC_HOOK_SECOND
+  void PollWpStatus();
+#endif
 
  private:
   constexpr static const size_t kRequestBufferSize =
@@ -134,6 +141,9 @@ class Driver {
   uint32_t request_buffer_size_ = 0;
   cros_dsp_comms_EcService pending_service_request_ = {};
   uint8_t mode_val = 0;
+  atomic_t initialized_ = ATOMIC_INIT(0);
+  atomic_t last_wp_disabled_ = ATOMIC_INIT(-1);
+  atomic_t sem_released_by_notify_ = ATOMIC_INIT(0);
 };
 
 extern Driver driver;

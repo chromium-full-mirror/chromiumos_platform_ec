@@ -41,7 +41,8 @@ consteval size_t AsBit() {
 inline constexpr auto kBitsToKeep =
     MakeBitMasks<sizeof(pw_transport_Status::flags_mask)>(
         static_cast<size_t>(cros_dsp_comms_StatusFlag_STATUS_FLAG_LID_OPEN),
-        static_cast<size_t>(cros_dsp_comms_StatusFlag_STATUS_FLAG_TABLET_MODE));
+        static_cast<size_t>(cros_dsp_comms_StatusFlag_STATUS_FLAG_TABLET_MODE),
+        static_cast<size_t>(cros_dsp_comms_StatusFlag_STATUS_FLAG_WP_DISABLED));
 
 class CrosTransport : public CrosTransportParent {
  private:

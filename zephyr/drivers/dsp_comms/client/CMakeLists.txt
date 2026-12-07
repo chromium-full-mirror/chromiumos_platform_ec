@@ -13,6 +13,7 @@ pw_add_library(dsp.client STATIC
     $<$<BOOL:${CONFIG_PLATFORM_EC_DSP_REMOTE_LID_ANGLE}>:remote_lid_angle.c>
     $<$<BOOL:${CONFIG_PLATFORM_EC_DSP_REMOTE_LID_SWITCH}>:remote_lid_switch.c>
     $<$<BOOL:${CONFIG_PLATFORM_EC_DSP_REMOTE_TABLET_SWITCH}>:remote_tablet_switch.c>
+    $<$<BOOL:${CONFIG_PLATFORM_EC_DSP_REMOTE_WRITE_PROTECT}>:remote_write_protect.c>
   HEADERS
     include/cros/dsp/client.h
   PUBLIC_INCLUDES
