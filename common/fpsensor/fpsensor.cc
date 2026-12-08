@@ -98,7 +98,7 @@ extern "C" void fps_event(enum gpio_signal signal)
 
 static void send_mkbp_event(fp_event_t event)
 {
-	atomic_or(&global_context.fp_events, event);
+	fp_push_event(event);
 	mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
 }
 

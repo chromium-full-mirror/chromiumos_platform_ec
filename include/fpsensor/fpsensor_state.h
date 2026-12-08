@@ -177,6 +177,27 @@ typedef uint32_t fp_event_t;
 static_assert(sizeof(fp_event_t) ==
 	      sizeof(ec_response_get_next_data_v3::fp_events));
 
+/**
+ * Push a fingerprint MKBP event to the event queue.
+ *
+ * @param event The fingerprint MKBP event bitmask to enqueue.
+ * @return EC_SUCCESS on success, EC_ERROR_OVERFLOW if the queue is full
+ *         (existing queued events are preserved).
+ */
+enum ec_error_list fp_push_event(fp_event_t event);
+
+/**
+ * Pop the next pending FP MKBP event.
+ *
+ * @return The next event, or std::nullopt if no events are pending.
+ */
+std::optional<fp_event_t> fp_pop_event(void);
+
+/**
+ * Clear all pending FP MKBP events.
+ */
+void fp_clear_events(void);
+
 /*
  * Get the next FP event.
  *
