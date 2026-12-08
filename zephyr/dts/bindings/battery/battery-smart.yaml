@@ -12,6 +12,7 @@ properties:
     type: string
     enum:
       - "aec,5477109"
+      - "atl,ap25ban"
       - "atl,cfd72"
       - "atl,gb-s20-4473a9"
       - "bms-gf,cr50"
@@ -35,6 +36,7 @@ properties:
       - "cosmx,ap20cbl-3"
       - "cosmx,ap20cbl-4"
       - "cosmx,ap23abl"
+      - "cosmx,ap25bbn"
       - "cosmx,ap25cbk"
       - "cosmx,gg02047xl"
       - "cosmx,gh02047xl"
