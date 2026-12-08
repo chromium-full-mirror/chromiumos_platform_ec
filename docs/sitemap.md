@@ -43,6 +43,7 @@
 
 ## Power Management
 
+*   [Charging Subsystem Overview](./charging_subsystem.md)
 *   [Charging Policies](./charging_policies.md)
     *   [Charge Port Overrides and Dual-Role Swaps](./charge_port_overrides.md)
     *   [Input Current Limits, Ramping, and Host Reporting](./charge_current_limits.md)
