@@ -415,6 +415,17 @@ test_static enum ec_error_list test_fp_clear_events(void)
 	return EC_SUCCESS;
 }
 
+test_static enum ec_error_list test_fp_reset_context_clears_events(void)
+{
+	fp_clear_events();
+	TEST_ASSERT(fp_push_event(EC_MKBP_FP_FINGER_DOWN) == EC_SUCCESS);
+	TEST_ASSERT(fp_push_event(EC_MKBP_FP_IMAGE_READY) == EC_SUCCESS);
+	fp_reset_context();
+	TEST_ASSERT(fp_pop_event() == std::nullopt);
+
+	return EC_SUCCESS;
+}
+
 void run_test(int argc, const char **argv)
 {
 	RUN_TEST(test_fp_enc_status_valid_flags);
@@ -432,5 +443,6 @@ void run_test(int argc, const char **argv)
 	RUN_TEST(test_fp_command_read_match_secret_derive_succeed);
 	RUN_TEST(test_fp_pop_event);
 	RUN_TEST(test_fp_clear_events);
+	RUN_TEST(test_fp_reset_context_clears_events);
 	test_print_result();
 }
