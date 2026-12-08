@@ -340,6 +340,51 @@ class TestServoDriver(unittest.TestCase):
         servo.restore_state()
         mock_run.assert_not_called()
 
+    @patch.object(subprocess, "run", autospec=True)
+    def test_restore_state_skips_specified_controls(
+        self, mock_subprocess_run: MagicMock
+    ) -> None:
+        """Skips controls listed in skip_controls while restoring the rest."""
+        mock_subprocess_run.side_effect = [
+            subprocess.CompletedProcess(
+                ["dut-control"],
+                0,
+                stdout="servo_v4p1_with_ccd_ti50\n",
+                stderr="",
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                ["dut-control"], 0, stdout="", stderr=""
+            ),
+        ]
+        servo_driver = ServoDriver(host="127.0.0.1", port=9998)
+        servo_driver.save_state("cold_reset", override_restore_val="off")
+        servo_driver.save_state("gsc_ec_reset", override_restore_val="off")
+        servo_driver.save_state("ec_flash_select", override_restore_val="off")
+
+        mock_subprocess_run.reset_mock()
+        servo_driver.restore_state(skip_controls=("cold_reset", "gsc_ec_reset"))
+
+        base_cmd = ["dut-control", "--port=9998", "--host=127.0.0.1"]
+        self.assertEqual(
+            [
+                call_args.args[0]
+                for call_args in mock_subprocess_run.call_args_list
+            ],
+            [base_cmd + ["ec_flash_select:off"]],
+        )
+        mock_subprocess_run.reset_mock()
+        servo_driver.restore_state()
+        mock_subprocess_run.assert_not_called()
+
     @patch("flash.servo_utils.subprocess.run")
     def test_save_state_skips_missing_control(
         self, mock_run: MagicMock
@@ -540,6 +585,23 @@ class TestFlashEcCli(unittest.TestCase):
         self.assertTrue(args.verify)
         self.assertFalse(args.ro)
         self.assertFalse(args.rw)
+        self.assertFalse(args.hold_reset)
+
+    def test_parse_args_hold_reset_aliases(self) -> None:
+        """Verifies --hold_reset and its shflags-compatible aliases."""
+        for flag in ("--hold_reset", "--hold-reset"):
+            with self.subTest(flag=flag):
+                self.assertTrue(parse_args(["--board=veluza", flag]).hold_reset)
+
+        for flag in (
+            "--no_hold_reset",
+            "--nohold_reset",
+            "--no-hold-reset",
+            "--noholdreset",
+        ):
+            with self.subTest(flag=flag):
+                args = parse_args(["--board=veluza", "--hold_reset", flag])
+                self.assertFalse(args.hold_reset)
 
     def test_parse_args_stm32_flags(self) -> None:
         """Verify default and custom --bitbang_rate and -L/--logfile flags."""

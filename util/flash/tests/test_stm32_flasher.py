@@ -5,7 +5,10 @@
 
 """Unit tests for Stm32UartFlasher and Stm32DfuFlasher."""
 
+import subprocess
+import time
 import unittest
+from unittest.mock import call
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -255,6 +258,100 @@ class TestStm32UartFlasher(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["-r", "/tmp/read.bin"])
         self.assertNotIn("-U", cmd)
 
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_fpmcu(self, _mock_sleep: MagicMock) -> None:
+        """Holds fpmcu_reset on FPMCU boards and skips cold_reset restore."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.servo.get.return_value = "servo_micro"
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        # prepare_dut pulses fpmcu_reset on/off once, then _hold_mcu_reset
+        # asserts fpmcu_reset:on and cleanup clears fpmcu_boot_mode only.
+        self.assertEqual(
+            self.servo.set.call_args_list[-2:],
+            [
+                call("fpmcu_reset", "on"),
+                call("fpmcu_boot_mode", "off"),
+            ],
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"fpmcu_reset", "cold_reset"})
+        )
+
+    @patch.object(time, "sleep", autospec=True)
+    @patch.object(Stm32UartFlasher, "execute_flash", autospec=True)
+    @patch.object(subprocess, "run", autospec=True)
+    def test_run_hold_reset_fpmcu_real_servo_skips_cold_reset_off(
+        self,
+        mock_subprocess_run: MagicMock,
+        _mock_execute: MagicMock,
+        _mock_sleep: MagicMock,
+    ) -> None:
+        """Never emits cold_reset:off after FPMCU flash (aliases fpmcu_reset)."""
+
+        def fake_run(cmd, **_kwargs):
+            if "-o" in cmd and "servo_type" in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="servo_micro\n", stderr=""
+                )
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="off\n", stderr=""
+            )
+
+        mock_subprocess_run.side_effect = fake_run
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+
+        Stm32UartFlasher(ServoDriver(), self.args).run()
+
+        writes = [
+            arg
+            for call_args in mock_subprocess_run.call_args_list
+            for arg in call_args.args[0][2:]
+            if ":" in arg
+        ]
+        last_hold_idx = len(writes) - 1 - writes[::-1].index("fpmcu_reset:on")
+        post_hold = writes[last_hold_idx:]
+        self.assertIn("fpmcu_boot_mode:off", post_hold)
+        self.assertNotIn("cold_reset:off", post_hold)
+        self.assertNotIn("fpmcu_reset:off", post_hold)
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_ccd_ec(self, _mock_sleep: MagicMock) -> None:
+        """Holds gsc_ec_reset on CCD EC boards and skips reset release."""
+        self.args.board = "hatch"
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.servo.get.return_value = "servo_v4p1_with_ccd_ti50"
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        self.assertEqual(
+            self.servo.set.call_args_list[-2:],
+            [
+                call("gsc_ec_reset", "on"),
+                call("ccd_ec_boot_mode_bitbang", "off"),
+            ],
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"cold_reset", "gsc_ec_reset"})
+        )
+
 
 class TestStm32DfuFlasher(unittest.TestCase):
     """Tests for Stm32DfuFlasher."""
@@ -290,6 +387,16 @@ class TestStm32DfuFlasher(unittest.TestCase):
         """Verify dfu-util unprotect and write invocations."""
         self.flasher.execute_flash()
         self.assertEqual(mock_run.call_count, 2)
+
+    def test_run_rejects_hold_reset(self) -> None:
+        """Rejects --hold_reset for USB DFU targets that lack a servo."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.args.chip = "stm32_dfu"
+
+        with self.assertRaisesRegex(ValueError, "requires a servo connection"):
+            self.flasher.run()
 
 
 if __name__ == "__main__":

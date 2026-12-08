@@ -681,6 +681,37 @@ class TestFlashromColdResetHold(unittest.TestCase):
                     self.flasher.prepare_dut()
                     self.servo.set.assert_any_call("cold_reset", "off")
 
+    @patch.object(FlashromFlasher, "execute_flash", autospec=True)
+    @patch.object(subprocess, "run", autospec=True)
+    def test_run_hold_reset_skips_reset_release(
+        self, mock_subprocess_run: MagicMock, _mock_execute: MagicMock
+    ) -> None:
+        """Restores SPI controls while keeping cold_reset asserted."""
+        mock_subprocess_run.return_value = subprocess.CompletedProcess(
+            [], 0, stdout="off\n", stderr=""
+        )
+        self.args.chip = "other"
+        self.args.board = "other"
+        self.args.read = None
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        FlashromFlasher(ServoDriver(), self.args).run()
+        controls = [
+            arg
+            for call_args in mock_subprocess_run.call_args_list
+            for arg in call_args.args[0][2:]
+        ]
+        self.assertEqual(
+            controls[-3:],
+            [
+                "cold_reset:on",
+                "spi1_buf_en:off",
+                "spi1_vref:off",
+            ],
+        )
+        self.assertNotIn("cold_reset:off", controls)
+
 
 class TestFlashromRegionSelection(unittest.TestCase):
     """Tests for FlashromFlasher --ro/--rw and CCD region selection."""

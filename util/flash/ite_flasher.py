@@ -496,6 +496,16 @@ class IteUartFlasher(_IteBaseFlasher):
         if not self.servo:
             return
         controller = self._get_controller()
+        if self._hold_reset_active:
+            if controller == "ccd":
+                self.servo.set("ccd_ec_boot_mode_uut", "off")
+                self.servo.set("ccd_ec_boot_mode_bitbang", "off")
+                logger.info("Deasserting sysrst on CCD...")
+                try:
+                    self.servo.set("gsc_uart_cmd", "sysrst deassert")
+                except ServoError:
+                    pass
+            return
         if controller == "ccd":
             self.servo.set("gsc_ec_reset", "off")
             self.servo.set("ccd_ec_boot_mode_uut", "off")

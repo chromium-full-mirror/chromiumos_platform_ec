@@ -256,6 +256,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     _add_bool_arg(
         parser,
+        "hold_reset",
+        default=False,
+        help_text=(
+            "Keep the MCU held in reset after flashing instead of rebooting it"
+        ),
+    )
+    _add_bool_arg(
+        parser,
         "try_apshutdown",
         default=False,
         help_text=(

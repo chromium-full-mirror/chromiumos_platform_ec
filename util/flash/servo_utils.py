@@ -4,6 +4,7 @@
 
 """Servo communication wrapper utilities for EC flashing."""
 
+from collections.abc import Collection
 import json
 import logging
 import os
@@ -397,13 +398,21 @@ class ServoDriver:
                     error,
                 )
 
-    def restore_state(self) -> None:
-        """Restore all saved controls in LIFO order."""
+    def restore_state(self, skip_controls: Collection[str] = ()) -> None:
+        """Restores all saved controls in LIFO order.
+
+        Args:
+            skip_controls: Control names to omit from restoration (for example,
+                reset controls intentionally held when ``--hold_reset`` is set).
+        """
         self.release_pty()
         if not self._saved_state:
             return
         logger.info("Restoring servo settings...")
+        skip_set = frozenset(skip_controls)
         for control, val in self._saved_state:
+            if control in skip_set:
+                continue
             try:
                 self.set(control, val)
             except ServoError as err:

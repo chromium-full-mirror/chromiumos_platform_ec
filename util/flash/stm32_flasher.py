@@ -154,12 +154,27 @@ class Stm32UartFlasher(BaseEcFlasher):
             baud = self.args.baud or 115200
             self.servo.set(f"{uart_prefix}_baudrate", str(baud))
 
+    def _hold_mcu_reset(self) -> frozenset[str]:
+        """Asserts the target MCU reset control and returns controls to hold."""
+        if not self.servo:
+            return frozenset()
+        mcu = self._get_mcu_prefix()
+        if mcu in ("usbpd", "fpmcu"):
+            reset_ctrl = f"{mcu}_reset"
+            self.servo.set(reset_ctrl, "on")
+            # Skip cold_reset as well because fpmcu_reset aliases cold_reset on
+            # FPMCU dev boards (servo_fpmcu_dev_board_common_overlay.xml), and
+            # BaseEcFlasher.run() always saves cold_reset:off.
+            return frozenset({reset_ctrl, "cold_reset"})
+        return super()._hold_mcu_reset()
+
     def cleanup_dut(self) -> None:
         """Release BOOT0 and pulse MCU reset to exit bootloader mode."""
         if not self.servo:
             return
         self._set_boot0(False)
-        self._hard_reset()
+        if not self._hold_reset_active:
+            self._hard_reset()
 
     def execute_flash(self) -> None:
         """Read or write the STM32 flash using stm32mon."""
