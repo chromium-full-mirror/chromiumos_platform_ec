@@ -66,6 +66,7 @@ def deploy_remote(target_host: str, remote_image: Optional[str]) -> int:
         ) as tmp_file:
             tar_path = tmp_file.name
 
+        remote_tar: Optional[str] = None
         try:
             print(f"[*] Saving local ec-builder:latest image to {tar_path}...")
             with open(tar_path, "wb") as f_out:
@@ -93,6 +94,8 @@ def deploy_remote(target_host: str, remote_image: Optional[str]) -> int:
         finally:
             if os.path.exists(tar_path):
                 os.remove(tar_path)
+            if remote_tar is not None:
+                run_ssh_cmd(target_host, ["rm", "-f", remote_tar], check=False)
 
     print(f"[*] Configuring persistence on {target_host}...")
     local_setup_script = os.path.join(
@@ -108,11 +111,13 @@ def deploy_remote(target_host: str, remote_image: Optional[str]) -> int:
             f"{target_host}:{remote_setup_script}",
         ]
     )
+    setup_cmd = [remote_setup_script]
+    if remote_image:
+        setup_cmd.append(remote_image)
     try:
-        run_ssh_cmd(target_host, [remote_setup_script, remote_image])
+        run_ssh_cmd(target_host, setup_cmd)
     finally:
         run_ssh_cmd(target_host, ["rm", "-f", remote_setup_script], check=False)
-        run_ssh_cmd(target_host, ["rm", "-f", remote_tar], check=False)
 
     print(f"=== Deployment to {target_host} Complete! ===")
     return 0

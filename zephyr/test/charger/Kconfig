@@ -90,6 +90,9 @@ config LINK_TEST_SUITE_CHARGE
 config TEST_CHARGE_ACOKREF
 	bool "Test charge_acokref.c"
 
+config TEST_CHARGE_BQ257X0_MIN_INPUT_VOLTAGE
+	bool "Test bq25710.c minimum input voltage hook"
+
 config TEST_CHARGE_MANAGER
 	bool "Test charge_manager.c"
 

@@ -72,8 +72,31 @@ def locate_cros_checkout():
 
 
 def get_default_build_dir(ec_dir):
-    """Return the default Zephyr build directory for ec_dir."""
-    return pathlib.Path(ec_dir) / "build" / "zephyr"
+    """Return the default Zephyr build directory for ec_dir.
+
+    In CitC checkouts, returns /build/zephyr inside the cros_sdk chroot and
+    <xdg_state_home>/cros/cog/workspaces/<workspace_id>/out/build/zephyr
+    outside the chroot (matching cros_sdk's default CitC out directory).
+    Otherwise, returns <ec_dir>/build/zephyr.
+    """
+    ec_dir = pathlib.Path(ec_dir)
+    ec_path = ec_dir.resolve()
+    if ec_path.is_relative_to("/mnt/host/source"):
+        if os.getenv("CROS_COG_WORKSPACE_ID"):
+            return pathlib.Path("/build/zephyr")
+        return ec_dir / "build/zephyr"
+
+    for parent in (ec_path, *ec_path.parents):
+        id_file = parent / ".citc/workspace_id"
+        if id_file.is_file():
+            workspace_id = id_file.read_text(encoding="utf-8").strip()
+            state_home = os.getenv("XDG_STATE_HOME") or (
+                pathlib.Path.home() / ".local/state"
+            )
+            workspaces_dir = pathlib.Path(state_home) / "cros/cog/workspaces"
+            return workspaces_dir / workspace_id / "out/build/zephyr"
+
+    return ec_dir / "build/zephyr"
 
 
 def read_kconfig_file(path):

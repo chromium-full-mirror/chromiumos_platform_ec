@@ -14,6 +14,10 @@
 
 #include <ap_power/ap_power.h>
 
+/* Power LED is driven by PWM2 channel 0 on GPA2 */
+static const struct pwm_dt_spec power_led_pwm =
+	PWM_DT_SPEC_GET(DT_NODELABEL(pwm_power_led));
+
 static void power_led_update(void)
 {
 	bool lid_closed_in_suspend =
@@ -22,11 +26,12 @@ static void power_led_update(void)
 	if (lid_closed_in_suspend) {
 		/* Stop the policy engine and force the LED off */
 		led_auto_control(EC_LED_ID_POWER_LED, 0);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_led_blue), false);
+		pwm_set_pulse_dt(&power_led_pwm, 0);
 	} else {
 		led_auto_control(EC_LED_ID_POWER_LED, 1);
 	}
 }
+
 static void power_led_change(void)
 {
 	power_led_update();

@@ -7746,6 +7746,7 @@ static void cmd_locate_chip_help(const char *const cmd)
 		"  <type> is one of:\n"
 		"    0: CBI_EEPROM\n"
 		"    1: TCPCs\n"
+		"    2: PDCs\n"
 		"  <index> instance # of <type>\n",
 		cmd);
 }

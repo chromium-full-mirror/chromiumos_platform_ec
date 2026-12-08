@@ -56,6 +56,16 @@ int board_is_switchcap_power_good(void);
 int board_is_switchcap_power_reset(void);
 
 #if defined(CONFIG_PLATFORM_EC_PMIC_PASSTHRU_POWER_SIGNALS)
+/*
+ * chipset_in_state() mask for passing AC and lid status through to the PMIC:
+ * S5 through S0, but not G3, G3S5 or S5G3. !chipset_in_state(HARD_OFF) is not
+ * equivalent: chipset_in_state(HARD_OFF) returns 0 during POWER_G3S5 and
+ * POWER_S5G3, which lets an ACOK edge during set_system_power(1) assert CBLPWR
+ * before set_pmic_pwron(1) runs.
+ */
+#define CHIPSET_STATE_PMIC_PASSTHRU \
+	(CHIPSET_STATE_SOFT_OFF | CHIPSET_STATE_ANY_SUSPEND | CHIPSET_STATE_ON)
+
 void passthru_lid_open_to_pmic(void);
 void passthru_ac_on_to_pmic(void);
 void reset_all_passthru_pmic_signal(void);

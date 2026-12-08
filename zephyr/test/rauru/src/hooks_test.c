@@ -29,7 +29,6 @@
 void xhci_interrupt(enum gpio_signal signal);
 void board_hibernate_late(void);
 enum pd_dual_role_states pd_get_drp_state_in_s0(void);
-void update_bq25720_input_voltage(void);
 
 /* Test exports from hooks.c and sub_board.c */
 extern void rauru_common_init(void);
@@ -286,22 +285,6 @@ ZTEST(hooks_test, test_fan_low_rpm)
 	zassert_equal(fan_set_rpm_target_fake.call_count, 1);
 	zassert_equal(fan_set_rpm_target_fake.arg0_val, 0);
 	zassert_equal(fan_set_rpm_target_fake.arg1_val, 3000);
-}
-
-ZTEST(hooks_test, test_update_bq25720_input_voltage)
-{
-	int reg_val;
-
-	/* Write a non-zero value to input voltage register */
-	i2c_write16(I2C_PORT_POWER, 0x09, BQ25710_REG_INPUT_VOLTAGE, 0x1234);
-	i2c_read16(I2C_PORT_POWER, 0x09, BQ25710_REG_INPUT_VOLTAGE, &reg_val);
-	zassert_equal(reg_val, 0x1234);
-
-	update_bq25720_input_voltage();
-
-	/* Verify input voltage register was cleared to 0 */
-	i2c_read16(I2C_PORT_POWER, 0x09, BQ25710_REG_INPUT_VOLTAGE, &reg_val);
-	zassert_equal(reg_val, 0);
 }
 
 ZTEST_SUITE(hooks_test, rauru_predicate_post_main, NULL, test_hooks_reset,

@@ -253,6 +253,11 @@ tests:
     - CONFIG_HW_TEST_RTC_NPCX9=y
     extra_conf_files:
     - prj_hw_tests.conf
+  rwsig_info:
+    extra_configs:
+    - CONFIG_HW_TEST_RWSIG_INFO=y
+    extra_conf_files:
+    - prj_hw_tests.conf
   sbrk:
     extra_configs:
     - CONFIG_HW_TEST_SBRK=y

@@ -20,22 +20,28 @@
 			};
 		};
 
-		/* S0ix: breathing blue, 1s light / 1s off */
+		/* S0ix: breathing blue, 1.5s up / 1.5s down / 1.5s off */
 		chipset-state-s3 {
 			chipset-state = "POWER_S3";
 
 			power-led {
 				led-id = "EC_LED_ID_POWER_LED";
+				transition = "LED_TRANSITION_LINEAR";
 
-				/* 1s light */
+				/* 0% -> 100% */
 				color-0 {
 					led-color = <&power_led_blue>;
-					period-ms = <1000>;
+					period-ms = <1500>;
 				};
-				/* 1s off */
+				/* 100% -> 0% */
+				color-1 {
+					led-color = <&power_led_off>;
+					period-ms = <1500>;
+				};
+				/* off hold */
 				color-2 {
 					led-color = <&power_led_off>;
-					period-ms = <1000>;
+					period-ms = <1500>;
 				};
 			};
 		};

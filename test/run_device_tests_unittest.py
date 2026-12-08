@@ -599,6 +599,50 @@ class RunDeviceTestsTest(unittest.TestCase):
             ],
         )
 
+    def test_rwsig_info_registered_for_all_boards_and_variants(self) -> None:
+        renode = run_device_tests.Renode()
+
+        for board_name, board_config in run_device_tests.BOARD_CONFIGS.items():
+            rwsig_tests = {
+                test.config_name: test
+                for test in run_device_tests.AllTests.get_public_tests(
+                    renode, board_config
+                )
+                if test.test_name == "rwsig_info"
+            }
+            expected_configs = [
+                ("rwsig_info", None, None),
+                *[
+                    (
+                        f"rwsig_info_{variant_name}",
+                        variant_info.get("ro_image_path"),
+                        variant_info.get("build_board"),
+                    )
+                    for variant_name, variant_info in (
+                        board_config.variants.items()
+                    )
+                ],
+            ]
+
+            with self.subTest(board=board_name):
+                self.assertEqual(
+                    set(rwsig_tests), {name for name, _, _ in expected_configs}
+                )
+
+            for config_name, ro_image, build_board in expected_configs:
+                with self.subTest(board=board_name, config=config_name):
+                    test = rwsig_tests[config_name]
+                    self.assertEqual(
+                        test.imagetype_to_use, run_device_tests.ImageType.RW
+                    )
+                    self.assertTrue(test.skip_for_ec_legacy)
+                    self.assertFalse(test.skip_for_zephyr)
+                    self.assertEqual(test.ro_image, ro_image)
+                    self.assertEqual(test.build_board, build_board)
+                    self.assertFalse(
+                        renode.skip_test(test, board_config, zephyr=True)
+                    )
+
     def test_run_test_preserves_subsecond_remaining_timeout(self) -> None:
         self.clock.now = 100.0
         self._feed_boot()
@@ -1532,6 +1576,87 @@ class RunDeviceTestsTest(unittest.TestCase):
             any(
                 "RO boot failed after 'reboot ro'" in msg for msg in logs.output
             )
+        )
+
+    def _flash_renode(
+        self,
+        board_config: run_device_tests.BoardConfig,
+        test_config: run_device_tests.TestConfig,
+    ) -> tuple[bool, list[str], str | None]:
+        launched_cmds: list[list[str]] = []
+
+        def fake_popen(cmd: list[str], **_kwargs: object) -> _FakeProcess:
+            launched_cmds.append(cmd)
+            uart_path = Path(cmd[cmd.index("--uart") + 1])
+            uart_path.symlink_to("/dev/null")
+            return _FakeProcess()
+
+        self.enterContext(
+            mock.patch.object(
+                subprocess, "Popen", autospec=True, side_effect=fake_popen
+            )
+        )
+
+        with run_device_tests.Renode() as platform:
+            uart_pty = platform.get_console(board_config)
+            flashed = platform.flash(
+                board_config=board_config,
+                image_path="/tmp/panic_data.bin",
+                flasher=run_device_tests.JTRACE,
+                remote_ip="",
+                remote_port=0,
+                test_config=test_config,
+                zephyr=False,
+            )
+
+        self.assertEqual(len(launched_cmds), 1)
+        return flashed, launched_cmds[0], uart_pty
+
+    def test_renode_flash_uses_test_build_board_when_set(self) -> None:
+        flashed, cmd, uart_pty = self._flash_renode(
+            run_device_tests.DARTMONKEY_CONFIG,
+            run_device_tests.TestConfig(
+                test_name="panic_data",
+                build_board="nami_fp",
+            ),
+        )
+
+        self.assertTrue(flashed)
+        self.assertEqual(
+            cmd,
+            [
+                "./util/renode-ec-launch",
+                "--board",
+                "nami_fp",
+                "--uart",
+                uart_pty,
+                "--gdb-port",
+                "0",
+                "--ec",
+                "panic_data",
+            ],
+        )
+
+    def test_renode_flash_falls_back_to_board_config_name(self) -> None:
+        flashed, cmd, uart_pty = self._flash_renode(
+            run_device_tests.DARTMONKEY_CONFIG,
+            run_device_tests.TestConfig(test_name="panic_data"),
+        )
+
+        self.assertTrue(flashed)
+        self.assertEqual(
+            cmd,
+            [
+                "./util/renode-ec-launch",
+                "--board",
+                "dartmonkey",
+                "--uart",
+                uart_pty,
+                "--gdb-port",
+                "0",
+                "--ec",
+                "panic_data",
+            ],
         )
 
 

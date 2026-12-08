@@ -281,6 +281,19 @@ config HW_TEST_RTC_NPCX9
 	help
 	  The test verifies NPCX RTC functionality
 
+config HW_TEST_RWSIG_INFO
+	bool "RWSIG info test"
+	depends on ZTEST
+	depends on BOARD_FINGERPRINT
+	depends on PLATFORM_EC_RWSIG
+	depends on PLATFORM_EC_RWSIG_TYPE_RWSIG
+	depends on PLATFORM_EC_MAPPED_STORAGE
+	depends on EC_HOST_CMD
+	help
+	  The test verifies that the RO public key at KEY_RO is valid, matches
+	  the RW signature header, and is reported accurately by
+	  EC_CMD_RWSIG_INFO.
+
 config HW_TEST_SBRK
 	bool "SBRK test"
 	depends on ZTEST

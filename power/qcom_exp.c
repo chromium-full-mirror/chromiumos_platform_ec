@@ -340,7 +340,7 @@ void chipset_ap_rst_interrupt(enum gpio_signal signal)
 static void lid_event(void)
 {
 #ifdef CONFIG_PLATFORM_EC_PMIC_PASSTHRU_POWER_SIGNALS
-	if (!chipset_in_state(CHIPSET_STATE_HARD_OFF))
+	if (chipset_in_state(CHIPSET_STATE_PMIC_PASSTHRU))
 		passthru_lid_open_to_pmic();
 #endif
 	/* Power task only cares about lid-open events */
