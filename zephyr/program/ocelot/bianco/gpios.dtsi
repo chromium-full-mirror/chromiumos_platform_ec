@@ -29,9 +29,6 @@
 		gpio_vr_fw_prog: vr_fw_prog {
 			gpios = <&gpioa 7 (GPIO_OUTPUT)>;
 		};
-		gpio_en_pp5000_lb: en_pp5000_lb {
-			gpios = <&gpiog 3 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_HIGH)>;
-		};
 		gpio_pp5000_lb_pg_ec: pp5000_lb_pg_ec {
 			gpios = <&gpioa 6 (GPIO_INPUT)>;
 		};
