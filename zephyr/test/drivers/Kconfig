@@ -490,6 +490,11 @@ config LINK_TEST_SUITE_RT3645
 	help
 	  Verifies functionality of rt3645 IMVP driver
 
+config LINK_TEST_SUITE_RTQ3700
+	bool "Link and test rtq3700 tests"
+	help
+	  Verifies functionality of rtq3700 IMVP driver
+
 config LINK_TEST_SUITE_PCHG
 	bool "Link and test the pchg tests"
 	help

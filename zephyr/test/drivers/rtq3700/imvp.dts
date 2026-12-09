@@ -1,0 +1,36 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/*
+ * RTQ3700 enable signal, matching the coolum board configuration.
+ */
+&i2c0 {
+	rtq3700_emul: richtek-imvp@60 {
+		compatible = "richtek,rtq3700";
+		status = "okay";
+		reg = <0x60>;
+		enable-gpios = <&gpio0 27 GPIO_ACTIVE_HIGH>;
+		/*
+		 * Minimal NVM programming stream. Each entry is
+		 * [command, byte_count, data...] as exported by the Richtek
+		 * design tool.  uint8-array properties must use bytestring
+		 * syntax, as dtlib rejects cell assignments here.
+		 */
+		update-data = [
+			00 01 50		/* PAGE 0x50 */
+			21 01 5A		/* reg 0x21 = 0x5A */
+			22 02 34 12		/* reg 0x22 = 0x1234 */
+			30 04 03 11 22 33	/* block write, len 3 */
+			34 04 44 33 22 11	/* 32-bit register */
+			3A 05 01 02 03 04 05	/* raw 5-byte register */
+		];
+		update-crc = <0x03E0>;
+		/* Page 0 identity/version values from the approval sheet. */
+		mfr-revision = <0x3230>;
+		mfr-config-id = <0x00>;
+		mfr-project-code = <0x5A5A>;
+		fw-version = <0x0001>;
+	};
+};

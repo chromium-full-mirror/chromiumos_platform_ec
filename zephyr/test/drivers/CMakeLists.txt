@@ -130,6 +130,7 @@ add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_WRITE_PROTECTION_EXTERNAL write_pr
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_PCHG pchg)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_IT8XXX2 it8xxx2)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_RT3645 rt3645)
+add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_RTQ3700 rtq3700)
 
 get_target_property(TEST_SOURCES_NEW app SOURCES)
 

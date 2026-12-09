@@ -2413,6 +2413,15 @@ tests:
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./rt3645/imvp.dts
+  drivers.rtq3700:
+    extra_conf_files:
+    - prj.conf
+    - rtq3700/prj.conf
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_RTQ3700=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./rtq3700/imvp.dts
   drivers.pchg:
     tags:
     - common

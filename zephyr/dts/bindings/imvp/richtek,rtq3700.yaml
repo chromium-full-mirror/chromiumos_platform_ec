@@ -1,0 +1,60 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+description: Richtek RTQ3700FH IMVP9.3 controller
+
+include: i2c-device.yaml
+
+compatible: "richtek,rtq3700"
+
+properties:
+  enable-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Power supply control for RTQ3700 (zephyr standard GPIO format)
+  update-data:
+    type: uint8-array
+    required: true
+    description: |
+      Raw NVM programming stream exported from the Richtek design tool.
+      Each entry is encoded as [command, byte_count, data...] and replayed
+      verbatim over I2C, so both byte, word, 32-bit and block writes are
+      supported.
+  update-crc:
+    type: int
+    required: true
+    description: |
+      Expected MFR_NVM_CHECKSUM (low 10 bits) used to decide whether the
+      NVM still needs to be programmed and to validate the result.
+  mfr-revision:
+    type: int
+    required: true
+    description: |
+      Expected MFR_REVISION (0x9B, Page 0, 2-byte block read) from the
+      approval sheet. The NVM update aborts if the read-back value differs,
+      as required by step 4 of the RTQ3700 NVM Programming Guide.
+  mfr-config-id:
+    type: int
+    required: true
+    description: |
+      Expected MFR_CONFIG_ID (0x9E, Page 0, 1-byte block read) from the
+      approval sheet. The NVM update aborts if the read-back value differs
+      (step 4).
+  mfr-project-code:
+    type: int
+    required: true
+    description: |
+      Expected MFR_PROJECT_CODE (0x9F, Page 0, 2-byte block read) from the
+      approval sheet. It is verified before programming (step 4) and after
+      the NVM reload (step 14).
+  fw-version:
+    type: int
+    required: true
+    description: |
+      Expected FW version (0xEF, Page 0, Read Word) from the approval sheet.
+      The NVM update is skipped only when this value and MFR_NVM_CHECKSUM both
+      match (step 5); a lower target version than the programmed one is also
+      skipped to avoid a downgrade (step 5-1). It is verified again after the
+      NVM reload (step 14).
