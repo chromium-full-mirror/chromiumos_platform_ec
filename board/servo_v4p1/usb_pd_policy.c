@@ -245,7 +245,7 @@ static void dut_allow_charge(void)
 }
 DECLARE_DEFERRED(dut_allow_charge);
 
-static void board_manage_dut_port(void)
+static void board_manage_dut_port(bool pdo_changed)
 {
 	enum pd_dual_role_states allowed_role;
 	enum pd_dual_role_states current_role;
@@ -295,13 +295,19 @@ static void board_manage_dut_port(void)
 	 * Update PD contract to reflect new available CHG
 	 * voltage/current values.
 	 */
-	pd_update_contract(DUT);
+	if (pdo_changed)
+		pd_update_contract(DUT);
 }
 
 static void update_ports(void)
 {
 	int pdo_index, src_index, snk_index, i;
 	uint32_t pdo, max_ma, max_mv, unused;
+	uint32_t prev_pdo[ARRAY_SIZE(pd_src_voltages_mv)];
+	uint8_t prev_pdo_cnt = chg_pdo_cnt;
+	bool pdo_changed;
+
+	memcpy(prev_pdo, pd_src_chg_pdo, sizeof(prev_pdo));
 
 	/*
 	 * CHG Vbus has changed states, update PDO that reflects CHG port
@@ -390,8 +396,14 @@ static void update_ports(void)
 		}
 	}
 
+	/* Check whether the active CHG PDO count or entries changed */
+	pdo_changed = chg_pdo_cnt != prev_pdo_cnt ||
+		      (chg_pdo_cnt &&
+		       memcmp(prev_pdo, pd_src_chg_pdo,
+			      chg_pdo_cnt * sizeof(pd_src_chg_pdo[0])) != 0);
+
 	/* Call DUT port manager to update Rp and possible PD contract */
-	board_manage_dut_port();
+	board_manage_dut_port(pdo_changed);
 }
 
 int board_set_active_charge_port(int charge_port)
