@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "cros_cbi.h"
 #include "driver/retimer/bb_retimer_public.h"
+#include "gpio.h"
 #include "gpio/gpio_int.h"
 #include "hooks.h"
 #include "ppc/syv682x_public.h"
@@ -17,6 +18,8 @@
 #include "usbc_config.h"
 
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
 #include <zephyr/ztest.h>
 
@@ -244,6 +247,49 @@ ZTEST_USER(usb_config, test_hbr_rst_runtime_config_gpio)
 		      GPIO_SIGNAL(DT_NODELABEL(gpio_usb_c0_hbr_rst_l)));
 	zassert_equal(bb_controls[USBC_PORT_C1].retimer_rst_gpio,
 		      GPIO_SIGNAL(DT_NODELABEL(gpio_usb_c1_hbr_rst_l)));
+}
+
+ZTEST_USER(usb_config, test_usb_c1_frs_en_reset)
+{
+	const struct gpio_dt_spec *gpio_frs_en =
+		GPIO_DT_FROM_NODELABEL(gpio_usb_c1_frs_en);
+	const struct gpio_dt_spec *ioex_frs_en =
+		GPIO_DT_FROM_ALIAS(syv_usb_c1_frs_en);
+	gpio_flags_t flags;
+
+	cbi_get_board_version_fake.custom_fake = mock_cbi_get_board_version;
+	cros_cbi_get_fw_config_fake.custom_fake =
+		mock_cros_cbi_get_fw_config_mb_usb4;
+	hook_notify(HOOK_INIT);
+
+	/*
+	 * Verify gpio_usb_c1_frs_en (EC GPIO) and ioex_usb_c1_frs_en (NCT3807
+	 * IOEX) do not collide onto the same DTS node.
+	 */
+	zassert_false(gpio_frs_en->port == ioex_frs_en->port &&
+		      gpio_frs_en->pin == ioex_frs_en->pin);
+	zassert_ok(gpio_emul_flags_get(gpio_frs_en->port, gpio_frs_en->pin,
+				       &flags));
+	zassert_equal(flags & (GPIO_INPUT | GPIO_PULL_UP),
+		      (GPIO_INPUT | GPIO_PULL_UP));
+	zassert_ok(gpio_emul_flags_get(ioex_frs_en->port, ioex_frs_en->pin,
+				       &flags));
+	zassert_equal(flags & GPIO_OUTPUT, GPIO_OUTPUT);
+	zassert_equal(gpio_emul_output_get(ioex_frs_en->port, ioex_frs_en->pin),
+		      0);
+
+	/*
+	 * Simulate NCT3807 hardware reset clearing GPIO_DIR to input, followed
+	 * by gpio_reset_port() as performed in reset_nct38xx_port().
+	 */
+	zassert_ok(gpio_pin_configure(ioex_frs_en->port, ioex_frs_en->pin,
+				      GPIO_INPUT));
+	gpio_reset_port(ioex_frs_en->port);
+	zassert_ok(gpio_emul_flags_get(ioex_frs_en->port, ioex_frs_en->pin,
+				       &flags));
+	zassert_equal(flags & GPIO_OUTPUT, GPIO_OUTPUT);
+	zassert_equal(gpio_emul_output_get(ioex_frs_en->port, ioex_frs_en->pin),
+		      0);
 }
 
 ZTEST_SUITE(usb_config, NULL, NULL, usb_config_before, usb_config_after, NULL);
