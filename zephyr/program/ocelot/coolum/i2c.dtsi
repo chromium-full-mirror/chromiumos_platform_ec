@@ -79,10 +79,10 @@
 	pinctrl-names = "default";
 	status = "okay";
 
-	imvp_rt3645: richtek-imvp@20 {
-		compatible = "richtek,rt3645";
+	imvp_rtq3700: richtek-imvp@60 {
+		compatible = "richtek,rtq3700";
 		status = "okay";
-		reg = <0x20>;
+		reg = <0x60>;
 	};
 
 	charger: isl9238@9 {
