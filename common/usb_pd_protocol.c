@@ -3387,6 +3387,11 @@ void pd_task(void *u)
 				tcpm_set_rx_enable(port, 1);
 #endif /* CONFIG_USB_PD_TCPM_TCPCI  || CONFIG_USB_PD_TCPM_STUB */
 
+			pd[port].flags &= ~(PD_FLAGS_SNK_CAP_RECVD |
+					    PD_FLAGS_PARTNER_DR_POWER |
+					    PD_FLAGS_PARTNER_DR_DATA |
+					    PD_FLAGS_PARTNER_USB_COMM |
+					    PD_FLAGS_PARTNER_UNCONSTR);
 			pd[port].flags |= PD_FLAGS_CHECK_PR_ROLE |
 					  PD_FLAGS_CHECK_DR_ROLE;
 			set_state(port, PD_STATE_SRC_STARTUP);
