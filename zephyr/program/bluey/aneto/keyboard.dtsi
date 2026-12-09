@@ -84,62 +84,46 @@
 	debounce-down-ms = <20>;
 	debounce-up-ms = <20>;
 	actual-key-mask = <
-		0x08	/* C0 */
-		0xff	/* C1 */
-		0xff	/* C2 */
-		0xff	/* C3 */
-		0xff	/* C4 */
-		0xff	/* C5 */
-		0xff	/* C6 */
-		0xa4	/* C7 */
-		0xff	/* C8 */
-		0xf7	/* C9 */
-		0x55	/* C10 */
-		0xff	/* C11 */
-		0xff	/* C12 */
-		0x40	/* C13 */
-		0x0a	/* C14 */
-		0x40	/* C15 */
-		0xff	/* C16 */
-		0xff	/* C17 */
+		0x53  /* C0 */
+		0x67  /* C1 */
+		0x59  /* C2 */
+		0x2d  /* C3 */
+		0xfb  /* C4 */
+		0xad  /* C5 */
+		0xa5  /* C6 */
+		0xf9  /* C7 */
+		0xed  /* C8 */
+		0xdd  /* C9 */
+		0xe5  /* C10 */
+		0xe5  /* C11 */
+		0x4f  /* C12 */
+		0xe3  /* C13 */
+		0x8d  /* C14 */
+		0xb9  /* C15 */
+		0xbc  /* C16 */
+		0xc2  /* C17 */
 	>;
 
 	boot-keys {
 		compatible = "cros-ec,boot-keys";
-		down-arrow-rc = <KBD_RC(6, 11)>;
+		down-arrow-rc = <KBD_RC(5, 16)>;
 		esc-rc = <KBD_RC(1, 1)>;
-		left-shift-rc = <KBD_RC(5, 7)>;
+		left-shift-rc = <KBD_RC(1, 0)>;
 		refresh-rc = <KBD_RC(3, 2)>;
 	};
 
 	runtime-keys {
 		compatible = "cros-ec,runtime-keys";
-		left-alt-rc = <KBD_RC(6, 13)>;
+		left-alt-rc = <KBD_RC(6, 2)>;
 		right-alt-rc = <KBD_RC(0, 10)>;
-		h-rc = <KBD_RC(1, 6)>;
-		r-rc = <KBD_RC(7, 9)>;
-		vol-up-rc = <KBD_RC(3, 5)>;
+		h-rc = <KBD_RC(5, 11)>;
+		r-rc = <KBD_RC(7, 6)>;
+		vol-up-rc = <KBD_RC(6, 1)>;
 	};
 };
 
 &vivaldi_kbd {
-	vivaldi-keys = <
-		KBD_RC(0, 2)    /* T1 */
-		KBD_RC(3, 2)    /* T2 */
-		KBD_RC(2, 2)    /* T3 */
-		KBD_RC(1, 2)    /* T4 */
-		KBD_RC(4, 4)    /* T5 */
-		KBD_RC(2, 4)    /* T6 */
-		KBD_RC(1, 4)    /* T7 */
-		KBD_RC(2, 11)   /* T8 */
-		KBD_RC(1, 9)    /* T9 */
-		KBD_RC(0, 4)    /* T10 */
-		KBD_RC(0, 1)    /* T11 */
-		KBD_RC(1, 5)    /* T12 */
-		KBD_RC(3, 5)    /* T13 */
-		KBD_RC(0, 11)   /* T14 */
-		KBD_RC(0, 12)   /* T15 */
-	>;
+	vivaldi-keys = <VIVALDI_KEYS_HORUS_T15>;
 
 	kbd_config_0: kbd-config-0{
 		vivaldi-codes = <
