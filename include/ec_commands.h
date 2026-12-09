@@ -6763,6 +6763,12 @@ struct ec_response_pd_chip_info_v1 {
  */
 #define USB_PD_CHIP_INFO_FWUP_FLAG_NO_UPDATE BIT(0)
 
+/** If set, the most significant byte (MSB) of fw_version_number /
+ *  fw_version_string contains a firmware series byte (currently only used by
+ *  TI PDCs). This is necessary because 0x00 may be a valid value.
+ */
+#define USB_PD_CHIP_INFO_FWUP_FLAG_HAS_FW_SERIES_BYTE BIT(1)
+
 /** Maximum length of a project name embedded in a PDC FW image. This length
  *  does NOT include a NUL-terminator.
  */
