@@ -1105,6 +1105,10 @@ class AllTests:
                 ],
                 skip_for_zephyr=True,
             ),
+            TestConfig(
+                test_name="rwsig_info",
+                skip_for_ec_legacy=True,
+            ),
             TestConfig(test_name="sbrk", imagetype_to_use=ImageType.RO),
             TestConfig(test_name="sha256"),
             TestConfig(test_name="sha256_unrolled"),
@@ -1241,6 +1245,18 @@ class AllTests:
                 TestConfig(
                     config_name=f"fp_buffer_clear_{variant_name}",
                     test_name="fp_buffer_clear",
+                    ro_image=variant_info.get("ro_image_path"),
+                    build_board=variant_info.get("build_board"),
+                )
+            )
+
+        # Run rwsig_info test for all boards and RO versions.
+        for variant_name, variant_info in board_config.variants.items():
+            tests.append(
+                TestConfig(
+                    config_name=f"rwsig_info_{variant_name}",
+                    test_name="rwsig_info",
+                    skip_for_ec_legacy=True,
                     ro_image=variant_info.get("ro_image_path"),
                     build_board=variant_info.get("build_board"),
                 )
