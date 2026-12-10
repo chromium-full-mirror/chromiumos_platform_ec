@@ -3,10 +3,12 @@
  * found in the LICENSE file.
  */
 
+#include "benchmark.h"
 #include "crypto/cleanse_wrapper.h"
 #include "crypto/elliptic_curve_key.h"
 #include "openssl/bn.h"
 #include "openssl/ec.h"
+#include "openssl/ecdh.h"
 #include "openssl/mem.h"
 #include "openssl/obj_mac.h"
 #include "openssl/rand.h"
@@ -247,4 +249,65 @@ ZTEST(boringssl_crypto, test_getentropy)
 	} else {
 		zassert_true(buf1 != buf2);
 	}
+}
+
+ZTEST(boringssl_crypto, test_rand_speed)
+{
+	Benchmark benchmark({ .num_iterations = 100 });
+	std::array<uint8_t, 32> buf{};
+	auto run_rand = [&buf]() {
+		zassert_equal(RAND_bytes(buf.data(), buf.size()), 1);
+	};
+
+	/* Warmup before benchmarking. */
+	run_rand();
+
+	auto result = benchmark.run("RAND_bytes", run_rand);
+	zassert_true(result.has_value());
+
+	benchmark.print_results();
+}
+
+ZTEST(boringssl_crypto, test_ecc_keygen_speed)
+{
+	Benchmark benchmark({ .num_iterations = 50 });
+	auto run_keygen = []() {
+		bssl::UniquePtr<EC_KEY> key = generate_elliptic_curve_key();
+		zassert_not_null(key.get());
+	};
+
+	/* Warmup before benchmarking. */
+	run_keygen();
+
+	auto result = benchmark.run("generate_elliptic_curve_key", run_keygen);
+	zassert_true(result.has_value());
+
+	benchmark.print_results();
+}
+
+ZTEST(boringssl_crypto, test_ecdh_speed)
+{
+	Benchmark benchmark({ .num_iterations = 50 });
+
+	bssl::UniquePtr<EC_KEY> local_key = generate_elliptic_curve_key();
+	zassert_not_null(local_key.get());
+	bssl::UniquePtr<EC_KEY> peer_key = generate_elliptic_curve_key();
+	zassert_not_null(peer_key.get());
+	const EC_POINT *peer_pub = EC_KEY_get0_public_key(peer_key.get());
+	zassert_not_null(peer_pub);
+
+	std::array<uint8_t, 32> secret{};
+	auto run_ecdh = [&]() {
+		int ret = ECDH_compute_key(secret.data(), secret.size(),
+					   peer_pub, local_key.get(), nullptr);
+		zassert_equal(ret, static_cast<int>(secret.size()));
+	};
+
+	/* Warmup before benchmarking. */
+	run_ecdh();
+
+	auto result = benchmark.run("ECDH_compute_key", run_ecdh);
+	zassert_true(result.has_value());
+
+	benchmark.print_results();
 }
