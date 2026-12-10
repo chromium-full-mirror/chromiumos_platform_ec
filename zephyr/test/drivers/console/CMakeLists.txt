@@ -5,4 +5,5 @@
 target_sources(app
   PRIVATE
     src/shell.c
+    ${PLATFORM_EC}/zephyr/shim/core/cortex-m/irq_command.c
 )

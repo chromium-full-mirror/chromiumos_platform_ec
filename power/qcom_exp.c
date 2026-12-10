@@ -154,9 +154,9 @@ BUILD_ASSERT(ARRAY_SIZE(power_signal_list) == POWER_SIGNAL_COUNT);
 
 /*
  * The timeout of waiting for PMIC to assert AP_RST_L during warm reset.
- * Observed that the worst case is ~1.1s. Pick a safe value.
+ * Observed up to ~2.1s during two-pass warm reset. Pick a safe value.
  */
-#define PMIC_WARM_RESET_AP_RST_TIMEOUT (1500 * MSEC)
+#define PMIC_WARM_RESET_AP_RST_TIMEOUT (3000 * MSEC)
 
 /*
  * Duration to disable the AC_PRESENT interrupt to ignore the
@@ -340,7 +340,7 @@ void chipset_ap_rst_interrupt(enum gpio_signal signal)
 static void lid_event(void)
 {
 #ifdef CONFIG_PLATFORM_EC_PMIC_PASSTHRU_POWER_SIGNALS
-	if (!chipset_in_state(CHIPSET_STATE_HARD_OFF))
+	if (chipset_in_state(CHIPSET_STATE_PMIC_PASSTHRU))
 		passthru_lid_open_to_pmic();
 #endif
 	/* Power task only cares about lid-open events */
@@ -1489,29 +1489,6 @@ test_mockable enum power_state power_handle_state(enum power_state state)
 	return state;
 }
 
-/*****************************************************************************/
-/* Console debug command */
-
-static const char *power_req_name[POWER_REQ_COUNT] = {
-	"none",
-	"off",
-	"on",
-};
-
-/* Power states that we can report */
-enum power_state_t {
-	PSTATE_UNKNOWN,
-	PSTATE_OFF,
-	PSTATE_ON,
-	PSTATE_COUNT,
-};
-
-static const char *const state_name[] = {
-	"unknown",
-	"off",
-	"on",
-};
-
 #ifdef CONFIG_HOSTCMD_AP_RESET_SCHEDULED
 static void ap_reset_deferred(void)
 {
@@ -1544,31 +1521,3 @@ host_command_apreset_scheduled(struct host_cmd_handler_args *args)
 DECLARE_HOST_COMMAND(EC_CMD_AP_RESET_SCHEDULED, host_command_apreset_scheduled,
 		     EC_VER_MASK(0));
 #endif
-
-test_mockable_static int command_power(int argc, const char **argv)
-{
-	int v;
-
-	if (argc < 2) {
-		enum power_state_t state;
-
-		state = PSTATE_UNKNOWN;
-		if (chipset_in_state(CHIPSET_STATE_ANY_OFF))
-			state = PSTATE_OFF;
-		if (chipset_in_state(CHIPSET_STATE_ON))
-			state = PSTATE_ON;
-		ccprintf("%s\n", state_name[state]);
-
-		return EC_SUCCESS;
-	}
-
-	if (!parse_bool(argv[1], &v))
-		return EC_ERROR_PARAM1;
-
-	power_request = v ? POWER_REQ_ON : POWER_REQ_OFF;
-	ccprintf("Requesting power %s\n", power_req_name[power_request]);
-	task_wake(TASK_ID_CHIPSET);
-
-	return EC_SUCCESS;
-}
-DECLARE_CONSOLE_COMMAND(power, command_power, "on/off", "Turn AP power on/off");

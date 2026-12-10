@@ -205,19 +205,22 @@ ZTEST_F(cros_hostcmd_transport, test_ring_buf_overflow)
 {
 	uint8_t pkt[200] = {};
 	int successful_writes = 0;
+	bool overflowed = false;
 
-	for (int i = 0; i < 30; i++) {
+	for (int i = 0; i < 60; i++) {
 		pkt[0] = static_cast<uint8_t>(i);
 		pw::Status status = fixture->transport.Write(0, pkt, false);
 		if (status.ok()) {
 			successful_writes++;
 		} else {
 			zassert_equal(status, pw::Status::ResourceExhausted());
+			overflowed = true;
 			break;
 		}
 	}
 
 	zassert_true(successful_writes > 0);
+	zassert_true(overflowed);
 
 	/* Verify queued data can be drained correctly */
 	uint8_t out_buf[512] = {};
@@ -269,6 +272,21 @@ ZTEST_F(cros_hostcmd_transport, test_host_command_bt_command)
 	zassert_equal(fixture->last_inbound_cmd[1], 0x0c);
 	zassert_equal(fixture->last_inbound_cmd[2], 0x00);
 
+	/* Largest H:4 command: 255 parameter bytes (1 + 3 + 255 = 259) */
+	req.size = 1 + 3 + 255;
+	req.data[0] = 0x01;
+	req.data[1] = 0x37;
+	req.data[2] = 0x20;
+	req.data[3] = 0xff;
+	for (size_t i = 4; i < req.size; i++) {
+		req.data[i] = static_cast<uint8_t>(i);
+	}
+	args = BUILD_HOST_COMMAND_PARAMS(EC_CMD_BT_COMMAND, 0, req);
+	zassert_equal(host_command_process(&args), EC_RES_SUCCESS);
+
+	zassert_equal(fixture->last_inbound_cmd.size(), req.size);
+	zassert_mem_equal(fixture->last_inbound_cmd.data(), req.data, req.size);
+
 	/* Error from inbound handler */
 	fixture->inbound_status = pw::Status::Internal();
 	args = BUILD_HOST_COMMAND_PARAMS(EC_CMD_BT_COMMAND, 0, req);
@@ -282,8 +300,10 @@ ZTEST_F(cros_hostcmd_transport, test_host_command_bt_read_event)
 	struct host_cmd_handler_args args =
 		BUILD_HOST_COMMAND_RESPONSE(EC_CMD_BT_READ_EVENT, 0, rsp);
 
-	/* Empty ring buffer returns EC_RES_UNAVAILABLE */
-	zassert_equal(host_command_process(&args), EC_RES_UNAVAILABLE);
+	/* Empty ring buffer returns EC_RES_SUCCESS with num_events = 0 */
+	zassert_equal(host_command_process(&args), EC_RES_SUCCESS);
+	zassert_equal(rsp.num_events, 0);
+	zassert_equal(args.response_size, sizeof(rsp.num_events));
 
 	/* Write an event */
 	uint8_t evt[] = { 0x04, 0x0e, 0x04, 0x01, 0x03, 0x0c, 0x00 };
@@ -297,6 +317,26 @@ ZTEST_F(cros_hostcmd_transport, test_host_command_bt_read_event)
 	zassert_equal(args.response_size,
 		      sizeof(rsp.num_events) + 1 + sizeof(evt));
 
-	/* Second read returns UNAVAILABLE because buffer was drained */
-	zassert_equal(host_command_process(&args), EC_RES_UNAVAILABLE);
+	/* Second read returns num_events = 0 because buffer was drained */
+	zassert_equal(host_command_process(&args), EC_RES_SUCCESS);
+	zassert_equal(rsp.num_events, 0);
+	zassert_equal(args.response_size, sizeof(rsp.num_events));
+
+	/* Max-size 255-byte H:4 event fits in a single response (1 + 255 =
+	 * 256) */
+	uint8_t max_evt[255];
+	for (size_t i = 0; i < sizeof(max_evt); i++) {
+		max_evt[i] = static_cast<uint8_t>(i);
+	}
+	zassert_equal(fixture->transport.Write(0, max_evt, false),
+		      pw::OkStatus());
+
+	memset(&rsp, 0, sizeof(rsp));
+	args = BUILD_HOST_COMMAND_RESPONSE(EC_CMD_BT_READ_EVENT, 0, rsp);
+	zassert_equal(host_command_process(&args), EC_RES_SUCCESS);
+	zassert_equal(rsp.num_events, 1);
+	zassert_equal(rsp.events[0], sizeof(max_evt));
+	zassert_mem_equal(&rsp.events[1], max_evt, sizeof(max_evt));
+	zassert_equal(args.response_size,
+		      sizeof(rsp.num_events) + 1 + sizeof(max_evt));
 }

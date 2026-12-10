@@ -64,29 +64,43 @@ __overridable void board_enable_packet_mode(bool enable)
 	gpio_set_level(GPIO_PACKET_MODE_EN, enable ? 1 : 0);
 }
 
-static enum cr50_comm_err send_to_cr50(const uint8_t *data, size_t size)
+static enum cr50_comm_err enter_packet_mode(void)
 {
-	timestamp_t until;
-	int i, timeout = 0;
-	uint32_t lock_key;
-	struct cr50_comm_response res = {};
-
-	/* This will wake up (if it's sleeping) and interrupt Cr50. */
-	board_enable_packet_mode(true);
-
-	uart_flush_output();
-	uart_clear_input();
-
 	if (uart_shell_stop()) {
 		/* Failed to stop the shell. */
 		/* LCOV_EXCL_START - At least on posix systems, uart_shell_stop
 		 * will never fail, it will crash the binary or hang forever on
 		 * error.
 		 */
-		board_enable_packet_mode(false);
 		return CR50_COMM_ERR_UNKNOWN;
 		/* LCOV_EXCL_STOP */
 	}
+
+	/* This will wake up (if it's sleeping) and interrupt Cr50. */
+	board_enable_packet_mode(true);
+
+	return CR50_COMM_SUCCESS;
+}
+
+static void exit_packet_mode(void)
+{
+	/* Exit packet mode */
+	board_enable_packet_mode(false);
+
+	uart_shell_start();
+}
+
+static enum cr50_comm_err send_to_cr50(const uint8_t *data, size_t size)
+{
+	timestamp_t until;
+	int i, timeout = 0;
+	uint32_t lock_key;
+	struct cr50_comm_response res = {};
+	enum cr50_comm_err rv;
+
+	rv = enter_packet_mode();
+	if (rv != CR50_COMM_SUCCESS)
+		return rv; /* LCOV_EXCL_LINE */
 
 	/*
 	 * Send packet. No traffic control, assuming Cr50 consumes stream much
@@ -97,6 +111,7 @@ static enum cr50_comm_err send_to_cr50(const uint8_t *data, size_t size)
 	 * buffer in one piece.
 	 */
 	lock_key = irq_lock();
+	uart_clear_input();
 	uart_put_raw(data, size);
 	irq_unlock(lock_key);
 
@@ -117,10 +132,7 @@ static enum cr50_comm_err send_to_cr50(const uint8_t *data, size_t size)
 		}
 	}
 
-	uart_shell_start();
-
-	/* Exit packet mode */
-	board_enable_packet_mode(false);
+	exit_packet_mode();
 
 	CPRINTS("Received 0x%04x", res.error);
 
@@ -174,11 +186,13 @@ static enum cr50_comm_err verify_hash(void)
 	const uint8_t *hash;
 	int rv;
 
-	/* Wake up Cr50 beforehand in case it's asleep. */
-	board_enable_packet_mode(true);
 	CPRINTS("Ping Cr50");
+	/* Wake up Cr50 beforehand in case it's asleep. */
+	rv = enter_packet_mode();
+	if (rv != CR50_COMM_SUCCESS)
+		return rv; /* LCOV_EXCL_LINE */
 	k_msleep(1);
-	board_enable_packet_mode(false);
+	exit_packet_mode();
 
 	rv = vboot_get_rw_hash(&hash);
 	if (rv)

@@ -8,6 +8,8 @@
 #include "console.h"
 #include "drivers/pdc.h"
 #include "drivers/ucsi_v3.h"
+#include "drivers/usbc/pdc_rts54xx.h"
+#include "emul/emul_common_i2c.h"
 #include "emul/emul_pdc.h"
 #include "emul/emul_realtek_rts54xx_public.h"
 #include "i2c.h"
@@ -20,6 +22,8 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/emul.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
@@ -254,6 +258,88 @@ ZTEST_USER(rts54xx, test_irq)
 	zassert_true(TEST_WAIT_FOR((port_interrupt(EMUL_PORT) &&
 				    port_interrupt(EMUL2_PORT)),
 				   IRQ_TEST_TIMEOUT_MS));
+}
+
+struct stuck_ara_ctx {
+	atomic_t read_count;
+	atomic_t deassert_after_reads;
+};
+
+static struct stuck_ara_ctx stuck_ara_ctx;
+
+static int stuck_ara_read_cb(const struct emul *target, int reg, uint8_t *val,
+			     int bytes, void *data)
+{
+	struct stuck_ara_ctx *ctx = data;
+	const struct i2c_dt_spec i2c_spec = I2C_DT_SPEC_GET(RTS5453P_NODE);
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(RTS5453P_NODE, irq_gpios);
+	atomic_val_t count;
+
+	ARG_UNUSED(target);
+	ARG_UNUSED(reg);
+	ARG_UNUSED(bytes);
+
+	count = atomic_inc(&ctx->read_count) + 1;
+	*val = i2c_spec.addr << 1;
+	if (count == atomic_get(&ctx->deassert_after_reads)) {
+		gpio_emul_input_set(irq_gpio.port, irq_gpio.pin, 1);
+	}
+	return 0;
+}
+
+ZTEST_USER(rts54xx, test_handle_irqs_limit)
+{
+	const int kInitialYieldSleepMs = 5;
+	const int kInitialBoundedReads = 2 * RTS54XX_MAX_IRQ_LOOP_COUNT;
+	const struct emul *ara_emul = EMUL_DT_GET(DT_NODELABEL(smbus_ara_emul));
+	struct i2c_common_emul_data *ara_common = ara_emul->data;
+	const struct gpio_dt_spec irq_gpio =
+		GPIO_DT_SPEC_GET(RTS5453P_NODE, irq_gpios);
+
+	atomic_set(&stuck_ara_ctx.read_count, 0);
+	atomic_set(&stuck_ara_ctx.deassert_after_reads, 0);
+	i2c_common_emul_set_read_func(ara_common, stuck_ara_read_cb,
+				      &stuck_ara_ctx);
+
+	/*
+	 * Pulse IRQ directly with deassert_after_reads = 0 so the active-low
+	 * GPIO stays asserted indefinitely. Pass 1 yields after 10 reads to
+	 * pdc_power_mgmt (which queues GET_CONNECTOR_STATUS), Pass 2 yields
+	 * after 10 reads into ST_WRITE, and irq_pending_for_idle re-polls once
+	 * the driver returns to ST_IDLE.
+	 */
+	gpio_emul_input_set(irq_gpio.port, irq_gpio.pin, 1);
+	gpio_emul_input_set(irq_gpio.port, irq_gpio.pin, 0);
+	k_msleep(kInitialYieldSleepMs);
+	zassert_equal(atomic_get(&stuck_ara_ctx.read_count),
+		      kInitialBoundedReads,
+		      "handle_irqs read ARA %ld times before yielding",
+		      atomic_get(&stuck_ara_ctx.read_count));
+
+	atomic_set(&stuck_ara_ctx.deassert_after_reads,
+		   kInitialBoundedReads + 1);
+	zassert_true(TEST_WAIT_FOR(atomic_get(&stuck_ara_ctx.read_count) ==
+					   kInitialBoundedReads + 1,
+				   IRQ_TEST_TIMEOUT_MS));
+
+	/*
+	 * Verify handle_irqs() stops early as soon as the IRQ GPIO deasserts
+	 * before reaching RTS54XX_MAX_IRQ_LOOP_COUNT.
+	 */
+	zassert_ok(emul_pdc_idle_wait(emul));
+	atomic_set(&stuck_ara_ctx.read_count, 0);
+	atomic_set(&stuck_ara_ctx.deassert_after_reads,
+		   RTS54XX_MAX_IRQ_LOOP_COUNT - 1);
+	gpio_emul_input_set(irq_gpio.port, irq_gpio.pin, 1);
+	gpio_emul_input_set(irq_gpio.port, irq_gpio.pin, 0);
+	zassert_true(TEST_WAIT_FOR(atomic_get(&stuck_ara_ctx.read_count) ==
+					   RTS54XX_MAX_IRQ_LOOP_COUNT - 1,
+				   IRQ_TEST_TIMEOUT_MS));
+
+	/* Restore normal ARA read handler. No emulator ARAs were queued. */
+	i2c_common_emul_set_read_func(ara_common, NULL, NULL);
+	zassert_ok(emul_pdc_idle_wait(emul));
 }
 
 ZTEST_USER(rts54xx, test_emul_vdo_set_bounds)
@@ -629,4 +715,96 @@ ZTEST_USER(rts54xx, test_dfp_and_ufp_vdo_ack_programming)
 
 	dfp.raw_value = dfp_vdo_raw;
 	zassert_equal(dfp.usb4_cap, 0, "DFP VDO USB4 cap for dev2 should be 0");
+}
+
+/* Poll interval/timeout when waiting for the driver to enter ST_DISABLE. */
+#define ST_DISABLE_POLL_MS 100
+#define ST_DISABLE_POLL_TIMEOUT_US (10 * USEC_PER_SEC)
+
+ZTEST_USER(rts54xx, test_st_disable_on_i2c_failure)
+{
+	union error_status_t es;
+
+	/* Port starts initialized. */
+	zassert_equal(PDC_DRIVER_INIT_STATE_SUCCESS, pdc_is_init_done(dev));
+
+	/* Fail all I2C writes so that every init attempt fails in ST_WRITE.
+	 * The driver exhausts its error-recovery retries and enters
+	 * ST_DISABLE.
+	 */
+	i2c_common_emul_set_write_fail_reg(
+		rts5453p_emul_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_FAIL_ALL_REG);
+
+	/* Trigger a PDC reset which restarts init. With I2C failing, the
+	 * port cycles through error recovery until it enters ST_DISABLE.
+	 */
+	zassert_ok(pdc_reset(dev));
+
+	/* A port in ST_DISABLE reports its cached error status synchronously
+	 * with port_disabled set. In every other state pdc_get_error_status()
+	 * returns -EBUSY, making this a race-free indicator.
+	 */
+	zassert_true(WAIT_FOR((memset(&es, 0, sizeof(es)),
+			       pdc_get_error_status(dev, &es) == 0 &&
+				       es.port_disabled),
+			      ST_DISABLE_POLL_TIMEOUT_US,
+			      k_sleep(K_MSEC(ST_DISABLE_POLL_MS))),
+		     "PDC did not enter ST_DISABLE");
+
+	/* The port is permanently disabled. pdc_is_init_done() reports
+	 * FAILED so the upper layer stops polling GET_CONNECTOR_STATUS on
+	 * this dead port.
+	 */
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+
+	/* Clear the I2C failure injection and recover via pdc_reset(), which
+	 * restarts init from ST_DISABLE.
+	 */
+	i2c_common_emul_set_write_fail_reg(
+		rts5453p_emul_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_NO_FAIL_REG);
+	zassert_ok(pdc_reset(dev));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_equal(PDC_DRIVER_INIT_STATE_SUCCESS, pdc_is_init_done(dev));
+}
+
+#define RTK_FWVER(major, minor, patch)        \
+	((((uint32_t)(major) & 0xFF) << 16) | \
+	 (((uint32_t)(minor) & 0xFF) << 8) | ((uint32_t)(patch) & 0xFF))
+
+ZTEST_USER(rts54xx, test_fw_series)
+{
+	const struct {
+		uint32_t fw_version;
+		enum pdc_fw_series_t expected;
+	} cases[] = {
+		{ RTK_FWVER(0, 1, 2), PDC_FW_SERIES_RTK_BRINGUP },
+		{ RTK_FWVER(1, 2, 3), PDC_FW_SERIES_RTK_TEST },
+		{ RTK_FWVER(2, 3, 4), PDC_FW_SERIES_RTK_BRINGUP },
+		{ RTK_FWVER(3, 4, 5), PDC_FW_SERIES_INVALID },
+		{ RTK_FWVER(15, 0, 0), PDC_FW_SERIES_INVALID },
+		{ RTK_FWVER(16, 0, 0), PDC_FW_SERIES_RTK_RELEASE },
+		{ RTK_FWVER(255, 1, 2), PDC_FW_SERIES_RTK_RELEASE },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct pdc_info_t info_in = {
+			.fw_version = cases[i].fw_version,
+		};
+		struct pdc_info_t info_out = { 0 };
+
+		zassert_ok(emul_pdc_set_info(emul, &info_in));
+		zassert_ok(pdc_get_info(dev, &info_out, true));
+		zassert_ok(emul_pdc_idle_wait(emul));
+
+		zassert_equal(
+			info_out.fw_version, cases[i].fw_version,
+			"FW version mismatch: got 0x%08x, expected 0x%08x",
+			info_out.fw_version, cases[i].fw_version);
+		zassert_equal(info_out.fw_series, cases[i].expected,
+			      "FW version 0x%08x: got series %d, expected %d",
+			      cases[i].fw_version, info_out.fw_series,
+			      cases[i].expected);
+	}
 }

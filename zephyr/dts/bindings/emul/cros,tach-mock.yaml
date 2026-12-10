@@ -4,7 +4,7 @@
 
 description: A generic tachometer mock
 compatible: "cros,tach-mock"
-include: [base.yaml]
+include: [sensor-device.yaml]
 properties:
   reg:
     required: true

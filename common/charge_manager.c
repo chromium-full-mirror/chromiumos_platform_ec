@@ -30,6 +30,7 @@
 #include "zephyr/include/usbc/pdc_dpm.h"
 #include "zephyr/include/usbc/pdc_power_mgmt.h"
 
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 
 #ifdef HAS_MOCK_CHARGE_MANAGER
@@ -145,14 +146,25 @@ void charge_manager_dump_mutex_history()
 		k_mutex_unlock(m);                               \
 		MUTEX_HISTORY_LOG(&mutex_event_rb, m, UNLOCKED); \
 	}
+#define CM_MUTEX_TRY_LOCK(m)                                           \
+	({                                                             \
+		MUTEX_HISTORY_LOG(&mutex_event_rb, m, LOCKING);        \
+		int _cm_ret = k_mutex_lock(m, K_NO_WAIT);              \
+		if (_cm_ret == 0)                                      \
+			MUTEX_HISTORY_LOG(&mutex_event_rb, m, LOCKED); \
+		_cm_ret;                                               \
+	})
 #else
 #define CM_MUTEX_LOCK(m) k_mutex_lock(m, K_FOREVER)
 #define CM_MUTEX_UNLOCK(m) k_mutex_unlock(m)
+#define CM_MUTEX_TRY_LOCK(m) k_mutex_lock(m, K_NO_WAIT)
 #endif /* CM_MUTEX_DEBUG */
 
-/* Store current state of port enable / charge current. */
-/* During charge_manager_refresh, the following data is considered stale. Make
- * sure any read/writes are protected with cm_refresh mutex */
+/*
+ * Store current state of port enable / charge current. Writes and consistent
+ * multi-field reads are serialized by the cm_refresh lock; lock-free readers
+ * snapshot charge_port and charge_supplier and tolerate transient staleness.
+ */
 test_export_static int charge_port = CHARGE_PORT_NONE;
 static int charge_current = CHARGE_CURRENT_UNINITIALIZED;
 static int charge_current_uncapped = CHARGE_CURRENT_UNINITIALIZED;
@@ -231,6 +243,11 @@ static int is_valid_port(int port)
 	    port < CONFIG_USB_PD_PORT_MAX_COUNT)
 		return 0;
 	return 1;
+}
+
+static bool is_valid_supplier(int supplier)
+{
+	return supplier >= 0 && supplier < CHARGE_SUPPLIER_COUNT;
 }
 
 static bool is_valid_override_port(int port)
@@ -517,7 +534,7 @@ int charge_manager_get_vbus_voltage(int port)
 }
 
 #ifdef CONFIG_CMD_VBUS
-static int command_vbus(int argc, const char **argv)
+static int command_vbus(const struct shell *sh, size_t argc, const char **argv)
 {
 	/* port = -1 to print all the ports */
 	int port = -1;
@@ -526,24 +543,27 @@ static int command_vbus(int argc, const char **argv)
 	if (argc == 2)
 		port = atoi(argv[1]);
 
-	ccprintf("       VBUS     VSYS\n");
+	shell_print(sh, "       VBUS     VSYS");
 	for (int i = 0; i < CHARGE_PORT_COUNT; i++) {
 		if (port < 0 || i == port) {
 			vbus = charge_manager_get_vbus_voltage(i);
 			if (charger_get_vsys_voltage(i, &vsys))
 				vsys = -1;
-			ccprintf("  P%d %6dmV ", i, vbus);
 			if (vsys >= 0)
-				ccprintf("%6dmV\n", vsys);
+				shell_print(sh, "  P%d %6dmV %6dmV", i, vbus,
+					    vsys);
 			else
-				ccprintf("(unknown)\n");
+				shell_print(sh, "  P%d %6dmV (unknown)", i,
+					    vbus);
 		}
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(vbus, command_vbus, "[port]",
-			"Print VBUS & VSYS of the given port");
+SHELL_CMD_ARG_REGISTER(vbus, NULL,
+		       SHELL_HELP("Print VBUS & VSYS of the given port",
+				  "[port]"),
+		       command_vbus, 1, 1);
 #endif
 
 /**
@@ -556,7 +576,18 @@ static void
 charge_manager_fill_power_info(int port,
 			       struct ec_response_usb_pd_power_info *r)
 {
-	enum charge_supplier sup = get_current_supplier(port);
+	enum charge_supplier sup;
+
+	memset(r, 0, sizeof(*r));
+
+	if (!is_valid_port(port)) {
+		r->role = USB_PD_PORT_POWER_DISCONNECTED;
+		r->type = USB_CHG_TYPE_NONE;
+		return;
+	}
+
+	CM_MUTEX_LOCK(&cm_refresh);
+	sup = get_current_supplier(port);
 
 	/* Fill in power role */
 	r->role = get_current_power_role(port, sup);
@@ -678,6 +709,7 @@ charge_manager_fill_power_info(int port,
 
 		r->meas.voltage_now = get_vbus_voltage(port, r->role);
 	}
+	CM_MUTEX_UNLOCK(&cm_refresh);
 }
 
 #ifdef CONFIG_USB_PD_LOGGING
@@ -811,17 +843,28 @@ static inline bool is_voltage_sufficient(const struct charge_port_info *info,
  * Select the best charge port or the override port, as defined by the supplier
  * hierarchy and the available power.
  *
- * @param new_port	Pointer to the selected port.
- * @param new_supplier	Pointer to the selected supplier.
+ * @note May be called with or without the cm_refresh lock held; must not
+ *       mutate shared state.
+ *
+ * @param new_port		Pointer to the selected port.
+ * @param new_supplier		Pointer to the selected supplier.
+ * @param insufficient_voltage	Optional output flag set when an eligible
+ *				adapter is below the minimum required voltage.
  */
-static void charge_manager_get_best_port(int *new_port, int *new_supplier)
+static void charge_manager_get_best_port(int *new_port, int *new_supplier,
+					 bool *insufficient_voltage)
 {
 	int best_supplier = CHARGE_SUPPLIER_NONE;
 	int best_port = CHARGE_PORT_NONE;
 	int best_port_power = -1, candidate_port_power;
 	int sup_idx, port_idx;
+	int curr_port = charge_manager_get_active_charge_port_no_lock();
+	int curr_supplier = charge_supplier;
 	uint32_t min_required_mv = 0;
 	bool verify_min_required_mv = false;
+
+	if (insufficient_voltage)
+		*insufficient_voltage = false;
 
 	if (override_port == OVERRIDE_DONT_CHARGE) {
 		*new_port = CHARGE_PORT_NONE;
@@ -837,7 +880,6 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 					 EC_SUCCESS;
 	}
 
-	charger_insufficient_adapter_found = false;
 	/*
 	 * Charge supplier selection logic:
 	 * 1. Prefer DPS charge port.
@@ -863,18 +905,6 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 				continue;
 
 			/*
-			 * If supported, skip supplier that doesn't meet minimum
-			 * required voltage of charger IC.
-			 */
-			if (verify_min_required_mv &&
-			    !is_voltage_sufficient(
-				    &available_charge[sup_idx][port_idx],
-				    min_required_mv)) {
-				charger_insufficient_adapter_found = true;
-				continue;
-			}
-
-			/*
 			 * Don't select this port if we have a
 			 * charge on another override port.
 			 */
@@ -889,6 +919,19 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 			 */
 			if (!is_dualrole_charging_capable(port_idx))
 				continue;
+
+			/*
+			 * If supported, skip supplier that doesn't meet minimum
+			 * required voltage of charger IC.
+			 */
+			if (verify_min_required_mv &&
+			    !is_voltage_sufficient(
+				    &available_charge[sup_idx][port_idx],
+				    min_required_mv)) {
+				if (insufficient_voltage)
+					*insufficient_voltage = true;
+				continue;
+			}
 
 			candidate_port_power =
 				get_candidate_port_power(sup_idx, port_idx);
@@ -923,7 +966,7 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 				      * amount of power.
 				      */
 				     (candidate_port_power == best_port_power &&
-				      charge_port == port_idx)))) {
+				      curr_port == port_idx)))) {
 				best_supplier = sup_idx;
 				best_port = port_idx;
 				best_port_power = candidate_port_power;
@@ -935,21 +978,25 @@ static void charge_manager_get_best_port(int *new_port, int *new_supplier)
 	 * if no battery present then retain same charge port
 	 * and charge supplier to avoid the port switching
 	 */
-	if (charge_port != CHARGE_PORT_NONE && charge_port != best_port &&
+	if (is_valid_port(curr_port) && curr_port != best_port &&
 	    is_battery_disconnected()) {
-		best_port = charge_port;
+		best_port = curr_port;
 		/*
 		 * Since PDC will reset PDOs when receive new SRC Caps.
 		 * Only keep current charge_supplier when the PDO is non zero.
 		 */
-		if (available_charge[charge_supplier][best_port].current != 0 ||
-		    available_charge[charge_supplier][best_port].voltage != 0)
-			best_supplier = charge_supplier;
+		if (is_valid_supplier(curr_supplier) &&
+		    (available_charge[curr_supplier][best_port].current != 0 ||
+		     available_charge[curr_supplier][best_port].voltage != 0))
+			best_supplier = curr_supplier;
 	}
 
 	*new_port = best_port;
 	*new_supplier = best_supplier;
 }
+
+static void charge_manager_refresh(void);
+DECLARE_DEFERRED(charge_manager_refresh);
 
 /**
  * Charge manager refresh -- responsible for selecting the active charge port
@@ -967,11 +1014,17 @@ static void charge_manager_refresh(void)
 	int ceil;
 	int power_changed = 0;
 
-	CM_MUTEX_LOCK(&cm_refresh);
+	/* Do not block k_sys_work_q if cm_refresh is held; retry shortly. */
+	if (CM_MUTEX_TRY_LOCK(&cm_refresh) != 0) {
+		hook_call_deferred(&charge_manager_refresh_data, 1 * MSEC);
+		return;
+	}
 
 	/* Hunt for an acceptable charge port */
 	while (1) {
-		charge_manager_get_best_port(&new_port, &new_supplier);
+		charge_manager_get_best_port(
+			&new_port, &new_supplier,
+			&charger_insufficient_adapter_found);
 
 		if (!left_safe_mode && new_port == CHARGE_PORT_NONE) {
 			CM_MUTEX_UNLOCK(&cm_refresh);
@@ -1210,7 +1263,6 @@ static void charge_manager_refresh(void)
 		pd_send_host_event(PD_EVENT_POWER_CHANGE);
 	}
 }
-DECLARE_DEFERRED(charge_manager_refresh);
 
 /**
  * Called when charge override times out waiting for power swap.
@@ -1255,6 +1307,11 @@ static void charge_manager_make_change(enum charge_manager_change_type change,
 	/* Determine if this is a change which can affect charge status */
 	switch (change) {
 	case CHANGE_CHARGE:
+		if (!is_valid_supplier(supplier)) {
+			CPRINTS("%s: s%d invalid", __func__, supplier);
+			return;
+		}
+
 		/* Ignore changes where charge is identical */
 		if (available_charge[supplier][port].current ==
 			    charge->current &&
@@ -1605,7 +1662,7 @@ int charge_manager_get_selected_charge_port(void)
 {
 	int port, supplier;
 
-	charge_manager_get_best_port(&port, &supplier);
+	charge_manager_get_best_port(&port, &supplier, NULL);
 	return port;
 }
 
@@ -1644,8 +1701,7 @@ enum charge_supplier charge_manager_get_supplier(void)
 
 int charge_manager_get_available_current(int supplier, int port)
 {
-	if (supplier < 0 || supplier >= CHARGE_SUPPLIER_COUNT ||
-	    !is_valid_port(port))
+	if (!is_valid_supplier(supplier) || !is_valid_port(port))
 		return 0;
 
 	return available_charge[supplier][port].current;
@@ -1653,6 +1709,9 @@ int charge_manager_get_available_current(int supplier, int port)
 
 void charge_manager_set_supplier(int port, enum charge_supplier supplier)
 {
+	if (!is_valid_port(port) || !is_valid_supplier(supplier))
+		return;
+
 	CM_MUTEX_LOCK(&cm_refresh);
 	if (charge_supplier != CHARGE_SUPPLIER_NONE ||
 	    charge_port != CHARGE_PORT_NONE) {
@@ -1697,19 +1756,22 @@ hc_pd_power_info(struct ec_host_cmd_handler_args *args)
 	struct ec_response_usb_pd_power_info *r = args->output_buf;
 	int port = p->port;
 
+	/*
+	 * Reject out-of-range ports, except PD_POWER_CHARGING_PORT. Allow
+	 * unpopulated port indices (!is_valid_port()) through so ectool still
+	 * receives a zeroed disconnected response when scanning up to
+	 * CHARGE_PORT_COUNT.
+	 */
+	if (port != PD_POWER_CHARGING_PORT && port >= CHARGE_PORT_COUNT)
+		return EC_HOST_CMD_INVALID_COMMAND;
+
+	CM_MUTEX_LOCK(&cm_refresh);
 	/* If host is asking for the charging port, set port appropriately */
 	if (port == PD_POWER_CHARGING_PORT)
 		port = charge_port;
 
-	/*
-	 * Not checking for invalid port here, because it might break existing
-	 * contract with ectool users. The invalid ports will have the response
-	 * voltage, current and power parameters set to 0.
-	 */
-	if (port >= CHARGE_PORT_COUNT)
-		return EC_HOST_CMD_INVALID_COMMAND;
-
 	charge_manager_fill_power_info(port, r);
+	CM_MUTEX_UNLOCK(&cm_refresh);
 
 	args->output_buf_size = sizeof(*r);
 	return EC_HOST_CMD_SUCCESS;
@@ -1777,7 +1839,8 @@ EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_OVERRIDE_DEDICATED_CHARGER_LIMIT,
 			     struct ec_params_dedicated_charger_limit);
 #endif
 
-static int command_charge_port_override(int argc, const char **argv)
+static int command_charge_port_override(const struct shell *sh, size_t argc,
+					const char **argv)
 {
 	int port = OVERRIDE_OFF;
 	int ret = EC_SUCCESS;
@@ -1786,17 +1849,20 @@ static int command_charge_port_override(int argc, const char **argv)
 	if (argc >= 2) {
 		port = strtoi(argv[1], &e, 0);
 		if (*e || !is_valid_override_port(port))
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		ret = charge_manager_set_override(port);
 	}
 
-	ccprintf("Override: %d\n",
-		 (argc >= 2 && ret == EC_SUCCESS) ? port : override_port);
-	return ret;
+	shell_print(sh, "Override: %d",
+		    (argc >= 2 && ret == EC_SUCCESS) ? port : override_port);
+	return ret ? -EINVAL : 0;
 }
-DECLARE_CONSOLE_COMMAND(
-	chgoverride, command_charge_port_override, "[port | -1 | -2]",
-	"Force charging from a given port (-1 = off, -2 = disable charging)");
+SHELL_CMD_ARG_REGISTER(
+	chgoverride, NULL,
+	SHELL_HELP(
+		"Force charging from a given port (-1 = off, -2 = disable charging)",
+		"[port | -1 | -2]"),
+	command_charge_port_override, 1, 1);
 
 #ifdef CONFIG_CHARGE_MANAGER_EXTERNAL_POWER_LIMIT
 static void charge_manager_set_external_power_limit(int current_lim,
@@ -1840,7 +1906,8 @@ EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_EXTERNAL_POWER_LIMIT,
 			     hc_external_power_limit, EC_VER_MASK(1),
 			     struct ec_params_external_power_limit_v1);
 
-static int command_external_power_limit(int argc, const char **argv)
+static int command_external_power_limit(const struct shell *sh, size_t argc,
+					const char **argv)
 {
 	int max_current;
 	int max_voltage;
@@ -1849,66 +1916,75 @@ static int command_external_power_limit(int argc, const char **argv)
 	if (argc >= 2) {
 		max_current = strtoi(argv[1], &e, 10);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	} else
 		max_current = EC_POWER_LIMIT_NONE;
 
 	if (argc >= 3) {
 		max_voltage = strtoi(argv[2], &e, 10);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	} else
 		max_voltage = EC_POWER_LIMIT_NONE;
 
 	charge_manager_set_external_power_limit(max_current, max_voltage);
-	ccprintf("max req: %dmA %dmV\n", max_current, max_voltage);
+	shell_print(sh, "max req: %dmA %dmV", max_current, max_voltage);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(chglim, command_external_power_limit,
-			"[max_current (mA)] [max_voltage (mV)]",
-			"Set max charger current / voltage");
+SHELL_CMD_ARG_REGISTER(chglim, NULL,
+		       SHELL_HELP("Set max charger current / voltage",
+				  "[max_current (mA)] [max_voltage (mV)]"),
+		       command_external_power_limit, 1, 2);
 #endif /* CONFIG_CHARGE_MANAGER_EXTERNAL_POWER_LIMIT */
 
 #ifdef CONFIG_CMD_CHARGE_SUPPLIER_INFO
-static int charge_supplier_info(int argc, const char **argv)
+static int charge_supplier_info(const struct shell *sh, size_t argc,
+				const char **argv)
 {
 	int p, s;
 	int port_printed;
 
-	ccprintf("\n");
-	ccprintf("Port --Supplier-- Prio -Available Power-\n");
+	shell_print(sh, "");
+	shell_print(sh, "Port --Supplier-- Prio -Available Power-");
 	for (p = 0; p < CHARGE_PORT_COUNT; p++) {
 		port_printed = 0;
 		for (s = 0; s < CHARGE_SUPPLIER_COUNT; s++) {
+			char active;
+
 			if (available_charge[s][p].current == 0 &&
 			    available_charge[s][p].voltage == 0)
 				continue;
-			if (charge_manager_get_active_charge_port() == p &&
-			    charge_manager_get_supplier() == s)
-				ccprintf("*");
-			else
-				ccprintf(" ");
+			active =
+				(charge_manager_get_active_charge_port() == p &&
+				 charge_manager_get_supplier() == s) ?
+					'*' :
+					' ';
 			if (!port_printed) {
-				ccprintf("P%d  ", p);
+				shell_print(sh,
+					    "%cP%d  %-10s  %4d  %5dmA %5dmV",
+					    active, p, charge_supplier_name[s],
+					    supplier_priority[s],
+					    available_charge[s][p].current,
+					    available_charge[s][p].voltage);
 				port_printed = 1;
 			} else {
-				ccprintf("    ");
+				shell_print(sh, "%c    %-10s  %4d  %5dmA %5dmV",
+					    active, charge_supplier_name[s],
+					    supplier_priority[s],
+					    available_charge[s][p].current,
+					    available_charge[s][p].voltage);
 			}
-			ccprintf("%-10s  %4d  %5dmA %5dmV\n",
-				 charge_supplier_name[s], supplier_priority[s],
-				 available_charge[s][p].current,
-				 available_charge[s][p].voltage);
 		}
 	}
-	ccprintf("\n");
-	ccprintf("  %s safe mode\n", left_safe_mode ? "Left" : "In");
-	ccprintf("  Override port = P%d\n", charge_manager_get_override());
-	ccprintf("\n");
+	shell_print(sh, "");
+	shell_print(sh, "  %s safe mode", left_safe_mode ? "Left" : "In");
+	shell_print(sh, "  Override port = P%d", charge_manager_get_override());
+	shell_print(sh, "");
 	return 0;
 }
-DECLARE_CONSOLE_COMMAND(chgsup, charge_supplier_info, NULL,
-			"print chg supplier info");
+SHELL_CMD_ARG_REGISTER(chgsup, NULL, "print chg supplier info",
+		       charge_supplier_info, 1, 0);
 #endif
 
 __overridable int board_charge_port_is_sink(int port)

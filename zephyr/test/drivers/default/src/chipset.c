@@ -7,6 +7,7 @@
 #include "console.h"
 #include "test/drivers/test_state.h"
 
+#include <errno.h>
 #include <stdint.h>
 
 #include <zephyr/fff.h>
@@ -88,6 +89,17 @@ ZTEST(chipset, test_console_cmd_apshutdown)
 
 	zassert_equal(CHIPSET_SHUTDOWN_CONSOLE_CMD,
 		      reset_log_entries[3].reset_cause);
+}
+
+ZTEST(chipset, test_console_cmd_power_ap_invalid_args)
+{
+	uint32_t resets = test_chipset_get_ap_resets_since_ec_boot();
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "apreset extra"),
+		      -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "apshutdown extra"),
+		      -EINVAL);
+	zassert_equal(test_chipset_get_ap_resets_since_ec_boot(), resets);
 }
 
 static void reset(void *arg)

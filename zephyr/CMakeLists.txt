@@ -273,11 +273,11 @@ if(CONFIG_PLATFORM_EC_DSP_REMOTE_BODY_DETECTION AND NOT CONFIG_PLATFORM_EC_BODY_
    zephyr_library_sources("${PLATFORM_EC}/common/body_detect_client.c")
 endif()
 
-zephyr_library_sources_ifdef(CONFIG_BODY_DETECTION_ALOGIRTHM_V1
+zephyr_library_sources_ifdef(CONFIG_BODY_DETECTION_ALGORITHM_V1
                                                 "${PLATFORM_EC}/common/body_detection.c"
                                                 "${PLATFORM_EC}/common/body_detect_client.c"
                                                 "${PLATFORM_EC}/common/body_detect_common.c")
-zephyr_library_link_libraries_ifdef(CONFIG_BODY_DETECTION_ALOGIRTHM_V2
+zephyr_library_link_libraries_ifdef(CONFIG_BODY_DETECTION_ALGORITHM_V2
                                                 vsensor.body_detection)
 
 zephyr_library_sources_ifdef(CONFIG_NAMED_ADC_CHANNELS
@@ -391,7 +391,7 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_CONSOLE_CMD_MEM
                                                 "${PLATFORM_EC}/common/memory_commands.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_DPTF
                                                 "${PLATFORM_EC}/common/dptf.c")
-zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_POWERSEQ
+zephyr_library_sources_ifdef(CONFIG_AP_POWER_CONTROL
                                                 "${PLATFORM_EC}/common/chipset.c")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_AP_RESET_LOG
                                                 "${PLATFORM_EC}/common/ap_reset_log.c")
@@ -424,6 +424,8 @@ zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FINGERPRINT_AUTH_METHOD_ASCP
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_auth_ascp.cc")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FINGERPRINT_BTN_IGN_OUT
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_btn_ign_out.cc")
+zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FP_VENDOR_DATA
+						"${PLATFORM_EC}/common/fpsensor/fpsensor_vendor_data.cc")
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_FP_LED
 						"${PLATFORM_EC}/common/fpsensor/fpsensor_led.cc")
 

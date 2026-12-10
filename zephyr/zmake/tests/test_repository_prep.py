@@ -12,12 +12,16 @@ from unittest import mock
 
 # pylint: disable=import-error
 import pytest
+from zmake import util
+from zmake.repository_prep import _CONFIG
+from zmake.repository_prep import _copy_build_metadata_to_shadow
 from zmake.repository_prep import _find_override_files
 from zmake.repository_prep import _find_patch_files
 from zmake.repository_prep import _has_files
 from zmake.repository_prep import CodebasePreparer
 from zmake.repository_prep import copy_outputs_back
 from zmake.repository_prep import create_shadow_checkout
+from zmake.repository_prep import find_checkout
 from zmake.repository_prep import find_git_repo
 from zmake.repository_prep import fix_lcov_info_paths
 from zmake.repository_prep import fix_symlinks
@@ -516,29 +520,90 @@ def test_preparer_edge_cases(cros_checkout, tmp_path, setup_git_repo):
             prep.commit_changes()
 
 
-def test_copy_outputs_back_merges_and_fixes_lcov_paths(tmp_path):
-    """Test copy_outputs_back merges build dirs and fixes lcov paths cleanly."""
-    real_co, shadow_co = tmp_path / "real", tmp_path / "shadow"
-    ec_rel = pathlib.Path("src/platform/ec")
+@pytest.fixture(name="real_checkout", params=("repo", "citc"))
+def fixture_real_checkout(request, tmp_path, monkeypatch):
+    """Return (real_co, real_build) for a repo or CitC checkout."""
+    real_co = tmp_path / request.param
+    if request.param == "repo":
+        return real_co, real_co / "src/platform/ec/build/zephyr"
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    id_file = real_co / ".citc/workspace_id"
+    id_file.parent.mkdir(parents=True)
+    id_file.write_text("user/123\n", encoding="utf-8")
+    return (
+        real_co,
+        tmp_path / "xdg/cros/cog/workspaces/user/123/out/build/zephyr",
+    )
 
-    real_build = real_co / ec_rel / "build"
+
+def test_copy_build_metadata_to_shadow(real_checkout, tmp_path):
+    """Test _copy_build_metadata_to_shadow copies only Zephyr build metadata."""
+    real_co, real_build = real_checkout
+    shadow_co = tmp_path / "shadow"
+    ec_rel = pathlib.Path("src/platform/ec")
+    shadow_build = shadow_co / ec_rel / "build/zephyr"
+
+    _copy_build_metadata_to_shadow(real_co, shadow_co, ec_rel)
+    assert not shadow_build.exists()
+
+    (real_build / "board_a").mkdir(parents=True)
+    (real_build / ".shard_info.json").write_text("{}\n", encoding="utf-8")
+    (real_build / "board_a/a.info").write_text(
+        f"SF:{real_co}/a.c\nSF:{real_build}/board_a/include/ec_version.h\n",
+        encoding="utf-8",
+    )
+    (real_build.parent / "host").mkdir()
+    (real_build.parent / "host/b.info").touch()
+
+    _copy_build_metadata_to_shadow(real_co, shadow_co, ec_rel)
+
+    assert (shadow_build / ".shard_info.json").read_text(
+        encoding="utf-8"
+    ) == "{}\n"
+    assert (shadow_build / "board_a/a.info").read_text(encoding="utf-8") == (
+        f"SF:{shadow_co}/a.c\nSF:{shadow_build}/board_a/include/ec_version.h\n"
+    )
+    assert not (shadow_build.parent / "host").exists()
+
+
+def test_copy_outputs_back_merges_and_fixes_lcov_paths(real_checkout, tmp_path):
+    """Test copy_outputs_back merges Zephyr outputs and fixes lcov paths."""
+    real_co, real_build = real_checkout
+    shadow_co = tmp_path / "shadow"
+    ec_rel = pathlib.Path("src/platform/ec")
+    (real_co / ec_rel).mkdir(parents=True)
     (real_build / "board_a").mkdir(parents=True)
     (real_build / "board_a" / "ec.bin").write_text("bin_a\n", encoding="utf-8")
+    (real_build / "board_a" / "a.info").write_text(
+        f"SF:{shadow_co}/a.c\n", encoding="utf-8"
+    )
+    os.symlink(shadow_co / "a.c", real_build / "board_a" / "a.c")
     (real_build / "sym_dir").mkdir(parents=True)
     (real_build / "sym_dir" / "old.txt").write_text("old\n", encoding="utf-8")
 
-    shadow_build = shadow_co / ec_rel / "build"
+    shadow_build = shadow_co / ec_rel / "build/zephyr"
     (shadow_build / "board_b").mkdir(parents=True)
     (shadow_build / "board_b" / "ec.bin").write_text(
         "bin_b\n", encoding="utf-8"
     )
+    os.symlink(shadow_co / "b.c", shadow_build / "board_b" / "b.c")
+    os.symlink(
+        shadow_build / "board_b/include/ec_version.h",
+        shadow_build / "board_b/ver.h",
+    )
     os.symlink(real_build / "board_a", shadow_build / "sym_dir")
     (shadow_build / "lcov.info").write_text(
         f"SF:{shadow_co}/src/platform/ec/main.c\n"
+        f"SF:{shadow_build}/board_b/include/ec_version.h\n"
         f"SF:{shadow_co}_other/src/platform/ec/main.c\n"
         "end_of_record\n",
         encoding="utf-8",
     )
+    (shadow_build.parent / "tokens.bin").write_text(
+        "tokens\n", encoding="utf-8"
+    )
+    (shadow_build.parent / "host").mkdir()
+    (shadow_build.parent / "host/util").touch()
     (shadow_co / ec_rel / "twister-out.json").write_text(
         "{}\n", encoding="utf-8"
     )
@@ -552,13 +617,26 @@ def test_copy_outputs_back_merges_and_fixes_lcov_paths(tmp_path):
         encoding="utf-8"
     ) == "bin_b\n"
     assert (real_build / "sym_dir").is_symlink()
+    assert (real_build.parent / "tokens.bin").read_text(
+        encoding="utf-8"
+    ) == "tokens\n"
+    assert not (real_build.parent / "host").exists()
     assert (real_co / ec_rel / "twister-out.json").read_text(
         encoding="utf-8"
     ) == "{}\n"
     assert (real_build / "lcov.info").read_text(encoding="utf-8") == (
         f"SF:{real_co}/src/platform/ec/main.c\n"
+        f"SF:{real_build}/board_b/include/ec_version.h\n"
         f"SF:{shadow_co}_other/src/platform/ec/main.c\n"
         "end_of_record\n"
+    )
+    assert (real_build / "board_a" / "a.info").read_text(
+        encoding="utf-8"
+    ) == f"SF:{shadow_co}/a.c\n"
+    assert os.readlink(real_build / "board_a" / "a.c") == str(shadow_co / "a.c")
+    assert os.readlink(real_build / "board_b" / "b.c") == str(real_co / "b.c")
+    assert os.readlink(real_build / "board_b/ver.h") == str(
+        real_build / "board_b/include/ec_version.h"
     )
 
 
@@ -582,6 +660,7 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
     boringssl.mkdir(parents=True)
     egis_fp = real_co / "src" / "platform" / "fingerprint" / "egis"
     egis_fp.mkdir(parents=True)
+    (real_co / "src" / "platform" / "dagwood").mkdir(parents=True)
     (real_co / "src" / "platform" / "fingerprint" / "google-fpalg").mkdir(
         parents=True
     )
@@ -602,7 +681,21 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
         text=True,
     ).stdout.strip()
     assert len(short_hash) >= 8
+    for cfg_key, expected in (
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("core.fsmonitor", "false"),
+    ):
+        val = subprocess.run(
+            ["git", "config", "--local", cfg_key],
+            cwd=shadow_ec,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
+        assert val == expected
     assert (shadow_co / "src" / "third_party" / "boringssl").is_symlink()
+    assert (shadow_co / "src" / "platform" / "dagwood").is_symlink()
     assert (
         shadow_co / "src" / "platform" / "fingerprint" / "egis"
     ).is_symlink()
@@ -743,8 +836,8 @@ def test_prepared_workspace_shadow_and_partial_failure(
             assert (shadow_ec / "file_to_override.c").read_text(
                 encoding="utf-8"
             ) == "shadow override\n"
-            (shadow_ec / "build").mkdir()
-            (shadow_ec / "build" / "out.bin").write_text(
+            (shadow_ec / "build/zephyr").mkdir(parents=True)
+            (shadow_ec / "build/zephyr/out.bin").write_text(
                 "artifact\n", encoding="utf-8"
             )
             (shadow_ec / "twister-out-llvm").mkdir()
@@ -767,7 +860,7 @@ def test_prepared_workspace_shadow_and_partial_failure(
 
         assert os.environ.get("ZMAKE_WORKSPACE_PREPARED") is None
         assert os.environ.get("ZMAKE_ORIGIN_CHECKOUT") is None
-        assert (ec_path / "build" / "out.bin").read_text(
+        assert (ec_path / "build/zephyr/out.bin").read_text(
             encoding="utf-8"
         ) == "artifact\n"
         assert (ec_path / "twister-out-llvm" / "coverage.info").read_text(
@@ -807,3 +900,13 @@ def test_prepared_workspace_shadow_and_partial_failure(
                 pass
     finally:
         set_checkout(old_co)
+
+
+def test_find_checkout(tmp_path, monkeypatch):
+    """Test find_checkout uses set_checkout override or locate_cros_checkout."""
+    monkeypatch.setattr(util, "locate_cros_checkout", lambda: tmp_path / "auto")
+    monkeypatch.setitem(_CONFIG, "checkout_path", None)
+    assert find_checkout() == tmp_path / "auto"
+
+    set_checkout(tmp_path / "override")
+    assert find_checkout() == tmp_path / "override"

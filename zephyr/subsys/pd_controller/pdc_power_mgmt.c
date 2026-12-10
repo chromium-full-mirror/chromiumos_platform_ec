@@ -14,6 +14,7 @@
 #include "battery.h"
 #include "battery_smart.h"
 #include "charge_manager.h"
+#include "charge_state.h"
 #include "chipset.h"
 #include "drivers/ucsi_v3.h"
 #include "ec_commands.h"
@@ -124,7 +125,12 @@ test_mockable_static_inline int sniff_pdc_set_rdo(const struct device *dev,
 /**
  * @brief Time to wait for typec only devices (Non PD) to settle
  */
-#define TYPEC_ONLY_SINK_DEBOUNCE_TIME_US (1000 * USEC_PER_MSEC)
+#define TYPEC_ONLY_DEBOUNCE_TIME_US (1000 * USEC_PER_MSEC)
+
+/**
+ * @brief Time delay before retrying a failed CMD_PDC_SET_SINK_PATH command
+ */
+#define SINK_PATH_RETRY_DELAY_MS 500
 
 /**
  * @brief maximum number of times to try and send a command, or wait for a
@@ -2044,17 +2050,22 @@ static void run_snk_policies(struct pdc_port_t *port)
 static void run_typec_snk_policies(struct pdc_port_t *port)
 {
 	const struct pdc_config_t *config = port->dev->config;
-	/* Note - hard resets specifically not checked for here.
-
-	 * We don't expect hard resets while connected to a non-PD
-	 * partner.
-	 */
 
 	if (run_common_policies(port)) {
 		return;
 	}
 
-	if (atomic_test_and_clear_bit(port->snk_policy.flags,
+	/* A PDC hard reset while attempting PD discovery on a non-PD source
+	 * can disable the sink FET. Re-evaluate the sink path if one completed.
+	 */
+	if (atomic_get(&port->hard_reset_sent)) {
+		atomic_clear(&port->hard_reset_sent);
+		atomic_set_bit(port->snk_policy.flags,
+			       SNK_POLICY_SET_ACTIVE_CHARGE_PORT);
+	}
+
+	if (k_timer_remaining_get(&port->typec_only_timer) == 0 &&
+	    atomic_test_and_clear_bit(port->snk_policy.flags,
 				      SNK_POLICY_SET_ACTIVE_CHARGE_PORT)) {
 		/* Check if we are the active charge port */
 		port->sink_path_to_send =
@@ -2297,6 +2308,7 @@ static void pdc_unattached_entry(void *obj)
 
 	if (get_pdc_state(port) != port->send_cmd_return_state) {
 		invalidate_charger_settings(port, true);
+		atomic_clear(&port->hard_reset_sent);
 		port->unattached_local_state = UNATTACHED_SET_SINK_PATH_OFF;
 		/* Update source current limit policy */
 		pdc_dpm_remove_sink(port_number);
@@ -2666,7 +2678,8 @@ pdc_snk_attached_send_set_rdo(struct pdc_port_t *port,
 
 	LOG_INF("C%d: Send RDO: %d (%08x), battery_is_present=%d, mismatch=%d",
 		config->connector_num, RDO_POS(snk_policy->rdo_to_send),
-		snk_policy->rdo_to_send, battery_is_present(),
+		snk_policy->rdo_to_send,
+		charger_current_battery_params()->is_present,
 		!!(flags & RDO_CAP_MISMATCH));
 	LOG_INF("C%d: Power request: %umA, %umV, %umW, "
 		"pdo_max=%umW, board_max=%umW",
@@ -2821,7 +2834,8 @@ pdc_snk_attached_evaluate_pdos(struct pdc_port_t *port)
 	/* if sink path is enabled, battery is not present, and AP is ON,
 	 * do not send RDO. Proceed to seed charge manager with current RDO.
 	 */
-	if (port->sink_path_status && battery_is_present() != BP_YES &&
+	if (port->sink_path_status &&
+	    charger_current_battery_params()->is_present != BP_YES &&
 	    !chipset_in_state(CHIPSET_STATE_HARD_OFF)) {
 		LOG_INF("C%d: Dead battery detected. Keep current RDO.",
 			config->connector_num);
@@ -3462,7 +3476,8 @@ static enum smf_state_result pdc_send_cmd_wait_run(void *obj)
 	 * is complete
 	 */
 	if (port->cmd->cmd == CMD_PDC_RESET) {
-		if (pdc_is_init_done(port->pdc)) {
+		if (pdc_is_init_done(port->pdc) ==
+		    PDC_DRIVER_INIT_STATE_SUCCESS) {
 			port->cmd->error = 0;
 			set_pdc_state(port, port->send_cmd_return_state);
 			return SMF_EVENT_HANDLED;
@@ -3587,10 +3602,19 @@ static void pdc_send_cmd_wait_exit(void *obj)
 			}
 		}
 		break;
+	case CMD_PDC_SET_SINK_PATH:
+		if (port->cmd->error &&
+		    port->send_cmd_return_state == PDC_SNK_TYPEC_ONLY) {
+			k_timer_start(&port->typec_only_timer,
+				      K_MSEC(SINK_PATH_RETRY_DELAY_MS),
+				      K_NO_WAIT);
+			atomic_set_bit(port->snk_policy.flags,
+				       SNK_POLICY_SET_ACTIVE_CHARGE_PORT);
+		}
+		__fallthrough;
 	case CMD_PDC_SET_PDR:
 	case CMD_PDC_SET_UOR:
 	case CMD_PDC_SET_PDOS:
-	case CMD_PDC_SET_SINK_PATH:
 	case CMD_PDC_READ_POWER_LEVEL:
 		trigger_ppm_status_change(port);
 		break;
@@ -3621,11 +3645,10 @@ static void pdc_src_typec_only_entry(void *obj)
 		 * is typec_only. Note that the timer is not explicitly
 		 * stopped. Since there is no callback associated, letting it
 		 * expire in the src.attached state will have no effect and the
-		 * k_timer_start call always resets the timer status.
+		 * k_timer_start call always resets the timer.
 		 */
 		k_timer_start(&port->typec_only_timer,
-			      K_USEC(TYPEC_ONLY_SINK_DEBOUNCE_TIME_US),
-			      K_NO_WAIT);
+			      K_USEC(TYPEC_ONLY_DEBOUNCE_TIME_US), K_NO_WAIT);
 
 		if (IS_ENABLED(CONFIG_PDC_POWER_MGMT_USB_MUX)) {
 			usb_mux_set(
@@ -3672,7 +3695,7 @@ static enum smf_state_result pdc_src_typec_only_run(void *obj)
 		queue_internal_cmd(port, CMD_PDC_SET_SINK_PATH);
 		return SMF_EVENT_HANDLED;
 	case SRC_TYPEC_ATTACHED_DEBOUNCE:
-		if (k_timer_status_get(&port->typec_only_timer) > 0) {
+		if (k_timer_remaining_get(&port->typec_only_timer) == 0) {
 			port->src_typec_attached_local_state =
 				SRC_TYPEC_ATTACHED_ADD_SINK;
 		}
@@ -3712,10 +3735,10 @@ static void pdc_snk_typec_only_entry(void *obj)
 		 * is typec_only. Note that the timer is not explicitly
 		 * stopped. Since there is no callback associated, letting it
 		 * expire in the snk.attached state will have no effect and the
-		 * k_timer_start call always resets the timer status.
+		 * k_timer_start call always resets the timer.
 		 */
 		k_timer_start(&port->typec_only_timer,
-			      K_USEC(PD_T_SINK_WAIT_CAP), K_NO_WAIT);
+			      K_USEC(TYPEC_ONLY_DEBOUNCE_TIME_US), K_NO_WAIT);
 
 		if (IS_ENABLED(CONFIG_PDC_POWER_MGMT_USB_MUX)) {
 			usb_mux_set(
@@ -3761,7 +3784,7 @@ static enum smf_state_result pdc_snk_typec_only_run(void *obj)
 
 	switch (port->snk_typec_attached_local_state) {
 	case SNK_TYPEC_ATTACHED_DEBOUNCE:
-		if (k_timer_status_get(&port->typec_only_timer) > 0) {
+		if (k_timer_remaining_get(&port->typec_only_timer) == 0) {
 			port->snk_typec_attached_local_state =
 				SNK_TYPEC_ATTACHED_SET_CHARGE_CURRENT;
 		}
@@ -3979,7 +4002,12 @@ static bool pdc_all_ports_ready(void)
 	int num_ports = pdc_power_mgmt_get_usb_pd_port_count();
 
 	for (uint8_t i = 0; i < num_ports; i++) {
-		if (!pdc_is_init_done(pdc_data[i]->port.pdc)) {
+		/* Treat both SUCCESS and FAILED as "no longer waiting".
+		 * A disabled/failed port must not keep healthy ports
+		 * stuck in INIT_WAIT_FOR_READY.
+		 */
+		if (pdc_is_init_done(pdc_data[i]->port.pdc) ==
+		    PDC_DRIVER_INIT_STATE_WAIT) {
 			return false;
 		}
 	}
@@ -3993,7 +4021,25 @@ static enum smf_state_result pdc_init_run(void *obj)
 
 	switch (port->init_local_state) {
 	case INIT_WAIT_FOR_READY:
-		if (!pdc_is_init_done(port->pdc)) {
+		if (pdc_is_init_done(port->pdc) ==
+		    PDC_DRIVER_INIT_STATE_FAILED) {
+			/* PDC driver init failed and the port is permanently
+			 * disabled. Skip the rest of the init sequence
+			 * (SET_SINK_PDOS, SET_SRC_PDOS, SET_FRS, SET_MAX_PDP,
+			 * GET_CONNECTOR_STATUS) and move the port to the
+			 * inert PDC_DISABLED state so the upper state machine
+			 * stops polling a dead PDC. Unlike PDC_SUSPENDED, this
+			 * state has no entry/run/exit handlers and will not
+			 * be auto-resumed by should_suspend()/late sysjump.
+			 */
+			LOG_INF("C%d: PDC init failed, disabling port",
+				config->connector_num);
+			invalidate_charger_settings(port, true);
+			set_pdc_state(port, PDC_DISABLED);
+			return SMF_EVENT_HANDLED;
+		}
+
+		if (pdc_is_init_done(port->pdc) == PDC_DRIVER_INIT_STATE_WAIT) {
 			/* Still waiting on driver to be ready */
 			return SMF_EVENT_HANDLED;
 		}
@@ -4139,6 +4185,11 @@ bool pdc_power_mgmt_is_pdc_port_valid(int port)
 {
 	return (port >= 0) && (port < pdc_power_mgmt_get_usb_pd_port_count()) &&
 	       (get_pdc_state(&pdc_data[port]->port) != PDC_DISABLED);
+}
+
+bool pdc_power_mgmt_pdc_port_exists(int port)
+{
+	return (port >= 0) && (port < pdc_power_mgmt_get_usb_pd_port_count());
 }
 
 /**
@@ -4852,7 +4903,7 @@ test_mockable int pdc_power_mgmt_reset(int port)
 {
 	int rv;
 
-	if (!pdc_power_mgmt_is_pdc_port_valid(port)) {
+	if (!pdc_power_mgmt_pdc_port_exists(port)) {
 		return -ERANGE;
 	}
 
@@ -5181,13 +5232,16 @@ static void pdc_update_battery_status(struct pdc_port_t *port, bool force)
 	const struct pdc_config_t *config = port->dev->config;
 	int port_number = config->connector_num;
 	union battery_status_t bsdo = { 0 };
+	const struct batt_params *batt = charger_current_battery_params();
+	const struct battery_static_info *batt_static =
+		&battery_static[BATT_IDX_MAIN];
 
-	if (battery_is_present() == BP_YES) {
-		uint32_t v;
-		uint32_t c;
+	if (batt->is_present == BP_YES) {
+		uint32_t v = batt_static->design_voltage;
+		uint32_t c = batt->remaining_capacity;
 
-		if (battery_design_voltage(&v) != 0 ||
-		    battery_remaining_capacity(&c) != 0) {
+		if (v == 0 ||
+		    (batt->flags & BATT_FLAG_BAD_REMAINING_CAPACITY)) {
 			bsdo.present_capacity = BSDO_CAP_UNKNOWN;
 		} else {
 			/*
@@ -5206,14 +5260,14 @@ static void pdc_update_battery_status(struct pdc_port_t *port, bool force)
 		 * battery_status() returns EC_ERROR_UNIMPLEMENTED and
 		 * the battery is assumed to be idle.
 		 */
-		if (battery_status(&c) != 0) {
+		if (batt->flags & BATT_FLAG_BAD_STATUS) {
 			/* Assume idle if battery status is not available. */
 			bsdo.battery_state = BSDO_BATTERY_STATE_IDLE;
 		} else {
-			if (c & STATUS_FULLY_CHARGED) {
+			if (batt->status & STATUS_FULLY_CHARGED) {
 				/* Fully charged */
 				bsdo.battery_state = BSDO_BATTERY_STATE_IDLE;
-			} else if (c & STATUS_DISCHARGING) {
+			} else if (batt->status & STATUS_DISCHARGING) {
 				/* Discharging */
 				bsdo.battery_state =
 					BSDO_BATTERY_STATE_DISCHARGING;
@@ -5247,6 +5301,9 @@ static void pdc_update_battery_capability(struct pdc_port_t *port)
 	const struct pdc_config_t *config = port->dev->config;
 	int port_number = config->connector_num;
 	union battery_capability_t bcdb = { 0 };
+	const struct batt_params *batt = charger_current_battery_params();
+	const struct battery_static_info *batt_static =
+		&battery_static[BATT_IDX_MAIN];
 
 	/* TODO: Replace with proper VID:PID API */
 	/* Set VID */
@@ -5255,9 +5312,9 @@ static void pdc_update_battery_capability(struct pdc_port_t *port)
 	/* Set PID */
 	bcdb.pid = CONFIG_PLATFORM_EC_USB_PID;
 
-	if (battery_is_present() == BP_YES) {
-		uint32_t v;
-		uint32_t c;
+	if (batt->is_present == BP_YES) {
+		uint32_t v = batt_static->design_voltage;
+		uint32_t c = batt_static->design_capacity;
 
 		/*
 		 * The Battery Design Capacity field shall return the
@@ -5280,8 +5337,8 @@ static void pdc_update_battery_capability(struct pdc_port_t *port)
 		 */
 		bcdb.last_full_charge_capacity = 0xffff;
 
-		if (battery_design_voltage(&v) == 0) {
-			if (battery_design_capacity(&c) == 0) {
+		if (v != 0) {
+			if (c != 0) {
 				/*
 				 * Wh = (c * v) / 1000000
 				 * 10th of a Wh = Wh * 10
@@ -5290,7 +5347,8 @@ static void pdc_update_battery_capability(struct pdc_port_t *port)
 					DIV_ROUND_NEAREST((c * v), 100000);
 			}
 
-			if (battery_full_charge_capacity(&c) == 0) {
+			c = batt->full_capacity;
+			if (!(batt->flags & BATT_FLAG_BAD_FULL_CAPACITY)) {
 				/*
 				 * Wh = (c * v) / 1000000
 				 * 10th of a Wh = Wh * 10
@@ -6235,7 +6293,23 @@ int pdc_power_mgmt_get_ccd_port(void)
 	struct pdc_hw_config_t pdc_hw_config;
 	for (int i = 0; i < pdc_power_mgmt_get_usb_pd_port_count(); i++) {
 		const struct pdc_config_t *cfg = pdc_data[i]->port.dev->config;
-		pdc_power_mgmt_get_hw_config(i, &pdc_hw_config);
+
+		/* CCD is a static hardware property of the port. Use
+		 * pdc_power_mgmt_pdc_port_exists() rather than
+		 * pdc_power_mgmt_is_pdc_port_valid() so that a port that
+		 * has entered PDC_DISABLED (e.g. due to init failure) is
+		 * still considered. Otherwise, if the CCD port is the one
+		 * that is disabled, pdc_power_mgmt_get_ccd_port() returns
+		 * -1 and callers (notably suspend_pdc_comms()) hit the
+		 * __ASSERT(port >= 0) in pdc_power_mgmt_get_sbu_mux_mode().
+		 */
+		if (!pdc_power_mgmt_pdc_port_exists(i)) {
+			continue;
+		}
+
+		if (pdc_get_hw_config(pdc_data[i]->port.pdc, &pdc_hw_config)) {
+			continue;
+		}
 
 		if (pdc_hw_config.ccd) {
 			return cfg->connector_num;

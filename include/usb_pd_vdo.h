@@ -190,10 +190,14 @@ struct product_vdo {
  * <26>    : USB 3.2 Device Capability
  * <25:24> : USB 2.0 Device Capability:
  *           00b - Device is not USB 2.0 capable.
- *           01b - Device is USB 2.0 capable of USB 2.0 as a billboard Device
- * only. 10b - Device is capable of USB 2.0. 11b - Invalid, receiver Shall
- * assume 00b <23:22> : Connector Type (Legacy) - Shall be set to 00b <21:11> :
- * Reserved, receiver Shall Ignore this field. <10:8>  : VCONN Power: 000b - 1W
+ *           01b - Device is capable of USB 2.0.
+ *           10b - Device is USB 2.0 capable of USB 2.0 as a billboard Device
+ *                 only.
+ *           11b - Invalid, receiver Shall assume 00b
+ * <23:22> : Connector Type (Legacy) - Shall be set to 00b
+ * <21:11> : Reserved, receiver Shall Ignore this field.
+ * <10:8>  : VCONN Power:
+ *           000b - 1W
  *           001b - 1.5W
  *           010b - 2W
  *           011b - 3W
@@ -224,8 +228,8 @@ enum ufp_vdo_version {
 
 enum ufp_usb2_cap {
 	UFP_USB2_NOT_CAPABLE = 0,
-	UFP_USB2_CAPABLE_BILLBOARD = 1,
-	UFP_USB2_CAPABLE = 2,
+	UFP_USB2_CAPABLE = 1,
+	UFP_USB2_CAPABLE_BILLBOARD = 2,
 };
 typedef enum ufp_usb2_cap usb2_mode;
 

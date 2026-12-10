@@ -212,6 +212,55 @@ class TestOpenOcdFlasher(unittest.TestCase):
             self.flasher.execute_flash()
         mock_run.assert_not_called()
 
+    @patch.object(os.path, "exists", autospec=True, return_value=True)
+    @patch.object(subprocess, "run", autospec=True)
+    def test_execute_flash_hold_reset_uses_reset_halt(
+        self, mock_subprocess_run: MagicMock, _mock_exists: MagicMock
+    ) -> None:
+        """Uses reset halt instead of reset run when --hold_reset is enabled."""
+        self.args.hold_reset = True
+
+        self.flasher.execute_flash()
+
+        cmd = mock_subprocess_run.call_args.args[0]
+        self.assertTrue(cmd[-1].endswith("reset halt; shutdown"))
+        self.assertNotIn("reset run", cmd[-1])
+
+    @patch.object(os.path, "exists", autospec=True, return_value=True)
+    @patch.object(subprocess, "run", autospec=True)
+    def test_run_hold_reset_holds_cold_reset_and_halts_openocd(
+        self, mock_subprocess_run: MagicMock, _mock_exists: MagicMock
+    ) -> None:
+        """Runs OpenOCD with reset halt, asserts cold_reset, and skips release."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.args.verify = False
+        self.servo.get.return_value = "servo_v2"
+
+        self.flasher.run()
+
+        cmd = mock_subprocess_run.call_args.args[0]
+        self.assertTrue(cmd[-1].endswith("reset halt; shutdown"))
+        self.servo.set.assert_any_call("cold_reset", "on")
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"cold_reset"})
+        )
+
+    @patch.object(os.path, "exists", autospec=True, return_value=True)
+    @patch.object(subprocess, "run", autospec=True)
+    def test_execute_flash_hold_reset_warns_on_custom_reset_run(
+        self, _mock_subprocess_run: MagicMock, _mock_exists: MagicMock
+    ) -> None:
+        """Warns when custom --ocd_cmds contains 'reset run' with --hold_reset."""
+        self.args.hold_reset = True
+        self.args.ocd_cmds = "init; flash {image} {offset}; reset run; shutdown"
+
+        with self.assertLogs("flash.openocd_flasher", level="WARNING") as logs:
+            self.flasher.execute_flash()
+
+        self.assertIn("reset run", "\n".join(logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()

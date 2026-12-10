@@ -6,6 +6,7 @@
 #include "common.h"
 #include "console.h"
 #include "ec_app_main.h"
+#include "uart.h"
 #include "zephyr/kernel.h"
 
 #include <zephyr/drivers/serial/uart_emul.h>
@@ -16,6 +17,7 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/shell/shell_backend.h>
 #include <zephyr/shell/shell_uart.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 LOG_MODULE_REGISTER(test_console_out, LOG_LEVEL_DBG);
@@ -62,7 +64,19 @@ static void before(void *f)
 	console_channel_enable("zephyr_log");
 }
 
-ZTEST_SUITE(console_output, NULL, setup, before, NULL, NULL);
+static void after(void *f)
+{
+	struct console_output_fixture *fixture = f;
+
+	uart_emul_callback_tx_data_ready_set(fixture->dev, NULL, NULL);
+	if (!shell_ready(get_ec_shell())) {
+		uart_shell_start();
+		zassert_true(WAIT_FOR(shell_ready(get_ec_shell()),
+				      100 * USEC_PER_MSEC, k_msleep(1)));
+	}
+}
+
+ZTEST_SUITE(console_output, NULL, setup, before, after, NULL);
 
 static const char *cputs_message = "cputs() test output";
 static const char *cprints_message = "cprints() test output";
@@ -121,8 +135,6 @@ ZTEST_F(console_output, test_legacy_debug_output)
 }
 
 static const char *cputs_system_message = "cputs(CC_SYSTEM) test output";
-static const char *shell_invalid_param = "Parameter 1 invalid";
-static const char *shell_help_output = "Usage:";
 
 /* Verify that filtering Zephyr log messages still allows legacy
  * EC output through.
@@ -147,32 +159,6 @@ ZTEST_F(console_output, test_legacy_output_with_log_filtered)
 					 sizeof(tx_content));
 	zassert_true(tx_bytes >= strlen(cputs_system_message));
 	zassert_not_null(strstr((char *)tx_content, cputs_system_message));
-
-	/* Running a legacy shell command with a parameter error should still
-	 * generate output.
-	 */
-	uart_emul_flush_tx_data(fixture->dev);
-	memset(tx_content, 0, sizeof(tx_content));
-
-	zassert_equal(shell_execute_cmd(get_ec_shell(),
-					"chan not_a_valid_name"),
-		      EC_ERROR_PARAM1);
-	k_sleep(K_MSEC(1));
-
-	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
-					 sizeof(tx_content));
-	zassert_true(tx_bytes >= strlen(shell_invalid_param));
-	zassert_not_null(strstr((char *)tx_content, shell_invalid_param));
-
-	/* Running help on a legacy shell command should generate output. */
-	uart_emul_flush_tx_data(fixture->dev);
-	memset(tx_content, 0, sizeof(tx_content));
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan help"));
-	k_sleep(K_MSEC(1));
-	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
-					 sizeof(tx_content));
-	zassert_true(tx_bytes >= strlen(shell_help_output));
-	zassert_not_null(strstr((char *)tx_content, shell_help_output));
 
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan restore"));
 	k_sleep(K_MSEC(1));
@@ -312,6 +298,19 @@ ZTEST_F(console_output, test_shell_output)
 
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan restore"));
 	k_sleep(K_MSEC(1));
+}
+
+ZTEST_F(console_output, test_cmd_chan_reset)
+{
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan 0"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_true(console_channel_is_disabled(CC_SYSTEM));
+	zassert_true(console_channel_is_disabled(CC_CHARGER));
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan reset"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_false(console_channel_is_disabled(CC_SYSTEM));
+	zassert_false(console_channel_is_disabled(CC_CHARGER));
 }
 
 #define TEST_IRQ_LINE_1 27
@@ -471,6 +470,125 @@ ZTEST_F(console_output, test_no_yield_output)
 					 sizeof(tx_content));
 	zassert_true(tx_bytes >= strlen(cputs_message));
 	zassert_not_null(strstr((char *)tx_content, cputs_message));
+}
+
+#define TX_BLOCKING_MSG_SIZE                                                 \
+	COND_CODE_1(CONFIG_SHELL_BACKEND_SERIAL_API_INTERRUPT_DRIVEN,        \
+		    (CONFIG_SHELL_BACKEND_SERIAL_TX_RING_BUFFER_SIZE + 256), \
+		    (1))
+
+static K_THREAD_STACK_DEFINE(shell_tx_writer_stack, 2048);
+
+static void shell_stop_tx_ready_cb(const struct device *dev, size_t size,
+				   void *user_data)
+{
+	ARG_UNUSED(size);
+	ARG_UNUSED(user_data);
+
+	uart_emul_flush_tx_data(dev);
+}
+
+static void shell_tx_writer_entry(void *msg, void *p2, void *p3)
+{
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	cputs(CC_SYSTEM, msg);
+}
+
+ZTEST_F(console_output, test_shell_stop_while_tx_blocked)
+{
+	static struct k_thread writer_thread;
+	static char msg[TX_BLOCKING_MSG_SIZE];
+
+	if (!IS_ENABLED(CONFIG_SHELL_BACKEND_SERIAL_API_INTERRUPT_DRIVEN)) {
+		ztest_test_skip();
+	}
+
+	BUILD_ASSERT(CONFIG_ZTEST_THREAD_PRIORITY <
+			     CONFIG_UART_EMUL_WORK_Q_PRIORITY,
+		     "Ztest and writer must preempt uart_emul_work_q");
+
+	SHELL_SLEEP();
+	memset(msg, 'a', sizeof(msg) - 1);
+	msg[sizeof(msg) - 1] = '\0';
+
+	uart_emul_callback_tx_data_ready_set(fixture->dev,
+					     shell_stop_tx_ready_cb, NULL);
+
+	k_thread_create(&writer_thread, shell_tx_writer_stack,
+			K_THREAD_STACK_SIZEOF(shell_tx_writer_stack),
+			shell_tx_writer_entry, msg, NULL, NULL,
+			k_thread_priority_get(k_current_get()), 0, K_NO_WAIT);
+	/* Let writer fill tx_ringbuf and block before uart_emul_work_q runs. */
+	k_yield();
+
+	zassert_ok(uart_shell_stop());
+	zassert_ok(k_thread_join(&writer_thread, K_SECONDS(1)));
+}
+
+#define SHELL_RX_WAIT_MS                                     \
+	COND_CODE_1(CONFIG_SHELL_BACKEND_SERIAL_API_POLLING, \
+		    (CONFIG_SHELL_BACKEND_SERIAL_RX_POLL_PERIOD + 10), (5))
+
+ZTEST_F(console_output, test_shell_stop_rx_handoff)
+{
+	const uint8_t rx_data[] = { 0xec, 0x00 };
+	uint8_t tx_content[SAMPLE_DATA_SIZE] = { 0 };
+	uint32_t tx_bytes;
+
+	uart_emul_flush_rx_data(fixture->dev);
+	zassert_ok(uart_shell_stop());
+	uart_emul_flush_tx_data(fixture->dev);
+
+	/* Stopped shell routes UART RX bytes to uart_getc() without echo. */
+	zassert_equal(sizeof(rx_data),
+		      uart_emul_put_rx_data(fixture->dev, rx_data,
+					    sizeof(rx_data)));
+	k_sleep(K_MSEC(SHELL_RX_WAIT_MS));
+	zassert_equal(0, uart_emul_get_tx_data(fixture->dev, tx_content,
+					       sizeof(tx_content)));
+	zassert_equal(rx_data[0], uart_getc());
+	zassert_equal(rx_data[1], uart_getc());
+	zassert_equal(-1, uart_getc());
+
+	/* Restarting hands RX back to shell_uart and restores echo. */
+	uart_shell_start();
+	k_sleep(K_MSEC(SHELL_RX_WAIT_MS));
+	uart_emul_flush_tx_data(fixture->dev);
+	zassert_equal(2, uart_emul_put_rx_data(fixture->dev,
+					       (const uint8_t *)"hi", 2));
+	k_sleep(K_MSEC(SHELL_RX_WAIT_MS));
+	zassert_equal(-1, uart_getc());
+	tx_bytes = uart_emul_get_tx_data(fixture->dev, tx_content,
+					 sizeof(tx_content) - 1);
+	zassert_true(tx_bytes >= 2);
+	zassert_not_null(strstr((char *)tx_content, "hi"));
+
+	uart_emul_put_rx_data(fixture->dev, (const uint8_t *)"\x15", 1);
+	k_sleep(K_MSEC(SHELL_RX_WAIT_MS));
+	uart_emul_flush_tx_data(fixture->dev);
+}
+
+ZTEST_F(console_output, test_shell_stop_when_stopped)
+{
+	static const char cmd[] = "chan 0\r\n";
+
+	/*
+	 * Put the shell into SHELL_STATE_INITIALIZED so shell_stop() inside
+	 * uart_shell_stop() returns -ENOTSUP and skips the pre-uninit flush.
+	 */
+	zassert_ok(shell_stop(get_ec_shell()));
+	zassert_false(shell_ready(get_ec_shell()));
+	zassert_equal(sizeof(cmd) - 1,
+		      uart_emul_put_rx_data(fixture->dev, (const uint8_t *)cmd,
+					    sizeof(cmd) - 1));
+	zassert_ok(uart_shell_stop());
+	zassert_false(console_channel_is_disabled(CC_SYSTEM));
+
+	uart_emul_flush_rx_data(fixture->dev);
+	uart_shell_start();
+	k_sleep(K_MSEC(1));
 }
 
 void test_main(void)

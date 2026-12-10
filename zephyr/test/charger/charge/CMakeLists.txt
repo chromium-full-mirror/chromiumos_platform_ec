@@ -5,6 +5,8 @@
 target_sources(app PRIVATE src/extpower.c)
 
 target_sources_ifdef(CONFIG_TEST_CHARGE_ACOKREF app PRIVATE src/charge_acokref.c)
+target_sources_ifdef(CONFIG_TEST_CHARGE_BQ257X0_MIN_INPUT_VOLTAGE app PRIVATE
+  src/bq257x0_min_input_voltage.c)
 target_sources_ifdef(CONFIG_TEST_CHARGE_MANAGER app PRIVATE src/charge_manager.c)
 target_sources_ifdef(CONFIG_TEST_CHARGE_RAMP app PRIVATE src/charge_ramp.c)
 target_sources_ifdef(CONFIG_TEST_CHARGE_STATE app PRIVATE src/charge_state.c)

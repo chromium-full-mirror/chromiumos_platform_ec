@@ -1,0 +1,42 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include "../../../../program/ec-aic/rtk-aic/project.overlay"
+
+/ {
+	kbd_gpio_test: kbd-gpio-test {
+		compatible = "cros,kbd-gpio-test";
+		ksi-gpios = <RTS5912_GPIO064 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO065 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO066 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO067 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO068 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO069 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO070 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO071 GPIO_ACTIVE_HIGH>;
+		kso-gpios = <RTS5912_GPIO041 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO042 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO043 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO044 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO045 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO046 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO047 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO048 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO049 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO050 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO051 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO055 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO056 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO057 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO058 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO059 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO060 GPIO_ACTIVE_HIGH>,
+			    <RTS5912_GPIO061 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&kbd {
+	status = "disabled";
+};

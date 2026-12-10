@@ -23,7 +23,7 @@ static int cmd_get_pd_port(const struct shell *sh, char *arg_val, uint8_t *port)
 	char *e;
 
 	*port = strtoul(arg_val, &e, 0);
-	if (*e || !pdc_power_mgmt_is_pdc_port_valid(*port)) {
+	if (*e || !pdc_power_mgmt_pdc_port_exists(*port)) {
 		shell_error(sh, "Invalid port");
 		return -EINVAL;
 	}
@@ -214,6 +214,26 @@ static int cmd_pdc_get_cable_prop(const struct shell *sh, size_t argc,
 	return EC_SUCCESS;
 }
 
+static const char *pdc_fw_series_to_string(enum pdc_fw_series_t series)
+{
+	switch (series) {
+	case PDC_FW_SERIES_RTK_BRINGUP:
+		return "RTK_BRINGUP";
+	case PDC_FW_SERIES_RTK_TEST:
+		return "RTK_TEST";
+	case PDC_FW_SERIES_RTK_RELEASE:
+		return "RTK_RELEASE";
+	case PDC_FW_SERIES_TI_ENG:
+		return "TI_ENG";
+	case PDC_FW_SERIES_TI_RC:
+		return "TI_RC";
+	case PDC_FW_SERIES_TI_PROD:
+		return "TI_PROD";
+	default:
+		return "INVALID";
+	}
+}
+
 /**
  * @brief Helper to print PDC info response
  *
@@ -238,16 +258,18 @@ static int print_pdc_info(const struct shell *sh, int port, bool live)
 	bool has_proj_name = pdc_info.project_name[0] != '\0' &&
 			     (uint8_t)pdc_info.project_name[0] != 0xFF;
 
-	/* Call 1: Basic and Version Info (7 arguments) */
+	/* Call 1: Basic and Version Info (9 arguments) */
 	shell_fprintf(sh, SHELL_INFO,
 		      "Live: %d\n"
 		      "FW Ver: %u.%u.%u\n"
+		      "FW Series: %s\n"
 		      "PD Rev: %u\n"
 		      "PD Ver: %u\n"
 		      "VID/PID: %04x:%04x\n",
 		      live, PDC_FWVER_GET_MAJOR(pdc_info.fw_version),
 		      PDC_FWVER_GET_MINOR(pdc_info.fw_version),
 		      PDC_FWVER_GET_PATCH(pdc_info.fw_version),
+		      pdc_fw_series_to_string(pdc_info.fw_series),
 		      pdc_info.pd_revision, pdc_info.pd_version, pdc_info.vid,
 		      pdc_info.pid);
 

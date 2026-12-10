@@ -69,6 +69,30 @@ ZTEST(hc_ap_control, test_ap_reset_scheduled_delayed)
 				      CHIPSET_RESET_HOST_CMD,
 			      500000, k_msleep(20)));
 }
+
+/* Test EC_CMD_AP_RESET_SCHEDULED with zero delay cancels a pending delayed
+ * reset and triggers an immediate reset once.
+ */
+ZTEST(hc_ap_control, test_ap_reset_scheduled_cancel_by_immediate)
+{
+	struct ec_params_ap_reset_scheduled delayed = {
+		.delay_ms = 100,
+	};
+	struct ec_params_ap_reset_scheduled immediate = {
+		.delay_ms = 0,
+	};
+
+	zassert_ok(ec_cmd_ap_reset_scheduled(NULL, &delayed));
+	zassert_ok(ec_cmd_ap_reset_scheduled(NULL, &immediate));
+	zassert_equal(CHIPSET_RESET_HOST_CMD, chipset_get_shutdown_reason());
+
+	/* Clear the reset log and verify the cancelled work does not fire. */
+	test_chipset_corrupt_reset_log_checksum();
+	init_reset_log();
+	k_msleep(200);
+	zassert_not_equal(CHIPSET_RESET_HOST_CMD,
+			  chipset_get_shutdown_reason());
+}
 #endif
 
 ZTEST_SUITE(hc_ap_control, drivers_predicate_post_main, NULL, ap_control_before,

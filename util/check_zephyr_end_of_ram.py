@@ -11,8 +11,8 @@ CONFIG_PLATFORM_EC_PRESERVED_END_OF_RAM_SIZE.
 
 # [VPYTHON:BEGIN]
 # wheel: <
-#   name: "infra/python/wheels/pyelftools-py2_py3"
-#   version: "version:0.29"
+#   name: "infra/python/wheels/pyelftools-py3"
+#   version: "version:0.33"
 # >
 # [VPYTHON:END]
 

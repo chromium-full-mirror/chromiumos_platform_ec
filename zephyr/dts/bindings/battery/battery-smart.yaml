@@ -56,6 +56,7 @@ properties:
       - "cosmx,ap20cbl-3"
       - "cosmx,ap20cbl-4"
       - "cosmx,ap23abl"
+      - "cosmx,ap23abl-2"
       - "cosmx,ap23cbp"
       - "cosmx,ap25cbk"
       - "cosmx,c22n2505"
@@ -210,3 +211,4 @@ properties:
       - "swd,swd-cos4-122"
       - "utl,hq24u3s1p3i"
       - "utl,hq24u2s1p3l"
+      - "utl,q25u3s1p5c"

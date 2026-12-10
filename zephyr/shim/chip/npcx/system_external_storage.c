@@ -5,6 +5,7 @@
 
 #include "clock_chip.h"
 #include "common.h"
+#include "cpu.h"
 #include "rom_chip.h"
 #include "system.h"
 #include "system_chip.h"
@@ -67,10 +68,7 @@ void system_jump_to_booter(void)
 	 * code RAM, and clear BASEPRI so interrupts are not priority-masked
 	 * in the target image.
 	 */
-	__disable_irq();
-	__set_BASEPRI(0);
-	__DSB();
-	__ISB();
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	/*
 	 * Get memory offset and size for RO/RW regions.

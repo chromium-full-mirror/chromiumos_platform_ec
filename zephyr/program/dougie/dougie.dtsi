@@ -3,9 +3,14 @@
  * found in the LICENSE file.
  */
 
+#include <dt-bindings/wake_mask_event_defines.h>
 #include <zephyr/dt-bindings/pwm/it8xxx2_pwm.h>
 
 /* Project-specific overrides */
+&cros_rtc {
+	status = "okay";
+};
+
 &sha0 {
 	status = "okay";
 };
@@ -13,6 +18,27 @@
 / {
 	aliases {
 		gpio-wp = &gpio_ec_wp_od;
+	};
+
+	chosen {
+		zephyr,host-cmd-shi-backend = &shi0;
+	};
+
+	ec-mkbp-host-event-wakeup-mask {
+		compatible = "cros-ec,mkbp-host-event-wakeup-mask";
+		wakeup-mask = <(
+			HOST_EVENT_AC_CONNECTED |
+			HOST_EVENT_AC_DISCONNECTED |
+			HOST_EVENT_LID_OPEN |
+			HOST_EVENT_POWER_BUTTON |
+			HOST_EVENT_HANG_DETECT |
+			HOST_EVENT_MODE_CHANGE)>;
+	};
+
+	ec-mkbp-event-wakeup-mask {
+		compatible = "cros-ec,mkbp-event-wakeup-mask";
+		wakeup-mask = <(MKBP_EVENT_KEY_MATRIX |
+				MKBP_EVENT_HOST_EVENT)>;
 	};
 
 	named-gpios {
@@ -23,36 +49,27 @@
 	};
 };
 
-&adc_charger_pmon_q {
-	enum-name = "ADC_PMON";
+&pinctrl {
+	shi_mosi_gpm0_default: shi_mosi_gpm0_default {
+		gpio-voltage = "1v8";
+	};
+	shi_miso_gpm1_default: shi_miso_gpm1_default {
+		gpio-voltage = "1v8";
+	};
+	shi_clk_gpm4_default: shi_clk_gpm4_default {
+		gpio-voltage = "1v8";
+	};
+	shi_cs_gpm5_default: shi_cs_gpm5_default {
+		gpio-voltage = "1v8";
+	};
 };
 
-&adc_charger_amon_q {
-	enum-name = "ADC_TEMP_SENSOR_1";
-};
-
-&adc_ec_soc_thrm_alert {
-	enum-name = "ADC_TEMP_SENSOR_SOC";
-};
-
-&adc_ec_chgr_thrm_alert {
-	enum-name = "ADC_TEMP_SENSOR_CHARGER";
-};
-
-&adc_ec_cpu_vr_thrm_alert {
-	enum-name = "ADC_TEMP_SENSOR_2";
-};
-
-&adc_ec_ddr_thrm_alert {
-	enum-name = "ADC_TEMP_SENSOR_3";
-};
-
-&adc_ec_5v_thrm_alert {
-	enum-name = "ADC_TEMP_SENSOR_4";
-};
-
-&adc_ec_vph_pwr_det {
-	enum-name = "ADC_VPH_PWR";
+&shi0 {
+	status = "okay";
+	pinctrl-0 = <&shi_mosi_gpm0_default &shi_miso_gpm1_default
+		     &shi_clk_gpm4_default &shi_cs_gpm5_default>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpiom 5 GPIO_VOLTAGE_1P8>;
 };
 
 &pwm2 {
@@ -67,22 +84,3 @@
 	prescaler-cx = <PWM_PRESCALER_C6>;
 };
 
-&i2c_ec_bat_chg_vr_smb {
-	enum-names = "I2C_PORT_CHARGER";
-};
-
-&i2c_ec_smb_batt_scl_3v3 {
-	enum-names = "I2C_PORT_BATTERY";
-};
-
-&i2c_ec_i2c_dbg_scl_3v3 {
-	enum-names = "I2C_PORT_DBG";
-};
-
-&i2c_ec_i2c_pdc_sm_scl_3v3 {
-	enum-names = "I2C_PORT_SUB_C0";
-};
-
-&i2c_ec_i2c_sensor_scl_1v8 {
-	enum-names = "I2C_PORT_SENSORS";
-};

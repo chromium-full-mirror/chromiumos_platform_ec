@@ -608,8 +608,9 @@ ZTEST_USER(console_cmd_pdc, test_prs)
 		      pdc_power_mgmt_request_power_swap_fake.arg0_history[0]);
 }
 
-static char get_info_project_name[12];
+static char get_info_project_name[USB_PD_CHIP_INFO_PROJECT_NAME_LEN + 1];
 static bool get_info_usb_comm_capable_as_device;
+static enum pdc_fw_series_t get_info_fw_series;
 
 /**
  * @brief Custom fake for pdc_power_mgmt_get_info that outputs some test PDC
@@ -621,6 +622,7 @@ static int custom_fake_pdc_power_mgmt_get_info(int port, struct pdc_info_t *out,
 	zassert_not_null(out);
 
 	*out = (struct pdc_info_t){
+		.fw_series = get_info_fw_series,
 		/* 10.20.30 */
 		.fw_version = (10 << 16) | (20 << 8) | (30 << 0),
 		.pd_revision = 123,
@@ -689,7 +691,7 @@ ZTEST_USER(console_cmd_pdc, test_info)
 		shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
 	zassert_true(buffer_size > 0, NULL);
 
-	zassert_not_null(strstr(outbuffer, "FW Ver: 10.20.30"));
+	zassert_not_null(strstr(outbuffer, "FW Ver: 10.20.30\r\n"));
 	zassert_not_null(strstr(outbuffer, "PD Rev: 123"));
 	zassert_not_null(strstr(outbuffer, "PD Ver: 456"));
 	zassert_not_null(strstr(outbuffer, "VID/PID: 7890:3456"));
@@ -746,6 +748,37 @@ ZTEST_USER(console_cmd_pdc, test_info)
 	zassert_true(buffer_size > 0, NULL);
 
 	zassert_not_null(strstr(outbuffer, "Project Name: '<None>'"));
+
+	/* Verify FW series string formatting */
+	const struct {
+		enum pdc_fw_series_t series;
+		const char *expected;
+	} fw_series_cases[] = {
+		{ PDC_FW_SERIES_INVALID, "FW Series: INVALID\r\n" },
+		{ PDC_FW_SERIES_RTK_BRINGUP, "FW Series: RTK_BRINGUP\r\n" },
+		{ PDC_FW_SERIES_RTK_TEST, "FW Series: RTK_TEST\r\n" },
+		{ PDC_FW_SERIES_RTK_RELEASE, "FW Series: RTK_RELEASE\r\n" },
+		{ PDC_FW_SERIES_TI_ENG, "FW Series: TI_ENG\r\n" },
+		{ PDC_FW_SERIES_TI_RC, "FW Series: TI_RC\r\n" },
+		{ PDC_FW_SERIES_TI_PROD, "FW Series: TI_PROD\r\n" },
+		{ PDC_FW_SERIES_MAX, "FW Series: INVALID\r\n" },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(fw_series_cases); i++) {
+		shell_backend_dummy_clear_output(get_ec_shell());
+		get_info_fw_series = fw_series_cases[i].series;
+
+		rv = shell_execute_cmd(get_ec_shell(), "pdc info 0");
+		zassert_equal(rv, EC_SUCCESS, "Expected %d, but got %d",
+			      EC_SUCCESS, rv);
+
+		outbuffer = shell_backend_dummy_get_output(get_ec_shell(),
+							   &buffer_size);
+		zassert_true(buffer_size > 0, NULL);
+		zassert_not_null(strstr(outbuffer, fw_series_cases[i].expected),
+				 "Expected '%s' in output:\n%s",
+				 fw_series_cases[i].expected, outbuffer);
+	}
 }
 
 /**

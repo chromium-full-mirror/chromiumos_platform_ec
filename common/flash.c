@@ -1206,25 +1206,25 @@ DECLARE_DEFERRED(flash_erase_deferred);
 #endif
 
 #ifndef CONFIG_PLATFORM_EC_USE_ZEPHYR_FLASH_PAGE_LAYOUT
-void crec_flash_print_region_info(void)
+void crec_flash_print_region_info(const struct shell *sh)
 {
 #ifdef CONFIG_FLASH_MULTIPLE_REGION
 	int i;
 
-	ccprintf("Regions:\n");
+	shell_print(sh, "Regions:");
 	for (i = 0; i < ARRAY_SIZE(flash_bank_array); i++) {
-		ccprintf(" %d region%s:\n", flash_bank_array[i].count,
-			 (flash_bank_array[i].count == 1 ? "" : "s"));
-		ccprintf("  Erase:   %4d B (to %d-bits)\n",
-			 1 << flash_bank_array[i].erase_size_exp,
-			 CONFIG_FLASH_ERASED_VALUE32 ? 1 : 0);
-		ccprintf("  Size/Protect: %4d B\n",
-			 1 << flash_bank_array[i].size_exp);
+		shell_print(sh, " %d region%s:", flash_bank_array[i].count,
+			    (flash_bank_array[i].count == 1 ? "" : "s"));
+		shell_print(sh, "  Erase:   %4d B (to %d-bits)",
+			    1 << flash_bank_array[i].erase_size_exp,
+			    CONFIG_FLASH_ERASED_VALUE32 ? 1 : 0);
+		shell_print(sh, "  Size/Protect: %4d B",
+			    1 << flash_bank_array[i].size_exp);
 	}
 #else
-	ccprintf("Erase:   %4d B (to %d-bits)\n", CONFIG_FLASH_ERASE_SIZE,
-		 CONFIG_FLASH_ERASED_VALUE32 ? 1 : 0);
-	ccprintf("Protect: %4d B\n", CONFIG_FLASH_BANK_SIZE);
+	shell_print(sh, "Erase:   %4d B (to %d-bits)", CONFIG_FLASH_ERASE_SIZE,
+		    CONFIG_FLASH_ERASED_VALUE32 ? 1 : 0);
+	shell_print(sh, "Protect: %4d B", CONFIG_FLASH_BANK_SIZE);
 #endif
 }
 #endif
@@ -1235,66 +1235,65 @@ void crec_flash_print_region_info(void)
 #ifdef CONFIG_CMD_FLASHINFO
 #define BIT_TO_ON_OFF(value, mask) \
 	((((value) & (mask)) == (mask)) ? "ON" : "OFF")
-static int command_flash_info(int argc, const char **argv)
+static int command_flash_info(const struct shell *sh, size_t argc, char **argv)
 {
 	int i, flags;
 
-	ccprintf("Usable:  %4d KB\n", CONFIG_FLASH_SIZE_BYTES / 1024);
-	ccprintf("Write:   %4d B (ideal %d B)\n", CONFIG_FLASH_WRITE_SIZE,
-		 CONFIG_FLASH_WRITE_IDEAL_SIZE);
-	crec_flash_print_region_info();
+	shell_print(sh, "Usable:  %4d KB", CONFIG_FLASH_SIZE_BYTES / 1024);
+	shell_print(sh, "Write:   %4d B (ideal %d B)", CONFIG_FLASH_WRITE_SIZE,
+		    CONFIG_FLASH_WRITE_IDEAL_SIZE);
+	crec_flash_print_region_info(sh);
 	flags = crec_flash_get_protect();
-	ccprintf("Flags:\n");
-	ccprintf("  wp_gpio_asserted: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_GPIO_ASSERTED));
-	ccprintf("  ro_at_boot: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RO_AT_BOOT));
-	ccprintf("  all_at_boot: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ALL_AT_BOOT));
-	ccprintf("  ro_now: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RO_NOW));
-	ccprintf("  all_now: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ALL_NOW));
+	shell_print(sh, "Flags:");
+	shell_print(sh, "  wp_gpio_asserted: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_GPIO_ASSERTED));
+	shell_print(sh, "  ro_at_boot: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RO_AT_BOOT));
+	shell_print(sh, "  all_at_boot: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ALL_AT_BOOT));
+	shell_print(sh, "  ro_now: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RO_NOW));
+	shell_print(sh, "  all_now: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ALL_NOW));
 #ifdef CONFIG_FLASH_PROTECT_RW
-	ccprintf("  rw_at_boot: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RW_AT_BOOT));
-	ccprintf("  rw_now: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RW_NOW));
+	shell_print(sh, "  rw_at_boot: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RW_AT_BOOT));
+	shell_print(sh, "  rw_now: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_RW_NOW));
 #endif
-	ccprintf("  STUCK: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_STUCK));
-	ccprintf("  INCONSISTENT: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_INCONSISTENT));
-	ccprintf("  UNKNOWN_ERROR: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_UNKNOWN));
+	shell_print(sh, "  STUCK: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_STUCK));
+	shell_print(sh, "  INCONSISTENT: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_INCONSISTENT));
+	shell_print(sh, "  UNKNOWN_ERROR: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ERROR_UNKNOWN));
 #ifdef CONFIG_ROLLBACK
-	ccprintf("  rollback_at_boot: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ROLLBACK_AT_BOOT));
-	ccprintf("  rollback_now: %s\n",
-		 BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ROLLBACK_NOW));
+	shell_print(sh, "  rollback_at_boot: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ROLLBACK_AT_BOOT));
+	shell_print(sh, "  rollback_now: %s",
+		    BIT_TO_ON_OFF(flags, EC_FLASH_PROTECT_ROLLBACK_NOW));
 #endif
 
-	ccputs("Protected now:");
+	shell_fprintf(sh, SHELL_NORMAL, "Protected now:");
 	for (i = 0; i < crec_flash_total_banks(); i++) {
 		if (!(i & 31))
-			ccputs("\n    ");
+			shell_fprintf(sh, SHELL_NORMAL, "\n    ");
 		else if (!(i & 7))
-			ccputs(" ");
+			shell_fprintf(sh, SHELL_NORMAL, " ");
 		if (crec_flash_physical_get_protect(i)) {
-			ccputs("Y");
+			shell_fprintf(sh, SHELL_NORMAL, "Y");
 		} else {
-			ccputs(".");
+			shell_fprintf(sh, SHELL_NORMAL, ".");
 		}
 	}
-	ccputs("\n");
-	return EC_SUCCESS;
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
+	return 0;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(flashinfo, command_flash_info, NULL,
-			     "Print flash info");
+SHELL_CMD_REGISTER(flashinfo, NULL, "Print flash info", command_flash_info);
 #endif /* CONFIG_CMD_FLASHINFO */
 
 #ifdef CONFIG_CMD_FLASH
-static int command_flash_erase(int argc, const char **argv)
+static int command_flash_erase(const struct shell *sh, size_t argc, char **argv)
 {
 	int offset = -1;
 	int size = -1;
@@ -1302,29 +1301,30 @@ static int command_flash_erase(int argc, const char **argv)
 	int rv;
 
 	if (crec_flash_get_protect() & EC_FLASH_PROTECT_ALL_NOW)
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 
-	rv = parse_offset_size(argc, argv, 1, &offset, &size);
+	rv = parse_offset_size(argc, (const char **)argv, 1, &offset, &size);
 	if (rv)
-		return rv;
+		return -EINVAL;
 
 	/* Make sure that offset + size does not overflow. */
 	if (check_add_overflow(offset, size, &end))
-		return EC_ERROR_OVERFLOW;
+		return -EOVERFLOW;
 
 #ifdef CONFIG_ROLLBACK
 	if ((uint32_t)offset < CONFIG_ROLLBACK_OFF + CONFIG_ROLLBACK_SIZE &&
 	    (uint32_t)end > CONFIG_ROLLBACK_OFF)
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 #endif
 
-	ccprintf("Erasing %d bytes at 0x%x...\n", size, offset);
-	return crec_flash_erase(offset, size);
+	shell_print(sh, "Erasing %d bytes at 0x%x...", size, offset);
+	return ec_error_to_errno(crec_flash_erase(offset, size));
 }
-DECLARE_CONSOLE_COMMAND(flasherase, command_flash_erase, "offset size",
-			"Erase flash");
+SHELL_CMD_ARG_REGISTER(flasherase, NULL,
+		       SHELL_HELP("Erase flash", "offset size"),
+		       command_flash_erase, 3, 0);
 
-static int command_flash_write(int argc, const char **argv)
+static int command_flash_write(const struct shell *sh, size_t argc, char **argv)
 {
 	int offset = -1;
 	int size = -1;
@@ -1334,20 +1334,20 @@ static int command_flash_write(int argc, const char **argv)
 	int i;
 
 	if (crec_flash_get_protect() & EC_FLASH_PROTECT_ALL_NOW)
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 
-	rv = parse_offset_size(argc, argv, 1, &offset, &size);
+	rv = parse_offset_size(argc, (const char **)argv, 1, &offset, &size);
 	if (rv)
-		return rv;
+		return -EINVAL;
 
 	/* Make sure that offset + size does not overflow. */
 	if (check_add_overflow(offset, size, &end))
-		return EC_ERROR_OVERFLOW;
+		return -EOVERFLOW;
 
 #ifdef CONFIG_ROLLBACK
 	if ((uint32_t)offset < CONFIG_ROLLBACK_OFF + CONFIG_ROLLBACK_SIZE &&
 	    (uint32_t)end > CONFIG_ROLLBACK_OFF) {
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 	}
 #endif
 
@@ -1357,26 +1357,27 @@ static int command_flash_write(int argc, const char **argv)
 	/* Acquire the shared memory buffer */
 	rv = shared_mem_acquire(size, &data);
 	if (rv) {
-		ccputs("Can't get shared mem\n");
-		return rv;
+		shell_print(sh, "Can't get shared mem");
+		return ec_error_to_errno(rv);
 	}
 
 	/* Fill the data buffer with a pattern */
 	for (i = 0; i < size; i++)
 		data[i] = i;
 
-	ccprintf("Writing %d bytes to 0x%x...\n", size, offset);
+	shell_print(sh, "Writing %d bytes to 0x%x...", size, offset);
 	rv = crec_flash_write(offset, size, data);
 
 	/* Free the buffer */
 	shared_mem_release(data);
 
-	return rv;
+	return ec_error_to_errno(rv);
 }
-DECLARE_CONSOLE_COMMAND(flashwrite, command_flash_write, "offset size",
-			"Write pattern to flash");
+SHELL_CMD_ARG_REGISTER(flashwrite, NULL,
+		       SHELL_HELP("Write pattern to flash", "offset size"),
+		       command_flash_write, 3, 0);
 
-static int command_flash_read(int argc, const char **argv)
+static int command_flash_read(const struct shell *sh, size_t argc, char **argv)
 {
 	int offset = -1;
 	int size = 256;
@@ -1385,13 +1386,13 @@ static int command_flash_read(int argc, const char **argv)
 	uint8_t *data;
 	int i;
 
-	rv = parse_offset_size(argc, argv, 1, &offset, &size);
+	rv = parse_offset_size(argc, (const char **)argv, 1, &offset, &size);
 	if (rv)
-		return rv;
+		return -EINVAL;
 
 	/* Make sure that offset + size does not overflow. */
 	if (check_add_overflow(offset, size, &end))
-		return EC_ERROR_OVERFLOW;
+		return -EOVERFLOW;
 
 #ifdef CONFIG_ROLLBACK
 	/* Prevent reading rollback regions via console commands to avoid
@@ -1399,7 +1400,7 @@ static int command_flash_read(int argc, const char **argv)
 	 */
 	if ((uint32_t)offset < CONFIG_ROLLBACK_OFF + CONFIG_ROLLBACK_SIZE &&
 	    (uint32_t)end > CONFIG_ROLLBACK_OFF) {
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 	}
 #endif
 
@@ -1409,88 +1410,96 @@ static int command_flash_read(int argc, const char **argv)
 	/* Acquire the shared memory buffer */
 	rv = shared_mem_acquire(size, (char **)&data);
 	if (rv) {
-		ccputs("Can't get shared mem\n");
-		return rv;
+		shell_print(sh, "Can't get shared mem");
+		return ec_error_to_errno(rv);
 	}
 
 	/* Read the data */
 	if (crec_flash_read(offset, size, data)) {
 		shared_mem_release(data);
-		return EC_ERROR_INVAL;
+		return -EINVAL;
 	}
 
 	/* Dump it */
 	for (i = 0; i < size; i++) {
 		if ((offset + i) % 16) {
-			ccprintf(" %02x", data[i]);
+			shell_fprintf(sh, SHELL_NORMAL, " %02x", data[i]);
 		} else {
-			ccprintf("\n%08x: %02x", offset + i, data[i]);
+			shell_fprintf(sh, SHELL_NORMAL, "\n%08x: %02x",
+				      offset + i, data[i]);
 			cflush();
 		}
 	}
-	ccprintf("\n");
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
 
 	/* Free the buffer */
 	shared_mem_release(data);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(flashread, command_flash_read, "offset [size]",
-			"Read flash");
+SHELL_CMD_ARG_REGISTER(flashread, NULL,
+		       SHELL_HELP("Read flash", "offset [size]"),
+		       command_flash_read, 2, 1);
 #endif
 
 #ifdef CONFIG_CMD_FLASH_WP
-static int command_flash_wp(int argc, const char **argv)
+static int command_flash_wp(const struct shell *sh, size_t argc, char **argv)
 {
 	int val;
 
-	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+	ARG_UNUSED(sh);
+	ARG_UNUSED(argc);
 
 	if (!strcasecmp(argv[1], "now"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_ALL_NOW, -1);
+		return ec_error_to_errno(
+			crec_flash_set_protect(EC_FLASH_PROTECT_ALL_NOW, -1));
 
 	if (!strcasecmp(argv[1], "all"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_ALL_AT_BOOT, -1);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_ALL_AT_BOOT, -1));
 
 	if (!strcasecmp(argv[1], "noall"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_ALL_AT_BOOT, 0);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_ALL_AT_BOOT, 0));
 
 #ifdef CONFIG_FLASH_PROTECT_RW
 	if (!strcasecmp(argv[1], "rw"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_RW_AT_BOOT, -1);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_RW_AT_BOOT, -1));
 
 	if (!strcasecmp(argv[1], "norw"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_RW_AT_BOOT, 0);
+		return ec_error_to_errno(
+			crec_flash_set_protect(EC_FLASH_PROTECT_RW_AT_BOOT, 0));
 #endif
 
 #ifdef CONFIG_ROLLBACK
 	if (!strcasecmp(argv[1], "rb"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_ROLLBACK_AT_BOOT,
-					      -1);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_ROLLBACK_AT_BOOT, -1));
 
 	if (!strcasecmp(argv[1], "norb"))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_ROLLBACK_AT_BOOT,
-					      0);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_ROLLBACK_AT_BOOT, 0));
 #endif
 
 	/* Do this last, since anything starting with 'n' means "no" */
 	if (parse_bool(argv[1], &val))
-		return crec_flash_set_protect(EC_FLASH_PROTECT_RO_AT_BOOT,
-					      val ? -1 : 0);
+		return ec_error_to_errno(crec_flash_set_protect(
+			EC_FLASH_PROTECT_RO_AT_BOOT, val ? -1 : 0));
 
-	return EC_ERROR_PARAM1;
+	return -EINVAL;
 }
-DECLARE_CONSOLE_COMMAND(flashwp, command_flash_wp,
-			"<BOOLEAN> | now | all | noall"
+SHELL_CMD_ARG_REGISTER(flashwp, NULL,
+		       SHELL_HELP("Modify flash write protect",
+				  "<BOOLEAN> | now | all | noall"
 #ifdef CONFIG_FLASH_PROTECT_RW
-			" | rw | norw"
+				  " | rw | norw"
 #endif
 #ifdef CONFIG_ROLLBACK
-			" | rb | norb"
+				  " | rb | norb"
 #endif
-			,
-			"Modify flash write protect");
+				  ),
+		       command_flash_wp, 2, 0);
 #endif /* CONFIG_CMD_FLASH_WP */
 
 /*****************************************************************************/

@@ -149,6 +149,7 @@ ZTEST(system, test_system_get_hibernate_wake_source)
 
 ZTEST(system, test_system_set_get_scratchpad)
 {
+	const struct shell *sh = get_ec_shell();
 	/* Arbitrary values */
 	uint32_t scratch_set = 0x1234;
 	uint32_t scratch_read;
@@ -156,6 +157,12 @@ ZTEST(system, test_system_set_get_scratchpad)
 	system_set_scratchpad(scratch_set);
 	system_get_scratchpad(&scratch_read);
 	zassert_equal(scratch_read, scratch_set);
+
+	zassert_ok(shell_execute_cmd(sh, "scratchpad"));
+	zassert_ok(shell_execute_cmd(sh, "scratchpad 0x5678"));
+	system_get_scratchpad(&scratch_read);
+	zassert_equal(scratch_read, 0x5678);
+	zassert_equal(-EINVAL, shell_execute_cmd(sh, "scratchpad invalid"));
 }
 
 #ifdef CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM

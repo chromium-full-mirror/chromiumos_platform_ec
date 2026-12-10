@@ -38,4 +38,5 @@ ZTEST(system, test_system_get_board_version__bad_cbi_read)
 	cbi_get_board_version_fake.return_val = EC_ERROR_BUSY;
 
 	zassert_equal(system_get_board_version(), -EC_ERROR_BUSY);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "version"));
 }

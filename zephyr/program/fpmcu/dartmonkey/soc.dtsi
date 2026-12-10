@@ -1,0 +1,239 @@
+/* Copyright 2026 The ChromiumOS Authors.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <cros/st/stm32.dtsi>
+#include <zephyr/dt-bindings/pinctrl/stm32-pinctrl.h>
+#include <st/h7/stm32h743vitx-pinctrl.dtsi>
+
+&iwdg {
+	status = "okay";
+};
+
+&timers16 {
+	/*
+	 * 16-bit counter clocked at 64 MHz (HSI) by default.
+	 * Setting prescaler to 16384 gives ~16.8s maximum timeout.
+	 */
+	st,prescaler = <0x4000>;
+	status = "okay";
+	wdg_helper_counter: counter {
+		status = "okay";
+	};
+};
+
+&wdg_helper {
+	counter = <&wdg_helper_counter>;
+	status = "okay";
+};
+
+&clk_hsi48 {
+	status = "okay";
+};
+
+/*
+ * Route hsi_ker_ck (64 MHz) through the per_ck multiplexer for SPI1. Unlike
+ * SPI4 and USART1, the SPI1/2/3 kernel clock mux cannot select hsi_ker_ck
+ * directly (only PLL outputs, I2S_CKIN, or per_ck), and all PLLs are kept
+ * disabled by default. Enabling &perck allows Zephyr's clock control driver
+ * to accept STM32_SRC_CKPER on &spi1.
+ *
+ * The per_ck mux (CKPERSEL) only supports three inputs: 0 = hsi_ker_ck (64 MHz),
+ * 1 = csi_ker_ck (4 MHz), and 2 = hse_ker_ck (external crystal). Dartmonkey has
+ * no external crystal oscillator enabled and CSI is too slow for SPI, so use HSI.
+ */
+&perck {
+	status = "okay";
+	clocks = <&rcc STM32_SRC_HSI_KER CKPER_SEL(0)>;
+};
+
+&rng {
+	status = "okay";
+};
+
+&dmamux1 {
+	status = "okay";
+};
+
+&dma1 {
+	/*
+	 * Only SPI1 and SPI4 use DMA, and both are configured to use streams
+	 * from DMA2: numeric channels 8-15 in &spi1 and &spi4 properties
+	 * correspond to physical channels 0-7 in DMA2. With only four out of
+	 * eight available DMA2 streams occupied, one DMA instance is more than
+	 * enough. Disable DMA1 to save power.
+	 */
+	status = "disabled";
+};
+
+&dma2 {
+	status = "okay";
+};
+
+&spi1 {
+	compatible = "st,stm32h7-spi", "st,stm32-spi-host-cmd", "st,stm32-spi-fifo";
+	status = "okay";
+
+	pinctrl-0 = <&spi1_nss_pa4 &spi1_sck_pa5 &spi1_miso_pa6 &spi1_mosi_pa7>;
+	pinctrl-1 = <&analog_pa4 &analog_pa5 &analog_pa6 &analog_pa7>;
+	pinctrl-names = "default", "sleep";
+
+	/* Select per_ck(hsi_ker_ck) as source clock for SPI1 */
+	clocks = <&rcc STM32_CLOCK(APB2, 12U)>,
+		 <&rcc STM32_SRC_CKPER SPI123_SEL(4)>;
+
+	/* Use channel 3 for SPI1_TX_DMA (38) and channel 0 for SPI1_RX_DMA (37).
+	 * Source: RM0433 STM32H7x Reference Manual, Table 102 */
+	dmas = <&dmamux1 11 38 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_VERY_HIGH)
+		 &dmamux1 8 37 (STM32_DMA_PERIPH_RX | STM32_DMA_PRIORITY_VERY_HIGH)>;
+	dma-names = "tx", "rx";
+
+	/* This field is used to point at our CS pin */
+	cs-gpios = <&gpioa 4 (GPIO_PULL_UP)>;
+};
+
+/*
+ * Additional pinctrl nodes for SPI4 sleep states (both dev and prod variants).
+ * Keeping active-low NSS high and driving SCK, MISO, and MOSI low when SPI4 is
+ * suspended avoids sensor current leakage.
+ */
+&pinctrl {
+	gpio_out_high_pe11: gpio_out_high_pe11 {
+		pinmux = <STM32_PINMUX('E', 11, GPIO)>;
+		output-high;
+	};
+	gpio_out_low_pe12: gpio_out_low_pe12 {
+		pinmux = <STM32_PINMUX('E', 12, GPIO)>;
+		output-low;
+	};
+	gpio_out_low_pe13: gpio_out_low_pe13 {
+		pinmux = <STM32_PINMUX('E', 13, GPIO)>;
+		output-low;
+	};
+	gpio_out_low_pe14: gpio_out_low_pe14 {
+		pinmux = <STM32_PINMUX('E', 14, GPIO)>;
+		output-low;
+	};
+
+	gpio_out_high_pe4: gpio_out_high_pe4 {
+		pinmux = <STM32_PINMUX('E', 4, GPIO)>;
+		output-high;
+	};
+	gpio_out_low_pe2: gpio_out_low_pe2 {
+		pinmux = <STM32_PINMUX('E', 2, GPIO)>;
+		output-low;
+	};
+	gpio_out_low_pe5: gpio_out_low_pe5 {
+		pinmux = <STM32_PINMUX('E', 5, GPIO)>;
+		output-low;
+	};
+	gpio_out_low_pe6: gpio_out_low_pe6 {
+		pinmux = <STM32_PINMUX('E', 6, GPIO)>;
+		output-low;
+	};
+};
+
+/ {
+	zephyr,user {
+		spi4_prod_default = <&spi4_nss_pe4 &spi4_sck_pe2
+				     &spi4_miso_pe5 &spi4_mosi_pe6>;
+		spi4_prod_sleep = <&gpio_out_high_pe4 &gpio_out_low_pe2
+				   &gpio_out_low_pe5 &gpio_out_low_pe6>;
+		spi4-prod-gpios = <&gpioe 2 0>, <&gpioe 4 0>, <&gpioe 5 0>,
+				  <&gpioe 6 0>;
+	};
+};
+
+&spi4 {
+	/*
+	 * pinctrl-0 ("default") is inherited from upstream google_icetower.dts
+	 * (pins PE11-PE14 for dev hardware). Add pinctrl-1 ("sleep") for dev
+	 * hardware; production hardware states (pins PE2, PE4-PE6) are applied
+	 * dynamically at boot via pinctrl_update_states() from /zephyr,user.
+	 */
+	pinctrl-1 = <&gpio_out_high_pe11 &gpio_out_low_pe12
+		     &gpio_out_low_pe13 &gpio_out_low_pe14>;
+	pinctrl-names = "default", "sleep";
+
+	/* Select hsi_ker_ck as source clock for SPI4 */
+	clocks = <&rcc STM32_CLOCK(APB2, 13U)>,
+		 <&rcc STM32_SRC_HSI_KER SPI45_SEL(3)>;
+
+	/* Use channel 1 for SPI4_TX_DMA (84) and channel 4 for SPI4_RX_DMA (83).
+	 * Source: RM0433 STM32H7x Reference Manual, Table 102 */
+	dmas = <&dmamux1 9 84 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)
+	       &dmamux1 12 83 (STM32_DMA_PERIPH_RX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx", "rx";
+};
+
+/*
+ * Extend SRAM1 to cover contiguous SRAM1, SRAM2 and SRAM3 (288kB total).
+ * Disable SRAM2 and SRAM3 to avoid generating overlapping linker regions.
+ */
+&sram1 {
+	reg = <0x30000000 DT_SIZE_K(288)>;
+	zephyr,memory-region = "SRAM1";
+};
+
+&sram2 {
+	status = "disabled";
+};
+
+&sram3 {
+	status = "disabled";
+};
+
+/*
+ * Upstream Ethernet node contains references to sram2 and sram3 nodes.
+ * Remove it to avoid unresolved phandles to disabled nodes.
+ */
+/delete-node/ &mac;
+
+/*
+ * Configure PLL1_P to 400 MHz.
+ * There is a number of restrictions on the possible values of the PLL parameters:
+ *  - the PLL input reference frequency f_{ref1_ck} = f_{HSI}/M must be between
+ *    1 MHz and 16 MHz
+ *  - PLL1 P must be an even number (2, 4, ..., 128)
+ *  - the wide-range VCO (VCOH) frequency f_{vco_ck} = f_{ref1_ck} × N must stay
+ *    within 192–836 MHz on Rev Y silicon (192–960 MHz on Rev V)
+ *
+ * The parameters below result in 400 MHz PLL output while meeting those constraints.
+ * 64 (HSI) * 50 (N) / 4 (M) / 2 (P) = 400 (PLL1_P)
+ */
+&pll {
+	div-m = <4>;
+	mul-n = <50>;
+	div-p = <2>;
+	clocks = <&clk_hsi>;
+	/* Keep the PLL disabled to prevent the clock control driver from
+	 * enabling it on every wake-up.
+	 */
+	status = "disabled";
+};
+
+&pwr {
+	voltage-scale=<3>;
+};
+
+&usart1 {
+	/* Select hsi_ker_ck as source clock for USART1 */
+	clocks = <&rcc STM32_CLOCK(APB2, 4U)>,
+		 <&rcc STM32_SRC_HSI_KER USART16_SEL(3)>;
+
+	/* USART1 pins inherited from google_icetower */
+	pinctrl-1 = <&analog_pa9 &analog_pa10>;
+	pinctrl-names = "default", "sleep";
+};
+
+&lptim1 {
+	/* To use LPTIM1 as system timer, two clock sources need to be provided:
+	 *   APB1 bus clock that powers the register interface of LPTIM1,
+	 *   LSI that powers the timer's counter.
+	 */
+	clocks = <&rcc STM32_CLOCK(APB1, 9)>,
+		 <&rcc STM32_SRC_LSI LPTIM1_SEL(4)>;
+	st,prescaler = <1>;
+	status = "okay";
+};

@@ -9,6 +9,7 @@ def register_npcx9_project(
     project_name,
     extra_kconfig_base_files=(),
     extra_kconfig_proj_files=(),
+    extra_modules=(),
     boards=None,
 ):
     """Register an npcx9 based variant of ocelot."""
@@ -32,7 +33,7 @@ def register_npcx9_project(
             # Additional project-specific KConfig customization.
             *extra_kconfig_proj_files,
         ],
-        modules=["cmsis_6", "ec", "pigweed", "nanopb"],
+        modules=["cmsis_6", "ec", "pigweed", "nanopb", *extra_modules],
         boards=boards,
     )
 
@@ -104,19 +105,23 @@ def register_mec172x_project(
 
 def register_rtk59_project(
     project_name,
+    dts_overlays=None,
     extra_kconfig_base_files=(),
     extra_kconfig_proj_files=(),
     extra_modules=(),
 ):
     """Register a realtek based variant of ocelot."""
-    register_rtk_project(
+    if dts_overlays is None:
+        dts_overlays = [
+            here / "common.overlay",
+            here / project_name / "project.overlay",
+        ]
+
+    return register_rtk_project(
         project_name=project_name,
         boards=["ocelot"],
         zephyr_board="realtek/rts5912",
-        dts_overlays=[
-            here / "common.overlay",
-            here / project_name / "project.overlay",
-        ],
+        dts_overlays=dts_overlays,
         kconfig_files=[
             # Common to all projects.
             here / "program.conf",
@@ -142,6 +147,23 @@ register_npcx9_project(
 
 register_npcx9_project(
     project_name="blanc",
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
+)
+
+register_ish_project(
+    project_name="blanc-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "blanc-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "dsp_comms.conf",
+        here / "blanc-ish" / "project.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
 )
 
 # For use on RVP SKU3
@@ -176,6 +198,19 @@ register_ish_project(
     ],
 )
 
+register_ish_project(
+    project_name="hekla-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "hekla-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "hekla-ish" / "project.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
+)
+
 # For realtek
 register_rtk59_project(
     project_name="ojal",
@@ -187,7 +222,29 @@ register_rtk59_project(
 
 register_rtk59_project(
     project_name="hekla",
-    extra_modules=["google-private", "pigweed", "nanopb"],
+    dts_overlays=[
+        here / "common.overlay",
+        here / "hekla" / "project.overlay",
+        here / "hekla" / "keyboard.dtsi",
+    ],
+    extra_modules=["pigweed", "nanopb"],
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
+)
+
+register_rtk59_project(
+    project_name="heklas",
+    dts_overlays=[
+        here / "common.overlay",
+        here / "hekla" / "project.overlay",
+        here / "heklas" / "keyboard.dtsi",
+    ],
+    extra_modules=["pigweed", "nanopb"],
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+        here / "hekla" / "project.conf",
+    ],
 )
 
 matsu = register_it8xxx2_project(
@@ -203,6 +260,10 @@ matsu.variant(
     ],
 )
 
+register_it8xxx2_project(
+    project_name="pelion",
+    chip="it8xxx2/it82002bw",
+)
 
 register_ish_project(
     project_name="matsu-ish",
@@ -214,6 +275,20 @@ register_ish_project(
     kconfig_files=[
         here / "matsu-ish" / "prj.conf",
         here / "matsu-ish" / "motionsense.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
+)
+
+register_ish_project(
+    project_name="pelion-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "pelion-ish" / "pelion-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "pelion-ish" / "prj.conf",
+        here / "pelion-ish" / "motionsense.conf",
         here / ".." / ".." / "ish.conf",
     ],
 )
@@ -249,7 +324,7 @@ register_rtk59_project(
 )
 
 register_it8xxx2_project(
-    project_name="coolum",
+    project_name="libra",
     chip="it8xxx2/it82002bw",
     extra_kconfig_base_files=[
         here / "rvp_program.conf",
@@ -257,11 +332,44 @@ register_it8xxx2_project(
     ],
 )
 
+register_it8xxx2_project(
+    project_name="oncilla",
+    chip="it8xxx2/it82002bw",
+    extra_kconfig_base_files=[
+        here / "rvp_program.conf",
+        here / "dsp_comms.conf",
+    ],
+)
+
+register_it8xxx2_project(
+    project_name="coolum",
+    chip="it8xxx2/it82002bw",
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
+)
+
+register_ish_project(
+    project_name="coolum-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "coolum-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "dsp_comms.conf",
+        here / "coolum-ish" / "prj.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
+)
+
 # Note for reviews, do not let anyone edit these assertions, the addresses
 # must not change after the first RO release.
 assert_rw_fwid_DO_NOT_EDIT(project_name="blanc", addr=0x80144)
 assert_rw_fwid_DO_NOT_EDIT(project_name="hekla", addr=0x80404)
+assert_rw_fwid_DO_NOT_EDIT(project_name="heklas", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="kodkod", addr=0x80404)
+assert_rw_fwid_DO_NOT_EDIT(project_name="libra", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu_it82000", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-npcx", addr=0x80144)
@@ -270,4 +378,6 @@ assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-mchp", addr=0x40318)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ojal", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocicat", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-rtk", addr=0x80404)
+assert_rw_fwid_DO_NOT_EDIT(project_name="oncilla", addr=0x60098)
+assert_rw_fwid_DO_NOT_EDIT(project_name="pelion", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="coolum", addr=0x60098)

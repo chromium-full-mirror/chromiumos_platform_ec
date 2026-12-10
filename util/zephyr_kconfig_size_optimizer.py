@@ -121,7 +121,6 @@ def is_log_kconfig(sym_name: str) -> bool:
         "PRINTK",
         "BOOT_BANNER",
         "ASSERT",
-        "ASSERT_LEVEL",
         "LOG_DEFAULT_LEVEL",
         "LOG_MAX_LEVEL",
         "LOG_BUFFER_SIZE",
@@ -134,7 +133,6 @@ def is_log_kconfig(sym_name: str) -> bool:
         for suffix in [
             "_LOG_LEVEL",
             "_DEBUG_LEVEL",
-            "_ASSERT_LEVEL",
             "_LOG_LEVEL_OFF",
             "_LOG_LEVEL_ERR",
             "_LOG_LEVEL_WRN",
@@ -147,6 +145,7 @@ def is_log_kconfig(sym_name: str) -> bool:
         "LOG_LEVEL" in upper
         or "DEBUG_LEVEL" in upper
         or upper.startswith("LOG_")
+        or upper.startswith("ASSERT_MODULE_")
     ):
         return True
     return False

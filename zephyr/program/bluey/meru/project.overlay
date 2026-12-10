@@ -11,7 +11,7 @@
 #include "../interrupts.dtsi"
 #include "../adc.dtsi"
 #include "../common.dtsi"
-#include <meru/overlay.dtsi>
+#include "lightbar.dtsi"
 
 /* meru project DTS includes */
 
@@ -82,6 +82,11 @@
 			irq-pin = <&gpio_gsc_ec_voldn_btn_odl>;
 			flags = <GPIO_INT_EDGE_BOTH>;
 			handler = "button_interrupt";
+		};
+		int_tablet_mode: tablet_mode {
+			irq-pin = <&gpio_lid_360_l>;
+			flags = <GPIO_INT_EDGE_BOTH>;
+			handler = "gmr_tablet_switch_isr";
 		};
 		int_lid_360: lid_360 {
 			irq-pin = <&gpio_lid_360_l>;

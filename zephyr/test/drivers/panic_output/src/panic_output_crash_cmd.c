@@ -287,7 +287,7 @@ ZTEST(panic_output, test_console_cmd__null_bad_param)
 
 	rv = run_crash_command(3, cmd, K_FOREVER);
 
-	zassert_equal(EC_ERROR_PARAM1, rv, "Command returned %d", rv);
+	zassert_equal(-EINVAL, rv, "Command returned %d", rv);
 	zassert_equal(SIGSEGV, signal_received);
 	zassert_equal(1, signal_count);
 }
@@ -299,7 +299,7 @@ ZTEST(panic_output, test_console_cmd__bad_param_null)
 
 	rv = run_crash_command(2, cmd, K_FOREVER);
 
-	zassert_equal(EC_ERROR_PARAM1, rv, "Command returned %d", rv);
+	zassert_equal(-EINVAL, rv, "Command returned %d", rv);
 	zassert_equal(0, signal_count);
 }
 
@@ -310,7 +310,7 @@ ZTEST(panic_output, test_console_cmd__bad_param)
 
 	rv = run_crash_command(2, cmd, K_FOREVER);
 
-	zassert_equal(EC_ERROR_PARAM1, rv, "Command returned %d", rv);
+	zassert_equal(-EINVAL, rv, "Command returned %d", rv);
 	zassert_equal(0, signal_count);
 }
 
@@ -321,7 +321,7 @@ ZTEST(panic_output, test_console_cmd__no_param)
 
 	rv = run_crash_command(1, cmd, K_FOREVER);
 
-	zassert_equal(EC_ERROR_PARAM1, rv, "Command returned %d", rv);
+	zassert_equal(-EINVAL, rv, "Command returned %d", rv);
 	zassert_equal(0, signal_count);
 }
 

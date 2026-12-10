@@ -11,6 +11,7 @@
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/util.h>
 
 #include <host_command.h>
@@ -173,17 +174,19 @@ EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_KEYBOARD_FACTORY_TEST,
 			      keyboard_factory_test, EC_VER_MASK(0),
 			      struct ec_response_keyboard_factory_test);
 
-static int command_kbfactorytest(int argc, const char **argv)
+static int command_kbfactorytest(const struct shell *sh, size_t argc,
+				 const char **argv)
 {
 	uint16_t shorted;
 
 	shorted = keyboard_factory_test_scan();
 
-	ccprintf("Keyboard factory test: shorted=%04x (%d, %d)\n", shorted,
-		 shorted >> 8, shorted & 0xff);
+	shell_print(sh, "Keyboard factory test: shorted=%04x (%d, %d)", shorted,
+		    shorted >> 8, shorted & 0xff);
 
-	return EC_SUCCESS;
+	return 0;
 }
 
-DECLARE_CONSOLE_COMMAND(kbfactorytest, command_kbfactorytest, "kbfactorytest",
-			"Run the keyboard factory test");
+SHELL_CMD_REGISTER(kbfactorytest, NULL,
+		   SHELL_HELP("Run the keyboard factory test", "kbfactorytest"),
+		   command_kbfactorytest);

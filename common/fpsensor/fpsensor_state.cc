@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "common.h"
 #include "compile_time_macros.h"
 #include "ec_commands.h"
@@ -16,10 +15,14 @@
 #include "fpsensor_driver.h"
 #include "fpsensor_matcher.h"
 #include "host_command.h"
+#include "mkbp_event.h"
 #include "openssl/mem.h"
 #include "system.h"
 #include "task.h"
 #include "util.h"
+
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/ringq.h>
 
 #ifdef CONFIG_ZEPHYR
 #include <zephyr/shell/shell.h>
@@ -54,7 +57,6 @@ struct fpsensor_context global_context = {
 	.template_newly_enrolled = FP_NO_SUCH_TEMPLATE,
 	.templ_valid = 0,
 	.templ_dirty = 0,
-	.fp_events = 0,
 	.sensor_mode = 0,
 	.current_capture_type = FP_CAPTURE_TYPE_INVALID,
 	.fp_image_frame_params_cache = {},
@@ -68,6 +70,11 @@ struct fpsensor_context global_context = {
 		}},
 	.fp_positive_match_salt = {{0}},
         .template_encrypted_id = FP_NO_SUCH_TEMPLATE,
+	.fp_events_buf = {},
+	.fp_events_ringq = SYS_RINGQ_INIT(
+		global_context.fp_events_buf, sizeof(fp_event_t),
+		CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE),
+	.fp_events_lock = {},
 };
 
 int fp_tpm_seed_is_set(void)
@@ -87,6 +94,9 @@ __test_only void fp_task_simulate(void)
 
 void fp_clear_finger_context(uint16_t idx)
 {
+	if (idx >= FP_MAX_FINGER_COUNT) {
+		return;
+	}
 	OPENSSL_cleanse(fp_template[idx], sizeof(fp_template[0]));
 	OPENSSL_cleanse(global_context.fp_positive_match_salt[idx],
 			sizeof(global_context.fp_positive_match_salt[0]));
@@ -106,6 +116,7 @@ void fp_reset_context()
 			sizeof(global_context.user_id));
 	fp_disable_positive_match_secret(
 		&global_context.positive_match_secret_state);
+	fp_clear_events();
 	for (uint16_t idx = 0; idx < FP_MAX_FINGER_COUNT; idx++)
 		fp_clear_finger_context(idx);
 }
@@ -132,13 +143,66 @@ void fp_reset_and_clear_context(void)
 		CPRINTS("Failed to init sensor");
 }
 
+enum ec_error_list fp_push_event(fp_event_t event)
+{
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_put(&global_context.fp_events_ringq, &event);
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
+		CPRINTS("FP event queue full, dropping event 0x%x", event);
+		return EC_ERROR_OVERFLOW;
+	}
+
+	return EC_SUCCESS;
+}
+
+static std::optional<fp_event_t> fp_pop_event_internal(bool *has_more)
+{
+	fp_event_t event = 0;
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_get(&global_context.fp_events_ringq, &event);
+
+	if (has_more != nullptr) {
+		*has_more = !sys_ringq_empty(&global_context.fp_events_ringq);
+	}
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
+		return std::nullopt;
+	}
+	return event;
+}
+
+std::optional<fp_event_t> fp_pop_event(void)
+{
+	return fp_pop_event_internal(nullptr);
+}
+
+void fp_clear_events(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+
+	sys_ringq_reset(&global_context.fp_events_ringq);
+	k_spin_unlock(&global_context.fp_events_lock, key);
+}
+
 int fp_get_next_event(uint8_t *out)
 {
-	uint32_t event_out = atomic_clear(&global_context.fp_events);
+	bool has_more = false;
+	std::optional<fp_event_t> event_out = fp_pop_event_internal(&has_more);
 
-	memcpy(out, &event_out, sizeof(event_out));
+	if (!event_out.has_value()) {
+		return -EC_ERROR_UNAVAILABLE;
+	}
 
-	return sizeof(event_out);
+	memcpy(out, &*event_out, sizeof(*event_out));
+
+	if (has_more) {
+		mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
+	}
+
+	return sizeof(*event_out);
 }
 DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_FINGERPRINT, fp_get_next_event);
 
@@ -390,6 +454,26 @@ fp_command_context(struct ec_host_cmd_handler_args *args)
 	case FP_CONTEXT_GET_RESULT:
 		if (global_context.sensor_mode & FP_MODE_RESET_SENSOR)
 			return EC_HOST_CMD_BUSY;
+
+		static_assert(sizeof(global_context.user_id) ==
+			      sizeof(p->userid));
+
+		/* Allow idempotent retries if user ID matches. */
+		if (safe_memcmp(global_context.user_id.data(), p->userid,
+				global_context.user_id.size()) == 0) {
+			return EC_HOST_CMD_SUCCESS;
+		}
+
+		/*
+		 * Once a user ID has been set, mutating the session context
+		 * identifier out-of-band is prohibited. This enforces the
+		 * security invariant that the active user ID remains strictly
+		 * bound to the currently loaded template set.
+		 */
+		if (global_context.fp_encryption_status &
+		    FP_CONTEXT_USER_ID_SET) {
+			return EC_HOST_CMD_ACCESS_DENIED;
+		}
 
 		memcpy(global_context.user_id.data(), p->userid,
 		       sizeof(global_context.user_id));

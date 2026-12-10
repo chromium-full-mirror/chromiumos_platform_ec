@@ -431,12 +431,13 @@ static int set_range(struct motion_sensor_t *s, int range, int rnd)
 
 	switch (s->type) {
 	case MOTIONSENSE_TYPE_ACCEL:
-		/* Adjust and check rounded value for acc. */
-		if (rnd && (newrange < LSM6DSM_ACCEL_NORMALIZE_FS(newrange)))
-			newrange *= 2;
+		range = clamp(range, LSM6DSM_ACCEL_FS_MIN_VAL,
+			      LSM6DSM_ACCEL_FS_MAX_VAL);
+		newrange = LSM6DSM_ACCEL_NORMALIZE_FS(range);
 
-		if (newrange > LSM6DSM_ACCEL_FS_MAX_VAL)
-			newrange = LSM6DSM_ACCEL_FS_MAX_VAL;
+		/* Adjust and check rounded value for acc. */
+		if (rnd && (range > newrange))
+			newrange *= 2;
 
 		reg_val = LSM6DSM_ACCEL_FS_REG(newrange);
 		break;
@@ -739,7 +740,7 @@ static int read_temp(const struct motion_sensor_t *s, int *temp)
 
 	RETURN_ERROR(st_raw_read_n_noinc(s->port, s->i2c_spi_addr_flags,
 					 LSM6DSM_OUT_TEMP_L_ADDR, raw, 2));
-	*temp = C_TO_K(25 + (int)raw[1]);
+	*temp = C_TO_K(25 + (int8_t)raw[1]);
 
 	return EC_SUCCESS;
 }

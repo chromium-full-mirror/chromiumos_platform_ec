@@ -25,7 +25,7 @@ FAKE_VALUE_FUNC(int, get_data_rate, const struct motion_sensor_t *);
 FAKE_VALUE_FUNC(int, get_rms_noise, const struct motion_sensor_t *);
 
 extern struct motion_sensor_t *body_sensor;
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 extern float var_threshold;
 extern float confidence_delta;
 #else
@@ -92,6 +92,10 @@ ZTEST_USER(bodydetectmode, test_setbodydetectionmode_forced)
 		      "unexpected body detect initial mode: %d",
 		      body_detect_state);
 
+	ret = shell_execute_cmd(get_ec_shell(), "bodydetectmode");
+	zassert_equal(ret, EC_SUCCESS, "unexpected command return status: %d",
+		      ret);
+
 	/**
 	 * Set body detect mode to "off", since it defaults "on".
 	 */
@@ -129,6 +133,11 @@ ZTEST_USER(bodydetectmode, test_setbodydetectionmode_forced)
 	ret = shell_execute_cmd(get_ec_shell(), "bodydetectmode reset");
 	zassert_equal(ret, EC_SUCCESS, "unexpected command return status: %d",
 		      ret);
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
+	body_detect_state = body_detect_get_state();
+	zassert_equal(body_detect_state, BODY_DETECTION_ON_BODY,
+		      "unexpected body detect mode: %d", body_detect_state);
+#endif
 	k_sleep(K_SECONDS(1));
 	body_detect_state = body_detect_get_state();
 	zassert_equal(body_detect_state, BODY_DETECTION_ON_BODY,
@@ -144,8 +153,8 @@ ZTEST_USER(bodydetectmode, test_setbodydetectionmode_too_many_args)
 
 	ret = shell_execute_cmd(get_ec_shell(),
 				"bodydetectmode too many arguments");
-	zassert_equal(ret, EC_ERROR_PARAM_COUNT,
-		      "unexpected command return status: %d", ret);
+	zassert_equal(ret, -EINVAL, "unexpected command return status: %d",
+		      ret);
 }
 
 /**
@@ -156,8 +165,8 @@ ZTEST_USER(bodydetectmode, test_setbodydetectionmode_unknown_arg)
 	int ret;
 
 	ret = shell_execute_cmd(get_ec_shell(), "bodydetectmode X");
-	zassert_equal(ret, EC_ERROR_PARAM1,
-		      "unexpected command return status: %d", ret);
+	zassert_equal(ret, -EINVAL, "unexpected command return status: %d",
+		      ret);
 }
 
 ZTEST_SUITE(bodydetectmode, drivers_predicate_post_main, NULL,
@@ -198,7 +207,7 @@ static void body_detect_init_after(void *state)
 #define DEFAULT_CONFIDENCE_DELTA CONFIG_BODY_DETECTION_CONFIDENCE_DELTA
 #define DEFAULT_VAR_THRESHOLD CONFIG_BODY_DETECTION_VAR_THRESHOLD
 
-#if !defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if !defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 static uint64_t calculate_expected_confidence_delta(int range,
 						    int confidence_delta)
 {
@@ -232,7 +241,7 @@ ZTEST_USER(bodydetectinit, test_defaultparams)
 	 * body_detect_reset was already called in body_detect_init_before.
 	 * No need to invoke it here.
 	 */
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 	zassert_equal(confidence_delta, DEFAULT_CONFIDENCE_DELTA);
 	zassert_equal(var_threshold, DEFAULT_VAR_THRESHOLD);
 #else
@@ -269,7 +278,7 @@ ZTEST_USER(bodydetectinit, test_customparams)
 	memset(&params, 0, sizeof(params));
 
 	body_detect_reset();
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 	zassert_equal(confidence_delta, DEFAULT_CONFIDENCE_DELTA);
 	zassert_equal(var_threshold, DEFAULT_VAR_THRESHOLD);
 #else
@@ -290,7 +299,7 @@ ZTEST_USER(bodydetectinit, test_customparams)
 	params.var_threshold = 3000;
 
 	body_detect_reset();
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 	zassert_equal(confidence_delta, 2900);
 	zassert_equal(var_threshold, 3000);
 #else
@@ -461,7 +470,7 @@ static void body_detect_sample_before(void *state)
 	params.var_threshold = 4000;
 
 	body_detect_reset();
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 	zassert_equal(confidence_delta, 3000);
 	zassert_equal(var_threshold, 4000);
 #else
@@ -521,7 +530,7 @@ ZTEST_USER(bodydetectsample, test_reallife_data)
 		      "expected state %d at %d[s]", BODY_DETECTION_OFF_BODY,
 		      cnt);
 
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 	/*
 	 * Run body_detect with small noise and 0.25Hz "breathing" signal
 	 * in Z-axis, should detect ON_BODY.
@@ -617,8 +626,7 @@ ZTEST_USER(bodydetectsample, test_reallife_data)
 #endif
 }
 
-/* Note: ALOGIRTHM spelling matches Kconfig.body_detection */
-#if defined(CONFIG_BODY_DETECTION_ALOGIRTHM_V2)
+#if defined(CONFIG_BODY_DETECTION_ALGORITHM_V2)
 static int body_detect_change_cnt;
 
 static void body_detect_change_hook(void)
@@ -627,6 +635,43 @@ static void body_detect_change_hook(void)
 }
 DECLARE_HOOK(HOOK_BODY_DETECT_CHANGE, body_detect_change_hook,
 	     HOOK_PRIO_DEFAULT);
+
+/**
+ * @brief TestPurpose: verify V2 body detection processes samples at the
+ * optimal 15Hz ODR (decimation_factor == 1).
+ */
+ZTEST_USER(bodydetectsample, test_optimal_odr)
+{
+	int i, cnt;
+	float fs = 15.0f;
+	int G_1 = 16384;
+
+	get_data_rate_fake.return_val = 15 * 1000;
+	time_fake_value = 0;
+	body_detect_reset();
+
+	/* Stationary samples at 15Hz must reach OFF_BODY. */
+	cnt = 2 * 60 * fs;
+	for (i = 0; i < cnt; i++) {
+		time_fake_value = (1000000 / fs * i);
+		body_sensor->xyz[X] = 0;
+		body_sensor->xyz[Y] = 0;
+		body_sensor->xyz[Z] = G_1;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_OFF_BODY, body_detect_get_state());
+
+	/* Motion at 15Hz must transition back to ON_BODY. */
+	for (i = 0; i < 60; i++) {
+		time_fake_value = (1000000 / fs * (cnt + i));
+		body_sensor->xyz[X] = (i % 2 == 0) ? G_1 : -G_1;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_ON_BODY, body_detect_get_state());
+
+	get_data_rate_fake.return_val = 50 * 1000;
+	body_detect_reset();
+}
 
 /**
  * @brief TestPurpose: verify ON_BODY hysteresis uses OFF_BODY_CON (10%) rather
@@ -679,6 +724,84 @@ ZTEST_USER(bodydetectsample, test_on_body_hysteresis)
 	}
 	zassert_equal(BODY_DETECTION_OFF_BODY, body_detect_get_state());
 	zassert_equal(1, body_detect_change_cnt);
+}
+
+/**
+ * @brief TestPurpose: verify V2 body detection clamps confidence_delta
+ * when confidence_delta > var_threshold or confidence_delta == 0.
+ */
+ZTEST_USER(bodydetectsample, test_confidence_delta_clamping)
+{
+	static const struct body_detect_params large_delta_params = {
+		.var_threshold = 1000,
+		.confidence_delta = 3000,
+	};
+	static const struct body_detect_params min_delta_params = {
+		.var_threshold = 1000,
+		.confidence_delta = 1,
+	};
+	int i, cnt;
+	float fs = 50.0f;
+	int G_1 = 16384;
+
+	body_sensor->bd_params = &large_delta_params;
+	time_fake_value = 0;
+	body_detect_reset();
+	zassert_true(confidence_delta > var_threshold);
+
+	/* Stationary samples must reach OFF_BODY even when
+	 * confidence_delta > var_threshold.
+	 */
+	cnt = 2 * 60 * fs;
+	for (i = 0; i < cnt; i++) {
+		time_fake_value = (1000000 / fs * i);
+		body_sensor->xyz[X] = 0;
+		body_sensor->xyz[Y] = 0;
+		body_sensor->xyz[Z] = G_1;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_OFF_BODY, body_detect_get_state());
+
+	/* Motion must transition back to ON_BODY. */
+	for (i = 0; i < 60; i++) {
+		time_fake_value = (1000000 / fs * (cnt + i));
+		body_sensor->xyz[X] = (i % 2 == 0) ? G_1 : -G_1;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_ON_BODY, body_detect_get_state());
+
+	/* Verify the minimal delta loaded from bd_params reaches OFF_BODY. */
+	body_sensor->bd_params = &min_delta_params;
+	time_fake_value = 0;
+	body_detect_reset();
+	zassert_equal(1.0f, confidence_delta);
+	for (i = 0; i < cnt; i++) {
+		time_fake_value = (1000000 / fs * i);
+		body_sensor->xyz[X] = 0;
+		body_sensor->xyz[Y] = 0;
+		body_sensor->xyz[Z] = 0;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_OFF_BODY, body_detect_get_state());
+
+	/* bd_params treats 0 as "use default", so force a zero delta directly
+	 * to verify the step boundary does not produce NaN.
+	 */
+	time_fake_value = 0;
+	body_detect_reset();
+	confidence_delta = 0.0f;
+	var_threshold = 0.0f;
+	for (i = 0; i < cnt; i++) {
+		time_fake_value = (1000000 / fs * i);
+		body_sensor->xyz[X] = 0;
+		body_sensor->xyz[Y] = 0;
+		body_sensor->xyz[Z] = 0;
+		body_detect();
+	}
+	zassert_equal(BODY_DETECTION_OFF_BODY, body_detect_get_state());
+
+	body_sensor->bd_params = NULL;
+	body_detect_reset();
 }
 #else
 /**
