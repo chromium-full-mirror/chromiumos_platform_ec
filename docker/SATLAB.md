@@ -77,7 +77,7 @@ per-EC `-model` (`it82002aw`, `rts5912`, or `npcx9m7f`), and
 > `/usr/local/bin/shivas` with
 > `-service-account-json /home/satlab/keys/pubsub-key-do-not-delete.json`.
 
-### Step 1: Set Common Variables on Your Workstation
+### Step 1: Set Common Variables and Verify Docker TLS on Your Workstation
 Run Steps 1–4 in the **same workstation shell** so the variables (including
 the `ALL_DUTS` list of newly added boards) persist across steps. Replace
 `mysatlab` with the real Satlab hostname or IP address:
@@ -90,6 +90,26 @@ POOLS="ec-dagwood,satlab-${SATLAB_ID}"
 ALL_DUTS=()
 echo "SATLAB_ID=${SATLAB_ID}"
 ```
+
+Before registering boards in `ec-dagwood`, verify that the Satlab `drone`
+container has Docker TLS configured (required by `test_dagwood_firmware` to
+launch `ec-builder` on `192.168.231.1:2376`):
+
+```bash
+ssh "${SATLAB}" 'PATH=/usr/local/bin:$PATH docker inspect -f "{{range .Config.Env}}{{println .}}{{end}}" drone | grep -E "^DOCKER_(HOST|CERT_PATH|TLS_VERIFY)="'
+```
+
+Expected output:
+
+```text
+DOCKER_CERT_PATH=/home/chromeos-test/.docker/certs
+DOCKER_HOST=tcp://192.168.231.1:2376
+DOCKER_TLS_VERIFY=true
+```
+
+If any of these values are empty, see the Docker TLS entry in
+[Section 7: Troubleshooting & Recovery](#7-troubleshooting--recovery) before
+joining `ec-dagwood`.
 
 ### Step 2: Register Each Dagwood Board (Repeat per Board)
 
@@ -399,6 +419,7 @@ Each EC family runs on its own scheduled builder targeting the matching
 | Issue | Cause | Fix |
 | :--- | :--- | :--- |
 | `Entity not found Name:dagwood-<BOARD_ID>` | `shivas add devboard-lse` run before `shivas add asset`. | Run `shivas add asset` first with `-type devboard -zone satlab`. |
+| `Error: Docker TLS certs not found in DOCKER_CERT_PATH or /var/run/docker-certs` | Satlab `drone` container has empty `DOCKER_CERT_PATH` / `DOCKER_HOST` / `DOCKER_TLS_VERIFY` (older ChromeOS Satlab OS image, failed `satlab-dockerd` boot, or Ubuntu Satlab where `DOCKER_TLS_ARGS` is commented out in `satlab_compose`). | Verify `docker volume ls \| grep docker_tls` and `docker inspect drone`. On ChromeOS Satlab, update to a current Satlab OS image and reboot so `satlab-dockerd` generates `/var/docker/certs/.env` and `docker_tls`. On Ubuntu Satlab, use a ChromeOS Satlab image or enable `DOCKER_TLS_ARGS` in `satlab_compose`. |
 | `Timed out waiting for Dagwood to enter DFU mode (0483:df11)` | Missing `--net=host` / `-v /run/udev:/run/udev:ro` on container, or Dagwood is running pre-DFU firmware. | Pass `--net=host -v /dev:/dev -v /run/udev:/run/udev:ro` to `docker run`; if firmware is older than DFU support, flash once via `--flasher openocd`. |
 | `Permission denied /dev/ttyACM*` | Container missing device cgroup permissions. | Pass `--privileged` or `--device-cgroup-rule="c *:* rmw"` with `-v /dev:/dev`. |
 | `0 devices found on i2c4` | MECC slot power is off or mux unconfigured. | On `/dev/ttyACM0`: run `ec power on` and `i2c_mux i2c-mux-a 0`. |
