@@ -528,9 +528,6 @@ static int nx20p348x_dump(int port)
 			return rv;
 		}
 		ccprintf("[0x%02x]: 0x%02x\n", reg_addr, reg);
-
-		/* Flush every call otherwise buffer may get full */
-		cflush();
 	}
 
 	return EC_SUCCESS;

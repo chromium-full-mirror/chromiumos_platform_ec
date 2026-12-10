@@ -1425,7 +1425,6 @@ static void dump_reg_range(int chgnum, int low, int high)
 			CPRINTF("0x%04x\n", regval);
 		else
 			CPRINTF("ERR (%d)\n", rv);
-		cflush();
 	}
 }
 

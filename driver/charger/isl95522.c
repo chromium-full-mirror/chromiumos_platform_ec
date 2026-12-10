@@ -465,7 +465,6 @@ static void dump_reg_range(int chgnum, int low, int high)
 	int regval;
 	int rv;
 
-	cflush();
 	for (reg = low; reg <= high; reg++) {
 		cprintf(CC_CHARGER, "[%Xh] = ", reg);
 		rv = isl95522_read(chgnum, reg, &regval);
@@ -473,7 +472,6 @@ static void dump_reg_range(int chgnum, int low, int high)
 			cprintf(CC_CHARGER, "0x%04x\n", regval);
 		else
 			cprintf(CC_CHARGER, "ERR (%d)\n", rv);
-		cflush();
 	}
 }
 

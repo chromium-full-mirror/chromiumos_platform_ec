@@ -2096,7 +2096,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!main_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}
@@ -2107,7 +2106,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!meas_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}
@@ -2118,7 +2116,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!chg_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}

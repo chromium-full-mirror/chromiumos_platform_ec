@@ -1303,7 +1303,6 @@ static void dump_reg_range(int chgnum, int low, int high)
 			cprintf(CC_CHARGER, "0x%04x\n", regval);
 		else
 			cprintf(CC_CHARGER, "ERR (%d)\n", rv);
-		cflush();
 	}
 }
 
