@@ -46,4 +46,5 @@ void system_set_shrspi_image_copy(enum ec_image new_image_copy)
 
 void system_set_image_copy(enum ec_image copy)
 {
+	shrspi_image_copy = copy;
 }

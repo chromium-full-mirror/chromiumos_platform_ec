@@ -581,8 +581,9 @@ test_export_static void pulse_entering_rw(void)
  * This function does not return.
  *
  * @param init_addr	Init address of target image
+ * @param copy		Target image copy, or EC_IMAGE_UNKNOWN for raw address
  */
-test_mockable_static void jump_to_image(uintptr_t init_addr)
+test_mockable_static void jump_to_image(uintptr_t init_addr, enum ec_image copy)
 {
 	void (*resetvec)(void);
 
@@ -612,6 +613,15 @@ test_mockable_static void jump_to_image(uintptr_t init_addr)
 
 	/* Call other hooks; these may add tags */
 	hook_notify(HOOK_SYSJUMP);
+
+	/*
+	 * Defer updating the active image copy until after HOOK_SYSJUMP so
+	 * hooks querying system_get_image_copy() still observe the source copy
+	 * while external-storage booters still see the target copy.
+	 */
+	if (IS_ENABLED(CONFIG_EXTERNAL_STORAGE) && copy != EC_IMAGE_UNKNOWN) {
+		system_set_image_copy(copy);
+	}
 
 	/* Flush UART output */
 	cflush();
@@ -681,7 +691,6 @@ system_run_image_copy_with_flags(enum ec_image copy, uint32_t add_reset_flags)
 	if (IS_ENABLED(CONFIG_EXTERNAL_STORAGE)) {
 		/* Jump to loader */
 		init_addr = system_get_lfw_address();
-		system_set_image_copy(copy);
 	} else if (IS_ENABLED(CONFIG_FW_RESET_VECTOR)) {
 		/* Get reset vector */
 		init_addr = system_get_fw_reset_vector(base);
@@ -704,7 +713,7 @@ system_run_image_copy_with_flags(enum ec_image copy, uint32_t add_reset_flags)
 	CPRINTS("Jumping to image %s (0x%08x)", ec_image_to_string(copy),
 		system_get_reset_flags());
 
-	jump_to_image(init_addr);
+	jump_to_image(init_addr, copy);
 
 	/* Should never get here */
 	return EC_ERROR_UNKNOWN;
@@ -1558,7 +1567,7 @@ static int command_sysjump(const struct shell *sh, size_t argc,
 		return -EINVAL;
 
 	shell_print(sh, "Jumping to 0x%08x", addr);
-	jump_to_image(addr);
+	jump_to_image(addr, EC_IMAGE_UNKNOWN);
 	return 0;
 }
 SHELL_CMD_ARG_REGISTER(sysjump, NULL,
