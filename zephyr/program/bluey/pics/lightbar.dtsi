@@ -1,0 +1,13 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+&led_pins2 {
+	led-segments = <8 4 2 1>;
+};
+
+&uart4_dev0 {
+	chain-length = <4>;
+	reset-delay = <200>;
+};
