@@ -58,7 +58,6 @@ static void show_val(const struct shell *sh, uint32_t address, uint32_t index,
 			shell_fprintf(sh, SHELL_NORMAL, "\\x%02x", val);
 		break;
 	}
-	cflush();
 }
 
 static int command_mem_dump(const struct shell *sh, size_t argc,
@@ -113,7 +112,6 @@ static int command_mem_dump(const struct shell *sh, size_t argc,
 		}
 	}
 	shell_fprintf(sh, SHELL_NORMAL, "\n");
-	cflush();
 	return 0;
 }
 

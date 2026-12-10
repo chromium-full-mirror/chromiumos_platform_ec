@@ -1427,7 +1427,6 @@ static int command_flash_read(const struct shell *sh, size_t argc, char **argv)
 		} else {
 			shell_fprintf(sh, SHELL_NORMAL, "\n%08x: %02x",
 				      offset + i, data[i]);
-			cflush();
 		}
 	}
 	shell_fprintf(sh, SHELL_NORMAL, "\n");

@@ -4,7 +4,6 @@
  */
 
 #include "common.h"
-#include "console.h"
 #include "usb_common.h"
 #include "usb_pd.h"
 #include "usb_pd_dpm_sm.h"
@@ -130,7 +129,6 @@ static
 				return -EINVAL;
 		} else if (!strcasecmp(argv[2], "dualrole")) {
 			if (argc < 4) {
-				cflush();
 				shell_fprintf(sh, SHELL_NORMAL,
 					      "dual-role toggling: ");
 				switch (pd_get_dual_role(port)) {
@@ -150,7 +148,6 @@ static
 					shell_print(sh, "force source");
 					break;
 				}
-				cflush();
 			} else {
 				if (!strcasecmp(argv[3], "on"))
 					pd_set_dual_role(port,
@@ -180,7 +177,6 @@ static
 	}
 
 	if (!strcasecmp(argv[2], "state")) {
-		cflush();
 		shell_fprintf(
 			sh, SHELL_NORMAL, "Port C%d CC%d, %s - Role: %s-%s",
 			port, pd_get_polarity(port) + 1,
@@ -209,8 +205,6 @@ static
 				shell_fprintf(sh, SHELL_NORMAL, " SPR");
 		}
 		shell_fprintf(sh, SHELL_NORMAL, "\n");
-
-		cflush();
 	} else if (!strcasecmp(argv[2], "srccaps")) {
 		pd_srccaps_dump(port);
 	} else if (!strcasecmp(argv[2], "cc")) {

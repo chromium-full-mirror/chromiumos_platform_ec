@@ -117,9 +117,6 @@ static void print_gpio_info(const struct shell *sh, int gpio)
 	}
 
 	shell_print(sh, "%s", gpio_get_name(gpio));
-
-	/* Flush console to avoid truncating output */
-	cflush();
 }
 
 static int command_gpio_get(const struct shell *sh, size_t argc, char **argv)

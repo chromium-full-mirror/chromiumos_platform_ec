@@ -1024,7 +1024,6 @@ static int command_i2ctest(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh, "\n**********final result **********");
 
-	cflush();
 	if (argc > 3) {
 		i2c_test_status(sh, &i2c_s_test->test_results, test_dev + 1);
 	} else {
@@ -1034,7 +1033,6 @@ static int command_i2ctest(const struct shell *sh, size_t argc, char **argv)
 			k_msleep(100);
 		}
 	}
-	cflush();
 
 	return 0;
 }

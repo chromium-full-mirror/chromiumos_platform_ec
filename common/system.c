@@ -1558,7 +1558,6 @@ static int command_sysjump(const struct shell *sh, size_t argc,
 		return -EINVAL;
 
 	shell_print(sh, "Jumping to 0x%08x", addr);
-	cflush();
 	jump_to_image(addr);
 	return 0;
 }
