@@ -71,7 +71,7 @@ LOG_MODULE_REGISTER(tps6699x, CONFIG_USBC_LOG_LEVEL);
 /* When initializing fails, delay retrying. This may be needed if the PDC is
  * still booting.
  */
-#define PDC_INIT_RETRY_DELAY_MS (50)
+#define PDC_INIT_RETRY_DELAY_MS (100)
 
 /* After executing GAID, the system is typically unavailable for 1s as the
  * system resets according to the reference manual. However, it has been seen to
@@ -88,7 +88,7 @@ LOG_MODULE_REGISTER(tps6699x, CONFIG_USBC_LOG_LEVEL);
 
 /** @brief The number of times to try to initialize the driver before quitting.
  */
-#define PDC_INIT_RETRY_MAX 3
+#define PDC_INIT_RETRY_MAX 20
 
 /**
  * @brief All raw_value data uses byte-0 for contains the register data was
@@ -776,9 +776,26 @@ static enum smf_state_result st_init_run(void *o)
 	union reg_interrupt pdc_interrupt = { .patch_loaded = 1 };
 	int rv;
 
+	/* Clear stale command/suspend wake events that cannot be handled in
+	 * ST_INIT (e.g. a command posted just before entering ST_INIT) so they
+	 * do not spin the thread while waiting for the retry delay. Do this
+	 * before checking check_comms_suspended() so a concurrent suspend
+	 * request is not missed.
+	 */
+	k_event_clear(&data->pdc_event, PDC_CMD_EVENT | PDC_CMD_COMPLETE_EVENT |
+						PDC_CMD_SUSPEND_REQUEST_EVENT);
+
 	/* Do not start executing commands if suspended */
 	if (check_comms_suspended()) {
 		set_state(data, ST_SUSPENDED);
+		return SMF_EVENT_HANDLED;
+	}
+
+	/* Wait for any pending retry or post-reset delay to elapse so
+	 * unrelated wake events (such as PDC_IRQ_EVENT) do not consume init
+	 * retries early.
+	 */
+	if (k_timer_remaining_get(&data->delayed_post) > 0) {
 		return SMF_EVENT_HANDLED;
 	}
 
@@ -1125,13 +1142,31 @@ static enum smf_state_result st_suspended_run(void *o)
 static void tps6699x_recover_from_bootloader_mode(struct pdc_data_t *data)
 {
 	static K_MUTEX_DEFINE(recovery_mutex);
+	struct pdc_config_t const *cfg = data->dev->config;
+	union reg_mode mode_reg;
+	uint32_t mode;
+	uint32_t reset_flags;
+	int rv;
 
-	/* Not in bootloader mode. Do nothing. */
-	if (data->info.is_running_flash_code) {
+	/* Read the mode register directly rather than relying on cached
+	 * data->info so a disconnected or unresponsive PDC does not trigger a
+	 * recovery reset.
+	 */
+	rv = tps_rd_mode(&cfg->i2c, &mode_reg);
+	if (rv) {
+		LOG_WRN("TI%d: Failed to read mode register (%d)",
+			cfg->connector_number, rv);
 		return;
 	}
 
-	uint32_t reset_flags = system_get_reset_flags();
+	memcpy(&mode, mode_reg.data, sizeof(mode));
+
+	/* Only recover if the PDC is explicitly in F211 bootloader mode. */
+	if (mode != REG_MODE_F211) {
+		return;
+	}
+
+	reset_flags = system_get_reset_flags();
 
 	/* Skip if not a cold boot. */
 	if (!(reset_flags &
@@ -1148,18 +1183,17 @@ static void tps6699x_recover_from_bootloader_mode(struct pdc_data_t *data)
 	LOG_INF("TI: Begin PDC recovery sequence");
 
 	for (int i = 0; i < ARRAY_SIZE(pdc_data); i++) {
-		struct pdc_config_t const *cfg = pdc_data[i]->dev->config;
-		int rv;
+		struct pdc_config_t const *port_cfg = pdc_data[i]->dev->config;
 
-		if (cfg->no_fw_update) {
+		if (port_cfg->no_fw_update) {
 			/* Don't reset a chip twice */
 			continue;
 		}
 
 		/* Send GAID cold reboot command */
-		rv = write_task_cmd(cfg, COMMAND_TASK_GAID, NULL);
+		rv = write_task_cmd(port_cfg, COMMAND_TASK_GAID, NULL);
 
-		LOG_INF("TI%d: Sent GAID (%d)", cfg->connector_number, rv);
+		LOG_INF("TI%d: Sent GAID (%d)", port_cfg->connector_number, rv);
 	}
 
 	LOG_INF("TI: Wait for reset delay and reboot");
