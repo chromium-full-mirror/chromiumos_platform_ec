@@ -19,6 +19,7 @@
 #include "usb_pd_dpm_sm.h"
 #include "usb_pd_tcpm.h"
 #include "usb_pe_sm.h"
+#include "usb_prl_sm.h"
 #include "usb_tc_sm.h"
 #include "util.h"
 
@@ -417,6 +418,84 @@ ZTEST_F(usb_pe_test_sink, test_sink_dpm_noop_preserves_pending_requests)
 	zassert_equal(PE_SNK_READY, get_state_pe(port));
 }
 
+/**
+ * @brief Test common no-op DPM requests on a PD 2.0 sink connection do not
+ * clobber co-pending valid requests or leak LOCALLY_INITIATED_AMS.
+ */
+ZTEST_F(usb_pe_test_sink, test_pe_sink_noop_common_dpm_requests_pd20)
+{
+	struct usb_pe_test_fixture *super_fixture = &fixture->fixture;
+	struct tcpci_partner_data *partner = &super_fixture->partner_emul;
+	const uint32_t updated_pdo = PDO_FIXED(9000, 3000, 0);
+	enum pd_data_role initial_role;
+	int port = TEST_USB_PORT;
+
+	disconnect_source_from_port(super_fixture->tcpci_emul,
+				    super_fixture->charger_emul);
+
+	tcpci_partner_init(partner, PD_REV20);
+	partner->extensions =
+		tcpci_src_emul_init(&super_fixture->src_ext, partner, NULL);
+	super_fixture->src_ext.pdo[0] =
+		PDO_FIXED(5000, 3000, PDO_FIXED_UNCONSTRAINED);
+	super_fixture->src_ext.pdo[1] = 0;
+	connect_source_to_port(partner, &super_fixture->src_ext, 0,
+			       super_fixture->tcpci_emul,
+			       super_fixture->charger_emul);
+
+	zassert_equal(prl_get_rev(port, TCPCI_MSG_SOP), PD_REV20);
+	pe_set_requested_vconn_role(port, pd_get_vconn_state(port) ?
+						  PD_ROLE_VCONN_SRC :
+						  PD_ROLE_VCONN_OFF);
+
+	/*
+	 * GET_REVISION and SEND_ALERT require PD 3.0+, so they are no-ops on
+	 * this PD 2.0 contract, and VCONN_SWAP is a no-op because the requested
+	 * VCONN role matches the current state. Alone, they should emit no PD
+	 * traffic and clear local AMS.
+	 */
+	tcpci_partner_common_clear_logged_msgs(partner);
+	tcpci_partner_common_enable_pd_logging(partner, true);
+	pd_dpm_request(port, DPM_REQUEST_GET_REVISION);
+	k_sleep(K_MSEC(50));
+	pd_dpm_request(port, DPM_REQUEST_SEND_ALERT);
+	k_sleep(K_MSEC(50));
+	pd_dpm_request(port, DPM_REQUEST_VCONN_SWAP);
+	k_sleep(K_MSEC(50));
+	tcpci_partner_common_enable_pd_logging(partner, false);
+	zassert_true(sys_slist_is_empty(&partner->msg_log),
+		     "No-op DPM requests unexpectedly sent PD messages");
+	zassert_false(pe_in_local_ams(port),
+		      "PE_FLAGS_LOCALLY_INITIATED_AMS leaked after no-op");
+
+	/*
+	 * Co-pending valid request after DPM_REQUEST_VCONN_SWAP must survive
+	 * and execute cleanly.
+	 */
+	initial_role = pd_get_data_role(port);
+	pd_dpm_request(port, DPM_REQUEST_VCONN_SWAP | DPM_REQUEST_DR_SWAP);
+	zassert_true(WAIT_FOR(pd_get_data_role(port) != initial_role,
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))),
+		     "Co-pending DPM_REQUEST_DR_SWAP was dropped");
+
+	super_fixture->src_ext.pdo[1] = updated_pdo;
+	pd_dpm_request(port, DPM_REQUEST_GET_REVISION | DPM_REQUEST_SEND_ALERT |
+				     DPM_REQUEST_SOURCE_CAP);
+	zassert_true(WAIT_FOR(pd_get_src_cap_cnt(port) >= 2 &&
+				      pd_get_src_caps(port)[1] == updated_pdo,
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))),
+		     "Co-pending DPM_REQUEST_SOURCE_CAP was dropped");
+	zassert_false(pe_in_local_ams(port),
+		      "PE_FLAGS_LOCALLY_INITIATED_AMS leaked after swap");
+
+	/* Unhandled request bit is cleared without leaking local AMS */
+	pd_dpm_request(port, (enum pd_dpm_request)BIT(30));
+	k_sleep(K_MSEC(50));
+	zassert_false(pe_in_local_ams(port),
+		      "PE_FLAGS_LOCALLY_INITIATED_AMS leaked after unhandled");
+	zassert_true(pe_is_running(port), "PE should remain running");
+}
+
 /* =========================================================================
  * Source Tests
  * ========================================================================= */
@@ -782,4 +861,74 @@ ZTEST_F(usb_pe_test_source, test_source_dpm_noop_preserves_pending_requests)
 	zassert_equal(2, pd_get_snk_cap_cnt(port),
 		      "Pending GET_SNK_CAPS was lost after no-op VCONN_SWAP");
 	zassert_equal(PE_SRC_READY, get_state_pe(port));
+}
+
+/**
+ * @brief Test common no-op DPM requests on a PD 2.0 source connection do not
+ * clobber co-pending valid requests or leak LOCALLY_INITIATED_AMS.
+ */
+ZTEST_F(usb_pe_test_source, test_pe_source_noop_common_dpm_requests_pd20)
+{
+	struct usb_pe_test_fixture *super_fixture = &fixture->fixture;
+	struct tcpci_partner_data *partner = &super_fixture->partner_emul;
+	const uint32_t updated_pdo =
+		PDO_FIXED(5000, 2000, PDO_FIXED_UNCONSTRAINED);
+	int port = TEST_USB_PORT;
+
+	disconnect_sink_from_port(super_fixture->tcpci_emul);
+
+	tcpci_partner_init(partner, PD_REV20);
+	partner->extensions =
+		tcpci_snk_emul_init(&super_fixture->snk_ext, partner, NULL);
+	super_fixture->snk_ext.pdo[0] = PDO_FIXED(5000, 500, 0);
+	super_fixture->snk_ext.pdo[1] = TEST_ADDED_PDO;
+	connect_sink_to_port(partner, super_fixture->tcpci_emul,
+			     super_fixture->charger_emul);
+
+	zassert_equal(prl_get_rev(port, TCPCI_MSG_SOP), PD_REV20);
+	pe_set_requested_vconn_role(port, pd_get_vconn_state(port) ?
+						  PD_ROLE_VCONN_SRC :
+						  PD_ROLE_VCONN_OFF);
+
+	/*
+	 * GET_REVISION and SEND_ALERT require PD 3.0+, so they are no-ops on
+	 * this PD 2.0 contract, and VCONN_SWAP is a no-op because the requested
+	 * VCONN role matches the current state. Alone, they should emit no PD
+	 * traffic and clear local AMS.
+	 */
+	tcpci_partner_common_clear_logged_msgs(partner);
+	tcpci_partner_common_enable_pd_logging(partner, true);
+	pd_dpm_request(port, DPM_REQUEST_GET_REVISION);
+	k_sleep(K_MSEC(50));
+	pd_dpm_request(port, DPM_REQUEST_SEND_ALERT);
+	k_sleep(K_MSEC(50));
+	pd_dpm_request(port, DPM_REQUEST_VCONN_SWAP);
+	k_sleep(K_MSEC(50));
+	tcpci_partner_common_enable_pd_logging(partner, false);
+	zassert_true(sys_slist_is_empty(&partner->msg_log),
+		     "No-op DPM requests unexpectedly sent PD messages");
+	zassert_false(pe_in_local_ams(port),
+		      "PE_FLAGS_LOCALLY_INITIATED_AMS leaked after no-op");
+
+	/*
+	 * Co-pending valid request after DPM_REQUEST_VCONN_SWAP must survive
+	 * and execute cleanly.
+	 */
+	super_fixture->snk_ext.pdo[1] = updated_pdo;
+	pd_dpm_request(port, DPM_REQUEST_VCONN_SWAP | DPM_REQUEST_GET_SNK_CAPS |
+				     DPM_REQUEST_GET_REVISION |
+				     DPM_REQUEST_SEND_ALERT);
+	zassert_true(WAIT_FOR(pd_get_snk_caps(port)[1] == updated_pdo,
+			      USEC_PER_SEC, k_sleep(K_MSEC(5))),
+		     "Co-pending DPM_REQUEST_GET_SNK_CAPS was dropped");
+	zassert_false(
+		pe_in_local_ams(port),
+		"PE_FLAGS_LOCALLY_INITIATED_AMS leaked after get_snk_cap");
+
+	/* Unhandled request bit is cleared without leaking local AMS */
+	pd_dpm_request(port, (enum pd_dpm_request)BIT(30));
+	k_sleep(K_MSEC(50));
+	zassert_false(pe_in_local_ams(port),
+		      "PE_FLAGS_LOCALLY_INITIATED_AMS leaked after unhandled");
+	zassert_true(pe_is_running(port), "PE should remain running");
 }
