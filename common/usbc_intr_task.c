@@ -211,7 +211,9 @@ void pd_shared_alert_task(void *p)
 			}
 			for (port = 0; port < CONFIG_USB_PD_PORT_MAX_COUNT;
 			     ++port) {
-				board_process_pd_alert(port);
+				port_mask = PD_STATUS_TCPC_ALERT_0 << port;
+				if ((want_alerts & port_mask) != 0)
+					board_process_pd_alert(port);
 			}
 		} while (have_alerts != 0);
 	}

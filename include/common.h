@@ -10,6 +10,7 @@
 
 #include "compile_time_macros.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdint.h>
 
@@ -417,6 +418,46 @@ enum ec_error_list {
 	EC_ERROR_INTERNAL_FIRST = 0x10000,
 	EC_ERROR_INTERNAL_LAST = 0x1FFFF
 };
+
+/**
+ * Convert an EC error code (enum ec_error_list) to a negative POSIX errno.
+ *
+ * @param rv	EC error code
+ * @return 0 on EC_SUCCESS, or negative errno value
+ */
+static inline int ec_error_to_errno(int rv)
+{
+	switch (rv) {
+	case EC_SUCCESS:
+		return 0;
+	case EC_ERROR_UNIMPLEMENTED:
+		return -ENOTSUP;
+	case EC_ERROR_OVERFLOW:
+		return -EOVERFLOW;
+	case EC_ERROR_TIMEOUT:
+		return -ETIMEDOUT;
+	case EC_ERROR_INVAL:
+	case EC_ERROR_PARAM1:
+	case EC_ERROR_PARAM2:
+	case EC_ERROR_PARAM3:
+	case EC_ERROR_PARAM4:
+	case EC_ERROR_PARAM5:
+	case EC_ERROR_PARAM6:
+	case EC_ERROR_PARAM7:
+	case EC_ERROR_PARAM8:
+	case EC_ERROR_PARAM9:
+	case EC_ERROR_PARAM_COUNT:
+		return -EINVAL;
+	case EC_ERROR_BUSY:
+		return -EBUSY;
+	case EC_ERROR_ACCESS_DENIED:
+		return -EACCES;
+	case EC_ERROR_TRY_AGAIN:
+		return -EAGAIN;
+	default:
+		return -EIO;
+	}
+}
 
 /*
  * Attribute to define functions to only be used in test code, causing

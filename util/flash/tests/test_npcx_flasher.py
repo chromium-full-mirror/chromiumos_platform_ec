@@ -5,6 +5,7 @@
 
 """Unit tests for NpcxSpiFlasher, NpcxUutFlasher, and NpcxJtagFlasher."""
 
+import time
 import unittest
 from unittest.mock import call
 from unittest.mock import MagicMock
@@ -205,6 +206,31 @@ class TestNpcxUutFlasher(unittest.TestCase):
         self.assertIn("--offset=0", write_calls[0])
         self.assertIn("--file=/tmp/ec.bin", write_calls[0])
 
+    def test_run_hold_reset_ccd(self) -> None:
+        """Holds gsc_ec_reset on CCD and skips the post-flash reset pulse."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.servo.get.return_value = "servo_v4p1_with_ccd_ti50"
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        self.servo.set.assert_any_call("gsc_ec_reset", "on")
+        # Only prepare_dut's _ec_reset() pulses cold_reset; cleanup skips it.
+        self.assertEqual(self.servo.set_many.call_count, 1)
+        expected_restore = call(
+            skip_controls=frozenset({"cold_reset", "gsc_ec_reset"})
+        )
+        self.assertEqual(
+            self.servo.restore_state.call_args_list,
+            [expected_restore, expected_restore],
+        )
+
 
 class TestNpcxJtagFlasher(unittest.TestCase):
     """Tests for NpcxJtagFlasher."""
@@ -280,6 +306,34 @@ class TestNpcxJtagFlasher(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "npcx_jtag"):
             self.flasher.execute_flash()
         mock_run.assert_not_called()
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset(self, _mock_sleep: MagicMock) -> None:
+        """Holds cold_reset after JTAG flashing and skips cold_reset:off."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.args.verify = False
+        self.servo.get.return_value = "servo_v4_with_servo_micro"
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        # prepare_dut pulses cold_reset on/off before flashing; _hold_mcu_reset
+        # re-asserts cold_reset:on and cleanup_dut must not release it.
+        self.assertEqual(
+            self.servo.set.call_args_list[-1],
+            call("cold_reset", "on"),
+        )
+        expected_restore = call(skip_controls=frozenset({"cold_reset"}))
+        self.assertEqual(
+            self.servo.restore_state.call_args_list,
+            [expected_restore, expected_restore],
+        )
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ test_export_static k_tid_t get_idle_thread(void)
 
 test_export_static k_tid_t get_sysworkq_thread(void)
 {
-	return k_sys_work_q.thread_id;
+	return k_work_queue_thread_get(&k_sys_work_q);
 }
 
 k_tid_t get_main_thread(void)
@@ -103,6 +103,13 @@ test_mockable k_tid_t get_hostcmd_thread(void)
 	return NULL;
 #endif
 }
+
+#if defined(CONFIG_SHIMMED_TASKS) && defined(CONFIG_HAS_TASK_FPSENSOR)
+k_tid_t get_fpsensor_thread(void)
+{
+	return FPSENSOR;
+}
+#endif
 
 static task_id_t thread_id_to_task_id(k_tid_t thread_id)
 {

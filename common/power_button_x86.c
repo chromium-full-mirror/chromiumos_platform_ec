@@ -224,13 +224,10 @@ test_export_static void set_initial_pwrbtn_state(void)
 			CPRINTS("PB init-jumped");
 		}
 		return;
-	} else if ((reset_flags & EC_RESET_FLAG_AP_OFF) ||
-		   (keyboard_scan_get_boot_keys() & BIT(BOOT_KEY_DOWN_ARROW))) {
-		/* Clear AP_OFF so that it won't be carried over to RW. */
-		system_clear_reset_flags(EC_RESET_FLAG_AP_OFF);
+	} else if (keyboard_scan_get_boot_keys() & BIT(BOOT_KEY_DOWN_ARROW)) {
 		/*
 		 * Reset triggered by keyboard-controlled reset, and down-arrow
-		 * was held down.  Or reset flags request AP off.
+		 * was held down.
 		 *
 		 * Leave the main processor off.  This is a fail-safe
 		 * combination for debugging failures booting the main
@@ -239,11 +236,27 @@ test_export_static void set_initial_pwrbtn_state(void)
 		 * Don't let the PCH see that the power button was pressed.
 		 * Otherwise, it might power on.
 		 */
+		/* Clear AP_OFF so that it won't be carried over to RW. */
+		system_clear_reset_flags(EC_RESET_FLAG_AP_OFF);
+		CPRINTS("PB init-off-bootkey");
+		power_button_pch_release();
+		return;
+	} else if (reset_flags & EC_RESET_FLAG_AP_OFF) {
+		/* Clear AP_OFF so that it won't be carried over to RW. */
+		system_clear_reset_flags(EC_RESET_FLAG_AP_OFF);
+		if (pwrbtn_state == PWRBTN_STATE_PRESSED) {
+			CPRINTS("PB init-off-pressed");
+			return;
+		}
 		CPRINTS("PB init-off");
 		power_button_pch_release();
 		return;
 	} else if (reset_flags & EC_RESET_FLAG_AP_IDLE) {
 		system_clear_reset_flags(EC_RESET_FLAG_AP_IDLE);
+		if (pwrbtn_state == PWRBTN_STATE_PRESSED) {
+			CPRINTS("PB idle-pressed");
+			return;
+		}
 		pwrbtn_state = PWRBTN_STATE_IDLE;
 		CPRINTS("PB idle");
 		return;

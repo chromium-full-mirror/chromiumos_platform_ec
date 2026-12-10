@@ -13,6 +13,7 @@
 #define PLATFORM_EC_ZEPHYR_INCLUDE_EMUL_TCPC_EMUL_TCPCI_PARTNER_COMMON_H_
 
 #include "ec_commands.h"
+#include "emul/emul_common_i2c.h"
 #include "emul/tcpc/emul_tcpci.h"
 #include "usb_pd.h"
 
@@ -60,6 +61,11 @@ struct tcpci_partner_data {
 	void *fifo_data;
 	/** Pointer to connected TCPCI emulator */
 	const struct emul *tcpci_emul;
+	/**
+	 * Cached common I2C data for the connected TCPCI emulator so in-flight
+	 * timeout handlers can lock data_mtx safely even across disconnect
+	 */
+	struct i2c_common_emul_data *common_i2c;
 	/** Queue for delayed messages */
 	sys_slist_t to_send;
 	/** Mutex for to_send queue */
@@ -123,11 +129,6 @@ struct tcpci_partner_data {
 	 * of send_goodcrc value.
 	 */
 	bool send_goodcrc;
-	/**
-	 * Mutex for TCPCI transmit handler. Should be used to synchronise
-	 * access to partner emulator with TCPCI emulator.
-	 */
-	struct k_mutex transmit_mutex;
 	/** Delayed work which is executed when response timeout occurs */
 	struct k_work_delayable sender_response_timeout;
 	/** Number of TCPM timeouts. Test may chekck if timeout occurs */

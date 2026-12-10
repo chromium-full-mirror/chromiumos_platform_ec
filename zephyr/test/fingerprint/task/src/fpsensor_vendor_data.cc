@@ -31,6 +31,7 @@
 #include <fpsensor/fpsensor_state.h>
 #include <fpsensor/fpsensor_vendor_data.h>
 #include <host_command.h>
+#include <task.h>
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
@@ -304,6 +305,58 @@ ZTEST_USER(fpsensor_vendor_data, test_nothing_to_sync_leaves_flash_alone)
 	zassert_mem_equal(before, after, sizeof(before));
 }
 
+namespace
+{
+/* -1 isn't a valid EC status, so a hook that never ran can't pass. */
+struct FlashWriteHookObservation {
+	int calls = 0;
+	task_id_t task_id = TASK_ID_INVALID;
+	int establish_session = -1;
+};
+FlashWriteHookObservation flash_write_hook_observation;
+
+/* Runs on fp_task while it writes vendor data back to flash. */
+void establish_session_in_flash_write()
+{
+	ec_params_fp_establish_session session_params{};
+
+	flash_write_hook_observation.calls++;
+	flash_write_hook_observation.task_id = task_get_current();
+	flash_write_hook_observation.establish_session =
+		ec_cmd_fp_establish_session(nullptr, &session_params);
+}
+} // namespace
+
+/*
+ * The write back touches no session state, so fp_task must not refuse
+ * EC_CMD_FP_ESTABLISH_SESSION while it writes vendor data to flash.
+ */
+ZTEST_USER(fpsensor_vendor_data, test_sync_does_not_refuse_establish_session)
+{
+	enroll_touch(100);
+
+	flash_write_hook_observation = {};
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET |
+					       FP_ENC_STATUS_SEED_SET;
+	cros_flash_emul_set_write_hook(establish_session_in_flash_write);
+
+	k_msleep(SYNC_DELAY_MS + SYNC_MARGIN_MS);
+
+	zassert_equal(flash_write_hook_observation.calls, 1);
+	zassert_equal(flash_write_hook_observation.task_id, TASK_ID_FPSENSOR);
+	/*
+	 * The session got past the busy check: it reset the context and failed
+	 * authenticating the zero-initialized enc_tpm_seed/tag in
+	 * session_params.
+	 */
+	zassert_equal(flash_write_hook_observation.establish_session,
+		      EC_RES_ERROR);
+	zassert_false(fp_tpm_seed_is_set());
+	/* The write back still completed. */
+	zassert_false(fp_vendor_data_pending());
+	zassert_true(flash_has_test_data());
+}
+
 static void *fpsensor_setup(void)
 {
 	zassert_true(device_is_ready(flash_dev));
@@ -330,7 +383,6 @@ static void fpsensor_before(void *f)
 		.acquire_image_result = FINGERPRINT_SENSOR_SCAN_GOOD,
 		.last_acquire_image_mode = -1,
 	};
-	uint32_t fp_events;
 
 	ARG_UNUSED(f);
 
@@ -353,7 +405,7 @@ static void fpsensor_before(void *f)
 	enroll_percent = 0;
 
 	/* Clear MKBP events from previous tests. */
-	fp_get_next_event((uint8_t *)&fp_events);
+	fp_clear_events();
 
 	/* Start from a flash region that doesn't contain the test data. */
 	cros_flash_emul_protect_reset();
@@ -362,5 +414,12 @@ static void fpsensor_before(void *f)
 	zassert_false(flash_has_test_data());
 }
 
-ZTEST_SUITE(fpsensor_vendor_data, NULL, fpsensor_setup, fpsensor_before, NULL,
-	    NULL);
+static void fpsensor_after(void *)
+{
+	cros_flash_emul_set_write_hook(nullptr);
+	global_context.fp_encryption_status &=
+		~(FP_CONTEXT_SESSION_NONCE_SET | FP_ENC_STATUS_SEED_SET);
+}
+
+ZTEST_SUITE(fpsensor_vendor_data, nullptr, fpsensor_setup, fpsensor_before,
+	    fpsensor_after, nullptr);

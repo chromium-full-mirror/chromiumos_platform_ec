@@ -8,8 +8,7 @@ project(rwsig)
 
 zephyr_include_directories(include)
 
-target_sources(app PRIVATE
-	src/rwsig.c
-)
+target_sources_ifdef(CONFIG_CROS_EC_RO app PRIVATE src/rwsig.c)
+target_sources_ifdef(CONFIG_CROS_EC_RW app PRIVATE src/rwsig_rw.c)
 
 add_subdirectory(${PLATFORM_EC}/zephyr/test/test_utils test_utils)

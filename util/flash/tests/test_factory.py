@@ -5,11 +5,14 @@
 
 """Unit tests for FlasherFactory and EC source tree chip deduction."""
 
+import pathlib
+import re
 import unittest
 from unittest.mock import MagicMock
 from unittest.mock import mock_open
 from unittest.mock import patch
 
+from flash import board_map
 from flash.board_map import get_chip_from_board
 from flash.factory import FlasherFactory
 from flash.factory import query_ec_source_tree
@@ -240,13 +243,100 @@ class TestFactory(unittest.TestCase):
         )
 
     def test_board_map_lookup(self) -> None:
-        """Verify legacy board_map lookup returns expected chip types."""
-        self.assertEqual(get_chip_from_board("veluza"), "it83xx")
-        self.assertEqual(get_chip_from_board("corsola"), "it83xx")
-        self.assertEqual(get_chip_from_board("brya"), "npcx_uut")
+        """Verify fallback board_map lookup returns expected chip types."""
+        self.assertEqual(get_chip_from_board("adlrvpm_ite"), "it83xx")
+        self.assertEqual(get_chip_from_board("it8xxx2_evb"), "ite_spi")
+        self.assertEqual(get_chip_from_board("bloonchipper"), "stm32")
         self.assertEqual(get_chip_from_board("buccaneer"), "npcx_spi")
+        self.assertEqual(get_chip_from_board("mtlrvpp_npcx"), "npcx_int_spi")
+        self.assertEqual(get_chip_from_board("ptlrvp_npcx"), "npcx_uut")
+        self.assertEqual(get_chip_from_board("mtlrvpp_mchp"), "mchp_int_uart")
         self.assertEqual(get_chip_from_board("servo_v4p1"), "stm32_dfu")
+        self.assertIsNone(get_chip_from_board(""))
+        self.assertIsNone(get_chip_from_board("   "))
         self.assertIsNone(get_chip_from_board("nonexistent_board"))
+
+    def test_board_map_matches_bash_flash_ec(self) -> None:
+        """Verify board_map.py tables and flasher routing match util/flash_ec."""
+        flash_ec_path = pathlib.Path(__file__).resolve().parents[2] / "flash_ec"
+        bash_src = flash_ec_path.read_text(encoding="utf-8")
+        bash_arrays = {}
+        for match in re.finditer(
+            r"^(BOARDS_[A-Z0-9_]+)=\((.*?)\)", bash_src, re.M | re.S
+        ):
+            entries = set()
+            for line in match.group(2).splitlines():
+                entries.update(line.split("#", 1)[0].split())
+            bash_arrays[match.group(1)] = entries
+
+        expected_mappings = (
+            ("BOARDS_STM32_DFU", "stm32_dfu", Stm32DfuFlasher),
+            ("BOARDS_STM32", "stm32", Stm32UartFlasher),
+            ("BOARDS_NPCX_5M5G_JTAG", "npcx_5m5g_jtag", NpcxJtagFlasher),
+            ("BOARDS_NPCX_SPI", "npcx_spi", NpcxSpiFlasher),
+            ("BOARDS_NPCX_INT_SPI", "npcx_int_spi", NpcxSpiFlasher),
+            ("BOARDS_NPCX_INT_SPI_UUT", "npcx_uut", NpcxUutFlasher),
+            ("BOARDS_IT83XX", "it83xx", IteI2cFlasher),
+            ("BOARDS_IT83XX_SPI_PROGRAMMING", "ite_spi", FlashromFlasher),
+            ("BOARDS_MCHP_INT_UART", "mchp_int_uart", MchpFlasher),
+        )
+        non_chip_bash_arrays = {
+            "BOARDS_SPI_1800MV",
+            "BOARDS_HOLD_COLD_RESET_DBG_HDR",
+            "BOARDS_RAIDEN",
+        }
+        expected_array_names = {name for name, _, _ in expected_mappings}
+        self.assertEqual(
+            set(bash_arrays) - non_chip_bash_arrays, expected_array_names
+        )
+        py_array_names = {
+            name for name in vars(board_map) if name.startswith("BOARDS_")
+        }
+        self.assertEqual(py_array_names, expected_array_names)
+        self.assertEqual(
+            board_map.CHIP_BOARD_SETS,
+            tuple(
+                (expected_chip, getattr(board_map, array_name))
+                for array_name, expected_chip, _ in expected_mappings
+            ),
+        )
+
+        self.servo.get.side_effect = ServoError("ec_chip unavailable")
+        for array_name, expected_chip, expected_cls in expected_mappings:
+            with self.subTest(array=array_name):
+                py_boards = getattr(board_map, array_name)
+                self.assertIsInstance(py_boards, frozenset)
+                self.assertEqual(py_boards, bash_arrays[array_name])
+                for board in sorted(bash_arrays[array_name]):
+                    self.assertEqual(get_chip_from_board(board), expected_chip)
+                    self.args.chip = None
+                    self.args.board = board
+                    flasher = FlasherFactory.create(self.servo, self.args)
+                    self.assertIsInstance(flasher, expected_cls)
+
+        # Boards whose ec_chip comes from servod or mixed-EC baseboards must
+        # not be hardcoded in board_map.py (matching util/flash_ec).
+        servod_or_mixed_boards = (
+            "corsola",
+            "cozmo",
+            "dedede",
+            "elm",
+            "fizz",
+            "jacuzzi",
+            "kalista",
+            "kench",
+            "kukui",
+            "nissa",
+            "oak",
+            "poppy",
+            "rambi",
+            "scarlet",
+            "trogdor",
+            "veluza",
+        )
+        for board in servod_or_mixed_boards:
+            with self.subTest(board=board):
+                self.assertIsNone(get_chip_from_board(board))
 
     def test_ite_spi_flashrom_with_servo_micro(self) -> None:
         """Route it8xxx2 to FlashromFlasher when connected via servo_micro."""

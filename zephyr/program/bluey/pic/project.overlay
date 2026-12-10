@@ -12,17 +12,15 @@
 #include "../adc.dtsi"
 #include "../common.dtsi"
 #include "../psl.dtsi"
-#include <pic/overlay.dtsi>
+#include "lightbar.dtsi"
 
 /* pic project DTS includes */
 
 #include "gpios.dtsi"
 #include "fan.dtsi"
 #include "i2c.dtsi"
-#include "keyboard.dtsi"
 #include "temp_sensors.dtsi"
 #include "battery.dtsi"
-#include "led.dtsi"
 
 /* pic overrides follow... */
 
@@ -47,6 +45,16 @@
 			handler = "extpower_interrupt";
 		};
 	};
+};
+
+wake_source_pgood: &psl_in4_gp02 {
+	/* PGOOD_ACOK_ODL */
+	psl-in-mode = "edge";
+	psl-in-pol = "low-falling";
+};
+
+&power_ctrl_psl {
+	pinctrl-0 = <&psl_in1_gpd2 &psl_in2_gp00 &psl_in3_gp01 &psl_in4_gp02>;
 };
 
 &binman {
@@ -76,7 +84,7 @@
 	uart4_dev0: uart4_dev0 {
 		status = "okay";
 		chain-length = <8>;
-		reset-delay = <200>;
+		reset-delay = <280>;
 		bits-per-symbol = <5>;
 		one-symbol = <BINARY(1,1,1,0,0)>;
 		zero-symbol = <BINARY(1,0,0,0,0)>;

@@ -37,3 +37,62 @@ tests:
     - CONFIG_TEST_BOARD_RESTRICTED_CONSOLE=y
     extra_dtc_overlay_files:
     - ./boards/bloonchipper/bloonchipper.dtsi
+  fpmcu.dartmonkey.power:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_POWER=y
+    - CONFIG_PM=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.power_dev:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_POWER=y
+    - CONFIG_TEST_BOARD_POWER_DEV=y
+    - CONFIG_PM=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.ec_quirks:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_EC_QUIRKS=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.init_dev:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_INIT=y
+    - CONFIG_TEST_BOARD_INIT_DEV=y
+    - CONFIG_PM_DEVICE=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.init_prod:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_INIT=y
+    - CONFIG_TEST_BOARD_INIT_PROD=y
+    - CONFIG_PM_DEVICE=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.init_prod_no_pm:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_INIT=y
+    - CONFIG_TEST_BOARD_INIT_PROD=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+  fpmcu.dartmonkey.init_highside_err:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_INIT=y
+    - CONFIG_TEST_BOARD_INIT_PROD=y
+    - CONFIG_PM_DEVICE=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi
+    - ./boards/dartmonkey/div_highside_open_drain.dtsi
+  fpmcu.dartmonkey.clock:
+    extra_configs:
+    - CONFIG_TEST_BOARD_DARTMONKEY=y
+    - CONFIG_TEST_BOARD_CLOCK=y
+    extra_dtc_overlay_files:
+    - ./boards/dartmonkey/dartmonkey.dtsi

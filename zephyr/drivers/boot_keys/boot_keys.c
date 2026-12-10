@@ -158,16 +158,6 @@ static void boot_keys_timeout_handler(struct k_work *work)
 {
 	boot_keys_release_only = true;
 
-	/* Don't check when jumping from RO to RW. */
-	if (system_jumped_late()) {
-		return;
-	}
-
-	/* Only check if reset is from GSC through the reset pin. */
-	if ((system_get_reset_flags() & EC_RESET_FLAG_RESET_PIN) == 0) {
-		return;
-	}
-
 	if (boot_keys_counter > POPCOUNT(boot_keys_value)) {
 		LOG_WRN("boot_keys: stray keys, skipping");
 		return;
@@ -195,6 +185,18 @@ static void boot_keys_init(void)
 {
 	k_work_init_delayable(&boot_keys_timeout_dwork,
 			      boot_keys_timeout_handler);
+
+	/*
+	 * Recovery/boot keys are only sampled on a reset asserted through
+	 * the reset pin, never after a late sysjump (which preserves
+	 * EC_RESET_FLAG_RESET_PIN from RO).
+	 */
+	if (system_jumped_late() ||
+	    (system_get_reset_flags() & EC_RESET_FLAG_RESET_PIN) == 0) {
+		boot_keys_release_only = true;
+		return;
+	}
+
 	k_work_reschedule(&boot_keys_timeout_dwork,
 			  K_MSEC(BOOT_KEYS_SETTLE_TIME_MS));
 

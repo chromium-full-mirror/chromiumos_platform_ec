@@ -3,6 +3,7 @@
  * found in the LICENSE file.
  */
 
+#include "chipset.h"
 #include "common.h"
 #include "hooks.h"
 #include "host_command.h"
@@ -11,7 +12,6 @@
 #include <zephyr/device.h>
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/atomic.h>
 
 #include <heci.h>
 
@@ -68,8 +68,8 @@ struct cros_ec_ishtp_msg {
 } __ec_align4;
 
 enum heci_cros_ec_channel {
-	CROS_EC_COMMAND = 1, /* initiated from AP */
-	CROS_MKBP_EVENT, /* initiated from EC */
+	HECI_CROS_EC_COMMAND = 1, /* initiated from AP */
+	HECI_CROS_MKBP_EVENT, /* initiated from EC */
 };
 static uint8_t response_buffer[HECI_CROS_EC_RESPONSE_BUF_SIZE] __aligned(4);
 static struct host_packet heci_packet;
@@ -84,26 +84,28 @@ static K_SEM_DEFINE(cros_ec_ishtp_event_sem, 0, 1);
 static uint32_t cros_ec_ishtp_event;
 static uint32_t heci_cros_ec_conn_id;
 
-static atomic_t host_in_sleep;
-
 int heci_send_mkbp_event(uint32_t *timestamp)
 {
-	struct cros_ec_ishtp_msg evt;
+	struct cros_ec_ishtp_msg evt = { 0 };
 	struct mrd_t m = { 0 };
+	bool sleeping = chipset_in_state(CHIPSET_STATE_ANY_SUSPEND);
 
 	/*
-	 * Do not attempt to send MKBP events over HECI while the AP is
-	 * suspended (S0ix/S3). When the AP is in S0ix, it cannot ACK the
-	 * ISH2HOST doorbell, which would block the caller (e.g. SYSWORKQ via
-	 * force_mkbp_if_events) in ipm_sedi_send() for 1000 ms while holding
-	 * dev_lock and device_write_lock. Return EC_ERROR_BUSY so MKBP defers
-	 * cleanly until the AP resumes.
+	 * Without an MKBP wakeup mask, do not ring the ISH2HOST doorbell while
+	 * the AP is suspended (S0ix/S3), or sensor FIFOs will wake the AP or
+	 * exhaust flow-control credits.
+	 *
+	 * When CONFIG_PLATFORM_EC_MKBP_EVENT_WAKEUP_MASK is enabled,
+	 * common/mkbp_event.c already filters out non-wake events before
+	 * calling here, so any event reaching this path in S0ix should wake
+	 * the AP.
 	 */
-	if (atomic_get(&host_in_sleep) != 0) {
+	if (!IS_ENABLED(CONFIG_PLATFORM_EC_MKBP_EVENT_WAKEUP_MASK) &&
+	    sleeping) {
 		return EC_ERROR_BUSY;
 	}
 
-	evt.hdr.channel = CROS_MKBP_EVENT;
+	evt.hdr.channel = HECI_CROS_MKBP_EVENT;
 	evt.hdr.status = 0;
 	m.buf = &evt;
 	m.len = sizeof(evt);
@@ -111,11 +113,17 @@ int heci_send_mkbp_event(uint32_t *timestamp)
 	*timestamp = __hw_clock_source_read();
 
 	/*
-	 * Non-blocking send: if host flow control credit is 0, do not block or
-	 * starve host commands. Return EC_ERROR_BUSY so common/mkbp_event.c
-	 * defers and retries cleanly via its 1-second timer.
+	 * Non-blocking send: in S0, return EC_ERROR_BUSY if credit is 0 so
+	 * mkbp_event.c retries when credit returns. In S0ix, if the host does
+	 * not wake (e.g. wakeup disabled in sysfs) and credits run out, return
+	 * EC_SUCCESS so mkbp_event.c stops after 3 failed_attempts instead of
+	 * retrying forever at 1 Hz.
 	 */
 	if (!heci_send_nowait(heci_cros_ec_conn_id, &m)) {
+		if (sleeping) {
+			LOG_WRN("Failed to send S0ix wake MKBP event");
+			return EC_SUCCESS;
+		}
 		return EC_ERROR_BUSY;
 	}
 
@@ -128,7 +136,7 @@ static void heci_send_hostcmd_response(struct host_packet *pkt)
 		(struct cros_ec_ishtp_msg *)response_buffer;
 	struct mrd_t m = { 0 };
 
-	out->hdr.channel = CROS_EC_COMMAND;
+	out->hdr.channel = HECI_CROS_EC_COMMAND;
 	out->hdr.status = 0;
 	/* id is already set in the receiving method */
 
@@ -147,7 +155,7 @@ static void cros_ec_ishtp_process_msg(uint8_t *msg, const size_t msg_size)
 	struct cros_ec_ishtp_msg *in = (void *)msg;
 	struct cros_ec_ishtp_msg *out = (void *)response_buffer;
 
-	if (in->hdr.channel != CROS_EC_COMMAND) {
+	if (in->hdr.channel != HECI_CROS_EC_COMMAND) {
 		LOG_ERR("Unknown HECI packet 0x%02x", in->hdr.channel);
 		return;
 	}
@@ -292,14 +300,12 @@ host_command_host_sleep_event(struct ec_host_cmd_handler_args *args)
 	case HOST_SLEEP_EVENT_S3_SUSPEND:
 	case HOST_SLEEP_EVENT_S3_WAKEABLE_SUSPEND:
 		LOG_INF("%s: suspend", __FILE__);
-		atomic_set(&host_in_sleep, 1);
 		hook_notify(HOOK_CHIPSET_SUSPEND);
 		break;
 
 	case HOST_SLEEP_EVENT_S0IX_RESUME:
 	case HOST_SLEEP_EVENT_S3_RESUME:
 		LOG_INF("%s: resume", __FILE__);
-		atomic_clear(&host_in_sleep);
 		hook_notify(HOOK_CHIPSET_RESUME);
 		break;
 

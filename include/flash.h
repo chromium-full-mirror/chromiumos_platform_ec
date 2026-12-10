@@ -13,6 +13,8 @@
 
 #include <stdbool.h>
 
+#include <zephyr/shell/shell.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -55,7 +57,7 @@ int crec_flash_bank_start_offset(int bank);
 
 int crec_flash_bank_erase_size(int bank);
 
-void crec_flash_print_region_info(void);
+void crec_flash_print_region_info(const struct shell *sh);
 
 /* Number of physical flash banks */
 #define PHYSICAL_BANKS CONFIG_FLASH_MULTIPLE_REGION

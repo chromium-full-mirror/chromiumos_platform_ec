@@ -1,0 +1,41 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	pwmleds {
+		compatible = "pwm-leds";
+
+		pwm_power_led: pwm_power_led {
+			pwms = <&pwm2 PWM_CHANNEL_0 PWM_HZ(324)
+				PWM_POLARITY_NORMAL>;
+		};
+	};
+
+	led_pins: pwm-led-pins {
+		compatible = "cros-ec,pwm-led-pins";
+
+		power_led: combo-power-led {
+			led-id = "EC_LED_ID_POWER_LED";
+			led-pwms = <&pwm_power_led>;
+
+			power_led_off: color-power-off {
+				led-color = "LED_OFF";
+				led-values = <0>;
+			};
+
+			power_led_blue: color-power-blue {
+				led-color = "LED_BLUE";
+				led-values = <100>;
+			};
+		};
+	};
+};
+
+&pwm2 {
+	status = "okay";
+	prescaler-cx = <PWM_PRESCALER_C4>;
+	pinctrl-0 = <&pwm2_gpa2_default>;
+	pinctrl-names = "default";
+};

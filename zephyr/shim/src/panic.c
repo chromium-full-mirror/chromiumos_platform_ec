@@ -84,6 +84,8 @@ LOG_MODULE_REGISTER(panic, LOG_LEVEL_INF);
 #define PANIC_REG_EXCEPTION(pdata) ((pdata)->cm.regs[1])
 #define PANIC_REG_REASON(pdata) ((pdata)->cm.regs[3])
 #define PANIC_REG_INFO(pdata) ((pdata)->cm.regs[4])
+#define PANIC_ARCH_POST_COPY(pdata) \
+	((pdata)->flags |= PANIC_DATA_FLAG_FRAME_VALID)
 #elif defined(CONFIG_RISCV) && !defined(CONFIG_64BIT)
 /*
  * Not all registers are passed in the context from Zephyr
@@ -114,20 +116,25 @@ LOG_MODULE_REGISTER(panic, LOG_LEVEL_INF);
 #define PANIC_REG_EXCEPTION(pdata) ((pdata)->riscv.mcause)
 #define PANIC_REG_REASON(pdata) ((pdata)->riscv.regs[11])
 #define PANIC_REG_INFO(pdata) ((pdata)->riscv.regs[10])
+#define PANIC_ARCH_POST_COPY(pdata)
 #elif defined(CONFIG_X86)
 #define PANIC_ARCH PANIC_ARCH_X86
-#define PANIC_REG_LIST(M, M_GPR) \
-	M(eax, x86.eax, eax)     \
-	M(ebx, x86.ebx, ebx)     \
-	M(ecx, x86.ecx, ecx)     \
-	M(edx, x86.edx, edx)     \
-	M(esi, x86.esi, esi)     \
-	M(edi, x86.edi, edi)     \
-	M(cs, x86.cs, cs)        \
-	M(eip, x86.eip, eip)
-#define PANIC_REG_EXCEPTION(pdata) ((pdata)->x86.eflags)
-#define PANIC_REG_REASON(pdata) ((pdata)->x86.vector)
-#define PANIC_REG_INFO(pdata) ((pdata)->x86.error_code)
+#define PANIC_REG_LIST(M, M_GPR)      \
+	M_GPR(eax, x86.eax, eax)      \
+	M_GPR(ebx, x86.ebx, ebx)      \
+	M_GPR(ecx, x86.ecx, ecx)      \
+	M_GPR(edx, x86.edx, edx)      \
+	M_GPR(esi, x86.esi, esi)      \
+	M_GPR(edi, x86.edi, edi)      \
+	M(cs, x86.cs, cs)             \
+	M(eip, x86.eip, eip)          \
+	M(eflags, x86.eflags, eflags) \
+	M(errorCode, x86.error_code, err_code)
+#define PANIC_REG_EXCEPTION(pdata) (pdata->x86.eflags)
+#define PANIC_REG_REASON(pdata) (pdata->x86.vector)
+#define PANIC_REG_INFO(pdata) (pdata->x86.error_code)
+#define PANIC_ARCH_POST_COPY(pdata) \
+	((pdata)->x86.task_id = (uint8_t)(uintptr_t)k_current_get())
 #elif defined(CONFIG_ARCH_POSIX)
 #define PANIC_ARCH PANIC_ARCH_POSIX
 #define PANIC_REG_LIST(M, M_GPR) \
@@ -135,6 +142,8 @@ LOG_MODULE_REGISTER(panic, LOG_LEVEL_INF);
 #define PANIC_REG_EXCEPTION(pdata) ((pdata)->posix.exception)
 #define PANIC_REG_REASON(pdata) ((pdata)->posix.reason)
 #define PANIC_REG_INFO(pdata) ((pdata)->posix.info)
+#define PANIC_ARCH_POST_COPY(pdata) \
+	((pdata)->posix.exception = (uint8_t)(uintptr_t)k_current_get())
 #else
 /* Not implemented for this arch */
 #error "Unsupported architecture for PANIC_ARCH"
@@ -201,11 +210,8 @@ void panic_data_write_esf(const struct arch_esf *esf)
 	struct panic_data *pdata = panic_data_reset(NULL);
 
 	if (esf) {
-		if (PANIC_ARCH == PANIC_ARCH_CORTEX_M) {
-			pdata->flags |= PANIC_DATA_FLAG_FRAME_VALID;
-		}
-
 		PANIC_REG_LIST(PANIC_COPY_REGS, PANIC_COPY_REGS_GPR);
+		PANIC_ARCH_POST_COPY(pdata);
 	}
 
 	/* Finalize and flush the panic data to RAM before reboot. */
@@ -238,16 +244,26 @@ void panic_data_write_assert(const char *path, unsigned int line)
 	panic_data_finalize(pdata);
 }
 
-void panic_data_write_watchdog_warning(uintptr_t pc,
-				       const struct k_thread *thread)
+void panic_data_write_watchdog(uintptr_t pc, const struct k_thread *thread)
 {
 	struct panic_data *const pdata = panic_data_reset(NULL);
 
-	panic_set_reason_reg(pdata, PANIC_SW_WATCHDOG_WARN);
+	panic_set_reason_reg(pdata, PANIC_SW_WATCHDOG);
 	panic_set_info_reg(pdata, (uint32_t)pc);
 	panic_set_exception_reg(pdata, (uint8_t)(uintptr_t)thread);
 
 	panic_data_finalize(pdata);
+}
+
+void panic_data_downgrade_watchdog(void)
+{
+	struct panic_data *const pdata = panic_get_data();
+
+	if (pdata && panic_get_reason_reg(pdata) == PANIC_SW_WATCHDOG &&
+	    !(pdata->flags & PANIC_DATA_FLAG_OLD_HOSTCMD)) {
+		panic_set_reason_reg(pdata, PANIC_SW_WATCHDOG_WARN);
+		panic_data_finalize(pdata);
+	}
 }
 
 void panic_data_write_fatal(unsigned int reason, const struct k_thread *thread)
@@ -310,7 +326,9 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 }
 #endif /* CONFIG_ZTEST_FATAL_HOOK */
 
-#ifdef CONFIG_PLATFORM_EC_DEBUG_ASSERT
+BUILD_ASSERT(!(IS_ENABLED(CONFIG_ASSERT_TEST) && !IS_ENABLED(CONFIG_TEST)));
+
+#if defined(CONFIG_ASSERT) && !defined(CONFIG_ASSERT_TEST)
 static bool in_assert;
 
 FUNC_NORETURN
@@ -366,8 +384,7 @@ __override void zassert_fail(const char *cond, const char *file,
 	if (IS_ENABLED(CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED))
 		command_crash_nested_handler();
 
-	if (!IS_ENABLED(CONFIG_ASSERT_NO_FILE_INFO) &&
-	    IS_ENABLED(CONFIG_PLATFORM_EC_PANIC_PRINT_STACK_ON_ASSERT)) {
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_PANIC_PRINT_STACK_ON_ASSERT)) {
 		print_stack_trace(k_current_get());
 	}
 
@@ -375,7 +392,7 @@ __override void zassert_fail(const char *cond, const char *file,
 
 	CODE_UNREACHABLE;
 }
-#endif /* CONFIG_PLATFORM_EC_DEBUG_ASSERT */
+#endif /* CONFIG_ASSERT && !CONFIG_ASSERT_TEST */
 
 uint32_t panic_get_reason_reg(const struct panic_data *pdata)
 {
@@ -452,21 +469,25 @@ test_export_static int panic_data_init(void)
 	 * image.
 	 */
 	if (is_watchdog_reset) {
-		/* If the panic reason is a watchdog warning, then change
-		 * the reason to a regular watchdog reason while preserving
-		 * the info and exception from the watchdog warning.
+		/*
+		 * Older RO images that skip boot-time watchdog handling still
+		 * write PANIC_SW_WATCHDOG_WARN with PANIC_DATA_FLAG_RO_IMAGE
+		 * and rely on RW to promote it. Recovered RW warnings carry
+		 * PANIC_DATA_FLAG_RW_IMAGE and fall through to hard watchdog.
 		 */
-		if (is_panic_new && reason == PANIC_SW_WATCHDOG_WARN) {
-			LOG_INF("Promoting watchdog warning to watchdog panic");
+		if (is_panic_new && reason == PANIC_SW_WATCHDOG_WARN &&
+		    (pdata->flags & PANIC_DATA_FLAG_RO_IMAGE)) {
+			LOG_INF("Promoting RO watchdog warning to watchdog panic");
 			panic_set_reason_reg(pdata, PANIC_SW_WATCHDOG);
 			panic_data_finalize(pdata);
 		} else if ((reason != PANIC_SW_WATCHDOG &&
 			    reason != PANIC_SW_WATCHDOG_HARD) ||
 			   !is_panic_new) {
-			/* The watchdog panic info may have already been
-			 * initialized by the watchdog handler, so only set it
-			 * here if the panic reason is not a watchdog or the
-			 * panic info has already been read, i.e. an old
+			/*
+			 * The watchdog panic info may have already been
+			 * initialized by the watchdog warning handler, so only
+			 * set it here if the panic reason is not a watchdog or
+			 * the panic info has already been read, i.e. an old
 			 * watchdog panic. Both RO and RW flags are unset
 			 * because source image is not known.
 			 */
@@ -498,7 +519,8 @@ static void panic_host_event_init(void)
 DECLARE_HOOK(HOOK_CHIPSET_STARTUP, panic_host_event_init, HOOK_PRIO_LAST);
 #endif
 
-#if defined(CONFIG_ZTEST) && defined(CONFIG_PLATFORM_EC_DEBUG_ASSERT)
+#if defined(CONFIG_ZTEST) && defined(CONFIG_ASSERT) && \
+	!defined(CONFIG_ASSERT_TEST)
 #include <zephyr/ztest.h>
 
 static void panic_assert_reset_rule_before(const struct ztest_unit_test *test,

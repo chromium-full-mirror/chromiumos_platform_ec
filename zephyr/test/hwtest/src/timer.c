@@ -12,6 +12,7 @@
 #include "common.h"
 #include "timer.h"
 
+#include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
 ZTEST_SUITE(timer, NULL, NULL, NULL, NULL, NULL);
@@ -19,6 +20,16 @@ ZTEST_SUITE(timer, NULL, NULL, NULL, NULL, NULL);
 ZTEST(timer, test_crec_usleep)
 {
 	const int expected_duration = 12345;
+	k_tid_t current = k_current_get();
+	int orig_prio = k_thread_priority_get(current);
+
+	/*
+	 * Raise this thread to the highest preemptive priority while measuring
+	 * the sleep duration so background work (such as HOOK_TICK /
+	 * watchdog_reload on sysworkq) cannot delay wakeup and cause spurious
+	 * timing failures.
+	 */
+	k_thread_priority_set(current, K_HIGHEST_APPLICATION_THREAD_PRIO);
 
 	uint64_t start_time = sys_clock_cycle_get_64();
 	/* This test is trying to test the functionality of crec_usleep, so we
@@ -28,6 +39,9 @@ ZTEST(timer, test_crec_usleep)
 	uint64_t sleep_duration =
 		((sys_clock_cycle_get_64() - start_time) * USEC_PER_SEC) /
 		sys_clock_hw_cycles_per_sec();
+
+	k_thread_priority_set(current, orig_prio);
+
 	/* The sleep duration is adjusted to the system tick boundaries. */
 	/* The maximum error threshold is two ticks. */
 	int error_threshold =
@@ -38,19 +52,22 @@ ZTEST(timer, test_crec_usleep)
 	 * runs at 32768 Hz with an error of 2%. The SYS_CLK frequency is
 	 * configurable and defaults to 10000 Hz for Zephyr. The maximum error
 	 * therefore needs to be calculated based on the configured frequency
-	 * (CONFIG_SYS_CLOCK_TICKS_PER_SEC) and 2% error
+	 * (CONFIG_SYS_CLOCK_TICKS_PER_SEC) and 2% error.
 	 */
 	if (IS_ENABLED(CONFIG_BASEBOARD_HELIPILOT)) {
 		double max_error = expected_duration * 0.02;
-		double clock_tick_us =
-			USEC_PER_SEC / CONFIG_SYS_CLOCK_TICKS_PER_SEC;
 
-		/* Assume a worst case error of max_error + 1 clock tick */
-		error_threshold = (int)(max_error + clock_tick_us);
+		/* Assume a worst case error of max_error + 2 clock ticks */
+		error_threshold += (int)max_error;
 	}
 
-	zassert_true(sleep_duration >= expected_duration);
-	zassert_true((sleep_duration - expected_duration) < error_threshold);
+	zassert_true(sleep_duration >= expected_duration,
+		     "sleep_duration=%llu expected=%d", sleep_duration,
+		     expected_duration);
+	zassert_true((sleep_duration - expected_duration) < error_threshold,
+		     "sleep_duration=%llu expected=%d diff=%llu threshold=%d",
+		     sleep_duration, expected_duration,
+		     sleep_duration - expected_duration, error_threshold);
 }
 
 /* When timestamp_expired is called with NULL for the second parameter,

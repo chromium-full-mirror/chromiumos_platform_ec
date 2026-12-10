@@ -38,12 +38,10 @@ ZTEST_USER(console_cmd_usb_pd, test_too_few_args)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_dump)
@@ -63,8 +61,7 @@ ZTEST_USER(console_cmd_usb_pd, test_dump)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd dump x");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_trysrc)
@@ -80,8 +77,7 @@ ZTEST_USER(console_cmd_usb_pd, test_trysrc)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd trysrc 5");
-	zassert_equal(rv, EC_ERROR_PARAM3, "Expected %d, but got %d",
-		      EC_ERROR_PARAM3, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_version)
@@ -98,12 +94,10 @@ ZTEST_USER(console_cmd_usb_pd, test_bad_port)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 5");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 5 tx");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_tx)
@@ -137,8 +131,7 @@ ZTEST_USER(console_cmd_usb_pd, test_dev)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0 dev x");
-	zassert_equal(rv, EC_ERROR_PARAM3, "Expected %d, but got %d",
-		      EC_ERROR_PARAM3, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_disable)
@@ -190,8 +183,7 @@ ZTEST_USER(console_cmd_usb_pd, test_bistsharemode)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd bistsharemode foo");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_hard)
@@ -217,8 +209,7 @@ ZTEST_USER(console_cmd_usb_pd, test_swap)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0 swap");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0 swap power");
 	zassert_equal(rv, EC_SUCCESS, "Expected %d, but got %d", EC_SUCCESS,
@@ -233,8 +224,7 @@ ZTEST_USER(console_cmd_usb_pd, test_swap)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0 swap x");
-	zassert_equal(rv, EC_ERROR_PARAM3, "Expected %d, but got %d",
-		      EC_ERROR_PARAM3, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_dualrole)
@@ -266,8 +256,7 @@ ZTEST_USER(console_cmd_usb_pd, test_dualrole)
 		      rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pd 0 dualrole x");
-	zassert_equal(rv, EC_ERROR_PARAM4, "Expected %d, but got %d",
-		      EC_ERROR_PARAM4, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	pd_set_dual_role(0, PD_DRP_TOGGLE_OFF);
 	CHECK_CONSOLE_CMD("pd 0 dualrole", "dual-role toggling: off",
@@ -324,11 +313,11 @@ ZTEST_USER(console_cmd_usb_pd, test_cc)
 
 static void set_device_vdo(int port, enum tcpci_msg_type type)
 {
-	union tbt_mode_resp_device device_resp;
+	union tbt_mode_resp_device device_resp = { 0 };
 	struct pd_discovery *dev_disc;
 
 	dev_disc = pd_get_am_discovery_and_notify_access(port, type);
-	dev_disc->svid_cnt = 1;
+	dev_disc->svid_cnt = 2;
 	dev_disc->svids[0].svid = USB_VID_INTEL;
 	dev_disc->svids[0].discovery = PD_DISC_COMPLETE;
 	dev_disc->svids[0].mode_cnt = 1;
@@ -338,6 +327,11 @@ static void set_device_vdo(int port, enum tcpci_msg_type type)
 	device_resp.vendor_spec_b0 = VENDOR_SPECIFIC_NOT_SUPPORTED;
 	device_resp.vendor_spec_b1 = VENDOR_SPECIFIC_NOT_SUPPORTED;
 	dev_disc->svids[0].mode_vdo[0] = device_resp.raw_value;
+	dev_disc->svids[1].svid = USB_SID_DISPLAYPORT;
+	dev_disc->svids[1].discovery = PD_DISC_COMPLETE;
+	dev_disc->svids[1].mode_cnt = 2;
+	dev_disc->svids[1].mode_vdo[0] = 0x11111111;
+	dev_disc->svids[1].mode_vdo[1] = 0x22222222;
 }
 
 static void set_active_cable_type(int port, enum tcpci_msg_type type,
@@ -360,17 +354,20 @@ ZTEST_USER(console_cmd_usb_pd, test_pe)
 	zassert_ok(rv, "Expected %d, but got %d", EC_SUCCESS, rv);
 
 	set_device_vdo(0, TCPCI_MSG_SOP);
-	rv = shell_execute_cmd(get_ec_shell(), "pe 0 dump");
-	zassert_ok(rv, "Expected %d, but got %d", EC_SUCCESS, rv);
+	CHECK_CONSOLE_CMD("pe 0 dump",
+			  "SVID[0]: 8087 MODES: [1] 00000001\r\n"
+			  "SVID[1]: ff01 MODES: [1] 11111111 [2] 22222222",
+			  EC_SUCCESS);
 
 	/* Handle error scenarios */
 	rv = shell_execute_cmd(get_ec_shell(), "pe 0");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pe x dump");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
+
+	rv = shell_execute_cmd(get_ec_shell(), "pe \" -1\" dump");
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_usb_pd, test_pdcable)
@@ -394,10 +391,11 @@ ZTEST_USER(console_cmd_usb_pd, test_pdcable)
 
 	/* Handle error scenarios */
 	rv = shell_execute_cmd(get_ec_shell(), "pdcable");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "pdcable t");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
+
+	rv = shell_execute_cmd(get_ec_shell(), "pdcable \" -1\"");
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }

@@ -79,10 +79,14 @@ static void *thermal_setup(void)
 	return &fixture;
 }
 
+void set_thermal_control_enabled(int fan, int enable);
+
 static void reset_thermal_state(struct thermal_fixture *fix)
 {
-	test_set_chipset_to_s0();
 	fan_set_count(CONFIG_FANS);
+	for (int fan = 0; fan < CONFIG_FANS; fan++) {
+		set_thermal_control_enabled(fan, 1);
+	}
 	seed_temp_sensors();
 
 	zassert_ok(gpio_emul_input_set(fix->pg_dsw_dev,
@@ -93,6 +97,8 @@ static void reset_thermal_state(struct thermal_fixture *fix)
 
 	memcpy(thermal_params, fix->initial_thermal_params,
 	       THERMAL_PARAMS_SIZE);
+
+	test_set_chipset_to_s0();
 
 #ifdef CONFIG_HOSTCMD_X86
 	host_events_restore(&fix->host_events_ctx);
@@ -289,19 +295,19 @@ ZTEST(thermal, test_thermal_control_release_hysteresis)
 ZTEST(thermal, test_console_thermalget)
 {
 	CHECK_CONSOLE_CMD("thermalget", "sensor", EC_SUCCESS);
+	CHECK_CONSOLE_CMD("temps", "K (= ", EC_SUCCESS);
 }
 
 ZTEST(thermal, test_console_thermalset)
 {
 	/* Invalid param counts */
-	CHECK_CONSOLE_CMD("thermalset", NULL, EC_ERROR_PARAM_COUNT);
-	CHECK_CONSOLE_CMD("thermalset 0", NULL, EC_ERROR_PARAM_COUNT);
-	CHECK_CONSOLE_CMD("thermalset 0 1 2 3 4 5 6 7", NULL,
-			  EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("thermalset", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("thermalset 0", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("thermalset 0 1 2 3 4 5 6 7", NULL, -EINVAL);
 
 	/* Invalid parameters */
-	CHECK_CONSOLE_CMD("thermalset abc 1 2", NULL, EC_ERROR_PARAM1);
-	CHECK_CONSOLE_CMD("thermalset 0 bad", NULL, EC_ERROR_PARAM2);
+	CHECK_CONSOLE_CMD("thermalset abc 1 2", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("thermalset 0 bad", NULL, -EINVAL);
 
 	/* Valid set */
 	CHECK_CONSOLE_CMD("thermalset 0 300 320 340 290 310", NULL, EC_SUCCESS);

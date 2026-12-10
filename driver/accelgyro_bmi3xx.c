@@ -376,12 +376,17 @@ static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 		    (BMI3_INT_STATUS_ORIENTATION & burst.int_status))
 			irq_set_orientation(s);
 
-		if ((burst.int_status &
-		     (BMI3_INT_STATUS_FWM | BMI3_INT_STATUS_FFULL)) == 0)
-			break;
-
 		fill_lvl =
 			BMI3_GET_BIT_POS0(burst.fill_lvl, BMI3_FIFO_FILL_LVL);
+
+		/*
+		 * Parse any FIFO words popped by the burst and drain remaining
+		 * FIFO data before exiting so FWM re-arms below watermark.
+		 */
+		if ((burst.int_status &
+		     (BMI3_INT_STATUS_FWM | BMI3_INT_STATUS_FFULL)) == 0 &&
+		    fill_lvl == 0 && burst.fifo[0] == 0x8000)
+			break;
 
 		/*
 		 * Parse the FIFO words from the burst. If fewer were pending,

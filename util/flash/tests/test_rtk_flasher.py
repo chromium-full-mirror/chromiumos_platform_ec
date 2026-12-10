@@ -5,6 +5,7 @@
 
 """Unit tests for RtkFlasher."""
 
+import time
 import unittest
 from unittest.mock import call
 from unittest.mock import MagicMock
@@ -254,6 +255,32 @@ class TestRtkFlasher(unittest.TestCase):
                     "--uart_device=/dev/pts/6",
                 ]
             ],
+        )
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_ccd(self, _mock_sleep: MagicMock) -> None:
+        """Holds gsc_ec_reset on CCD and skips the post-flash reset pulse."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.servo.get.return_value = "servo_v4p1_with_ccd_ti50"
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        self.servo.set.assert_any_call("gsc_ec_reset", "on")
+        # Only prepare_dut's bootloader entry pulses cold_reset; cleanup does not.
+        self.assertEqual(self.servo.set_many.call_count, 1)
+        expected_restore = call(
+            skip_controls=frozenset({"cold_reset", "gsc_ec_reset"})
+        )
+        self.assertEqual(
+            self.servo.restore_state.call_args_list,
+            [expected_restore, expected_restore],
         )
 
 

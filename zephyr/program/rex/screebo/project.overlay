@@ -30,8 +30,8 @@
 			gpios = <&ioex_c1_port0 7 0>;
 			no-auto-init;
 		};
-		ioex_usb_c1_frs_en: usb_c1_frs_en {
-			gpios = <&ioex_c1_port0 6 0>;
+		ioex_usb_c1_frs_en: ioex_usb_c1_frs_en {
+			gpios = <&ioex_c1_port0 6 GPIO_OUTPUT_LOW>;
 			no-auto-init;
 		};
 

@@ -7,10 +7,13 @@
 
 #include "ap_power/ap_power_interface.h"
 #include "charge_state.h"
+#include "chipset.h"
 #include "chipset_state_check.h"
 #include "common.h"
 #include "system.h"
 #include "watchdog.h"
+
+#include <errno.h>
 
 int chipset_in_state(int state_mask)
 {
@@ -35,6 +38,26 @@ void chipset_force_shutdown(enum chipset_shutdown_reason reason)
 void chipset_reset(enum chipset_shutdown_reason reason)
 {
 	ap_power_reset((enum ap_power_shutdown_reason)reason);
+}
+
+int chipset_get_power_info(struct chipset_power_info *info)
+{
+	struct ap_power_info ap_info;
+	int ret;
+
+	if (!info) {
+		return -EINVAL;
+	}
+
+	ret = ap_power_get_info(&ap_info);
+	if (ret < 0) {
+		return ret;
+	}
+
+	info->state = ap_info.state;
+	info->state_name = ap_info.state_name;
+	info->in_signals = ap_info.in_signals;
+	return 0;
 }
 
 /* TODO: b/214509787

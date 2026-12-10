@@ -17,6 +17,9 @@
 #include "test_state.h"
 #include "zephyr/sys/util.h"
 
+#include <errno.h>
+#include <string.h>
+
 #include <zephyr/drivers/espi.h>
 #include <zephyr/drivers/espi_emul.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
@@ -632,6 +635,36 @@ ZTEST(ap_pwrseq, test_get_ap_pwrseq_thread)
 	pwrseq_thread = find_thread_by_name(pwrseq_name);
 	zassert_not_null(pwrseq_thread);
 	zassert_equal(pwrseq_thread, get_ap_pwrseq_thread());
+}
+
+ZTEST(ap_pwrseq, test_get_power_info)
+{
+	struct ap_power_info ap_info;
+	struct chipset_power_info chipset_info;
+	uint32_t expected_signals;
+#ifdef CONFIG_AP_PWRSEQ_DRIVER
+	const int expected_state = AP_POWER_STATE_G3;
+#else
+	const int expected_state = SYS_POWER_STATE_G3;
+#endif
+
+	zassert_equal(ap_power_get_info(NULL), -EINVAL);
+	zassert_equal(chipset_get_power_info(NULL), -EINVAL);
+
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	expected_signals = power_get_signals();
+
+	zassert_ok(ap_power_get_info(&ap_info));
+	zassert_equal(ap_info.state, expected_state);
+	zassert_not_null(ap_info.state_name);
+	zassert_equal(strcmp(ap_info.state_name, "G3"), 0);
+	zassert_equal(ap_info.in_signals, expected_signals);
+
+	zassert_ok(chipset_get_power_info(&chipset_info));
+	zassert_equal(chipset_info.state, ap_info.state);
+	zassert_not_null(chipset_info.state_name);
+	zassert_equal(strcmp(chipset_info.state_name, ap_info.state_name), 0);
+	zassert_equal(chipset_info.in_signals, ap_info.in_signals);
 }
 
 ZTEST(ap_pwrseq, test_pwr_seq_initial_state)

@@ -47,6 +47,14 @@ config PLATFORM_EC_FINGERPRINT_AUTH_METHOD_ASCP
 
 endchoice
 
+config PLATFORM_EC_FP_EVENT_QUEUE_SIZE
+	int "Fingerprint MKBP event queue size"
+	default 8
+	range 2 255
+	help
+	  Maximum number of fingerprint MKBP events that can be queued before
+	  the host drains them via EC_CMD_GET_NEXT_EVENT.
+
 endif # PLATFORM_EC_FINGERPRINT
 
 DT_ALIAS_PWM_FP_LED := pwm-fp-led
@@ -128,7 +136,7 @@ config PLATFORM_EC_FP_VENDOR_DATA
 	# provides CONFIG_FLASH_ERASE_SIZE).
 	depends on FLASH && PLATFORM_EC_FLASH_CROS
 	# The cache is implemented in C++20 (std::bitset, std::ranges).
-	depends on CPP && STD_CPP20
+	depends on CPP && STD_CPP_VERSION >= 202002
 	depends on FULL_LIBCPP_SUPPORTED
 	help
 	  Enables a write-back RAM cache for vendor specific fingerprint sensor

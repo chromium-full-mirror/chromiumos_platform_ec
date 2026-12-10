@@ -46,6 +46,12 @@ int mkbp_set_host_active_via_custom(int active, uint32_t *timestamp);
  * responsible for returning the event data when queried by the AP.  The
  * parameter 'data' points to where the event data needs to be stored, and
  * the size of the event data should be returned.
+ *
+ * Special negative return values from get_data:
+ * - -EC_ERROR_BUSY: event cannot be serviced yet; keep the event pending and
+ *   try other sources first.
+ * - -EC_ERROR_UNAVAILABLE: no event data is available; drop the pending event
+ *   notification and continue checking other sources.
  */
 struct mkbp_event_source {
 	uint8_t event_type;
@@ -67,7 +73,8 @@ void activate_mkbp_with_events(uint32_t events_to_add);
 
 /**
  * @brief Force the event bits to zero, causing the event handling code to
- *        believe there are no pending events to service. This has no effect on
+ *        believe there are no pending events to service, and reset the
+ *        interrupt to the AP together with its retries. This has no effect on
  *        any event sources' internal queues or logic.
  */
 __test_only void mkbp_event_clear_all(void);

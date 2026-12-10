@@ -104,8 +104,9 @@
 		ioex_usb_c1_rt_rst_ls_l: usb_c1_rt_rst_ls_l {
 			gpios = <&gpio1 9 0>;
 		};
-		ioex_usb_c1_frs_en: usb_c1_frs_en {
-			gpios = <&gpio1 10 0>;
+		ioex_usb_c1_frs_en: ioex_usb_c1_frs_en {
+			gpios = <&gpio1 10 GPIO_OUTPUT_LOW>;
+			no-auto-init;
 		};
 		gpio_usb_c0_rt_3p3_sx_en: usb_c0_rt_3p3_sx_en {
 			gpios = <&gpio1 11 GPIO_ODR_LOW>;
