@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(test_tps6699x, LOG_LEVEL_DBG);
 #define SLEEP_MS 200
 
 /* Copy of driver retries for init. */
-#define TPS6699X_INIT_RETRY_MAX 3
+#define TPS6699X_INIT_RETRY_MAX 20
 
 #define TPS6699X_NODE DT_NODELABEL(pdc_emul1)
 #define TPS6699X_NODE2 DT_NODELABEL(pdc_emul2)
@@ -253,7 +253,7 @@ ZTEST_USER(tps6699x, test_set_uor_tps)
 
 /* Poll interval/timeout when waiting for the driver to enter ST_DISABLE. */
 #define ST_DISABLE_POLL_MS 100
-#define ST_DISABLE_POLL_TIMEOUT_US (5 * USEC_PER_SEC)
+#define ST_DISABLE_POLL_TIMEOUT_US (10 * USEC_PER_SEC)
 
 /*
  * Wait until the port under test enters ST_DISABLE.
@@ -1062,7 +1062,7 @@ ZTEST_USER(tps6699x, test_no_bootloader_recovery_when_running_flash_code)
 	recover_from_st_disable();
 }
 
-/* Verify that when a PDC is stuck in bootloader mode on a cold boot
+/* Verify that when a PDC is stuck in F211 bootloader mode on a cold boot
  * (EC_RESET_FLAG_POWER_ON or EC_RESET_FLAG_RESET_PIN), entering ST_DISABLE
  * sends GAID once per chip (skipping ports marked no-fw-update) and triggers a
  * hard EC reset.
@@ -1101,13 +1101,13 @@ ZTEST_USER(tps6699x, test_bootloader_mode_recovery_on_cold_boot)
 	system_clear_reset_flags(0xffffffff);
 	recover_from_st_disable();
 
-	/* Case 2: Cold boot via EC_RESET_FLAG_RESET_PIN in REG_MODE_BOOT. */
+	/* Case 2: Cold boot via EC_RESET_FLAG_RESET_PIN in REG_MODE_F211. */
 	RESET_FAKE(system_reset);
 	emul_pdc_reset(emul);
 	emul_pdc_reset(emul2);
 
 	system_set_reset_flags(EC_RESET_FLAG_RESET_PIN);
-	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_BOOT));
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_F211));
 
 	restart_init_all_ports();
 	zassert_true(WAIT_FOR(system_reset_fake.call_count == 1,
@@ -1152,6 +1152,114 @@ ZTEST_USER(tps6699x, test_bootloader_mode_recovery_gaid_write_failure)
 	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
 	system_clear_reset_flags(0xffffffff);
 	recover_from_st_disable();
+}
+
+/* Verify that entering ST_DISABLE on a cold boot when the mode register read
+ * succeeds with a non-F211 mode (e.g. REG_MODE_BOOT) does not trigger
+ * bootloader recovery.
+ */
+ZTEST_USER(tps6699x, test_no_bootloader_recovery_when_mode_not_f211)
+{
+	zassert_true(pdc_is_init_done(dev));
+
+	system_set_reset_flags(EC_RESET_FLAG_POWER_ON |
+			       EC_RESET_FLAG_RESET_PIN);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_BOOT));
+
+	restart_init_all_ports();
+	wait_for_st_disable();
+
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+	zassert_equal(0, system_reset_fake.call_count);
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+/* Verify that a disconnected/unresponsive PDC (all I2C accesses fail) on a
+ * cold boot enters ST_DISABLE without triggering bootloader recovery, even if
+ * cached chip info had is_running_flash_code == false.
+ */
+ZTEST_USER(tps6699x, test_no_bootloader_recovery_on_disconnected_pdc)
+{
+	struct pdc_info_t info = { 0 };
+
+	zassert_true(pdc_is_init_done(dev));
+
+	/* Prime cached data->info.is_running_flash_code = false so the test
+	 * verifies recovery reads the mode register directly rather than
+	 * relying on cached data->info.
+	 */
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_F211));
+	zassert_ok(pdc_get_info(dev, &info, true));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_false(info.is_running_flash_code);
+
+	system_set_reset_flags(EC_RESET_FLAG_POWER_ON |
+			       EC_RESET_FLAG_RESET_PIN);
+	i2c_common_emul_set_read_fail_reg(
+		emul_tps6699x_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_FAIL_ALL_REG);
+	i2c_common_emul_set_write_fail_reg(
+		emul_tps6699x_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_FAIL_ALL_REG);
+
+	restart_init_all_ports();
+	wait_for_st_disable();
+
+	zassert_equal(PDC_DRIVER_INIT_STATE_FAILED, pdc_is_init_done(dev));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul));
+	zassert_equal(0, emul_tps6699x_get_gaid_count(emul2));
+	zassert_equal(0, system_reset_fake.call_count);
+
+	i2c_common_emul_set_read_fail_reg(
+		emul_tps6699x_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_NO_FAIL_REG);
+	i2c_common_emul_set_write_fail_reg(
+		emul_tps6699x_get_i2c_common_data(emul),
+		I2C_COMMON_EMUL_NO_FAIL_REG);
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	system_clear_reset_flags(0xffffffff);
+	recover_from_st_disable();
+}
+
+/* Verify that a slow-booting PDC stays in ST_INIT across the extended retry
+ * window even when spurious IRQs arrive during retry delays, and initializes
+ * cleanly once it enters APP0 mode.
+ */
+ZTEST_USER(tps6699x, test_slow_booting_pdc_init_succeeds)
+{
+	zassert_true(pdc_is_init_done(dev));
+
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_BOOT));
+	zassert_ok(emul_pdc_set_interrupt_patch_loaded(emul2));
+	zassert_ok(emul_pdc_pulse_irq(emul2));
+
+	/* Hold the PDC in BOOT mode for ~625 ms while pulsing more IRQs than
+	 * TPS6699X_INIT_RETRY_MAX to confirm IRQs do not burn init retries
+	 * before the retry delay timer expires.
+	 */
+	for (int i = 0; i < TPS6699X_INIT_RETRY_MAX + 5; i++) {
+		k_sleep(K_MSEC(25));
+		zassert_ok(emul_pdc_pulse_irq(emul));
+	}
+
+	zassert_equal(PDC_DRIVER_INIT_STATE_WAIT, pdc_is_init_done(dev));
+
+	/* Finish booting into flash code and confirm init succeeds. */
+	zassert_ok(emul_tps6699x_set_reg_mode(emul, REG_MODE_APP0));
+	zassert_true(WAIT_FOR(pdc_is_init_done(dev) ==
+				      PDC_DRIVER_INIT_STATE_SUCCESS,
+			      ST_DISABLE_POLL_TIMEOUT_US, k_sleep(K_MSEC(50))),
+		     "Slow-booting PDC did not finish init");
+	zassert_equal(PDC_DRIVER_INIT_STATE_SUCCESS, pdc_is_init_done(dev2));
+	zassert_equal(0, system_reset_fake.call_count);
+
+	k_sleep(K_MSEC(SLEEP_MS));
+	zassert_ok(emul_pdc_idle_wait(emul));
 }
 
 #define DEFERRED_IRQ_CMD_DELAY_MS 200
