@@ -104,6 +104,13 @@ test_mockable k_tid_t get_hostcmd_thread(void)
 #endif
 }
 
+#if defined(CONFIG_SHIMMED_TASKS) && defined(CONFIG_HAS_TASK_FPSENSOR)
+k_tid_t get_fpsensor_thread(void)
+{
+	return FPSENSOR;
+}
+#endif
+
 static task_id_t thread_id_to_task_id(k_tid_t thread_id)
 {
 	if (thread_id == NULL) {

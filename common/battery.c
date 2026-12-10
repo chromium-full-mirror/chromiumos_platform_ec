@@ -25,6 +25,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <stdarg.h>
+
 #include <zephyr/shell/shell.h>
 
 #define CPRINTF(format, args...) cprintf(CC_CHARGER, format, ##args)
@@ -72,13 +74,19 @@ static const char *get_error_text(int rv)
 		return "(error)";
 }
 
-#define battery_printf(sh, fmt, ...)                                         \
-	do {                                                                 \
-		if (sh)                                                      \
-			shell_fprintf(sh, SHELL_NORMAL, fmt, ##__VA_ARGS__); \
-		else                                                         \
-			cprintf(CC_CHARGER, fmt, ##__VA_ARGS__);             \
-	} while (0)
+__attribute__((__format__(__printf__, 2, 3))) static void
+battery_printf(const struct shell *sh, const char *fmt, ...)
+{
+	va_list args;
+
+	if (sh == NULL) {
+		return;
+	}
+
+	va_start(args, fmt);
+	shell_vfprintf(sh, SHELL_NORMAL, fmt, args);
+	va_end(args);
+}
 
 static void print_item_name(const struct shell *sh, const char *name)
 {

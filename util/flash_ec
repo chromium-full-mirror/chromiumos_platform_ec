@@ -198,6 +198,8 @@ DEFINE_boolean use_i2c_pseudo "${FLAGS_FALSE}" \
 	"Ignored."
 DEFINE_boolean usbc_charging "${FLAGS_FALSE}" \
 	"For servo_v4p1, switch to USB-C (non-PD) charging during programming."
+DEFINE_boolean hold_reset "${FLAGS_FALSE}" \
+	"Keep the MCU held in reset after flashing instead of rebooting it."
 DEFINE_boolean verify_ec_type "${FLAGS_FALSE}" \
 	"Validate that the EC image board variant matches the board variant" \
 	"identified from the EC chip."
@@ -268,7 +270,7 @@ function print_or_run() {
 function dut_has_control() {
 	local CONTROL=$1
 
-	"${DUT_CONTROL_CMD[@]}" -i "${CONTROL}" >/dev/null 2>&1
+	"${DUT_CONTROL_CMD[@]}" -i "${DUT_CTRL_PREFIX}${CONTROL}" >/dev/null 2>&1
 }
 
 function dut_control() {
@@ -456,19 +458,14 @@ esac
 
 SERVO_TYPE="$(dut_control_get servo_type || :)"
 
-if [[ "${SERVO_TYPE}" =~ ^servo_v4(p1)?_with_.*$ ]]; then
-	ACTIVE_DEVICE="$(dut_control_get active_dut_controller)"
-	if [[ ${ACTIVE_DEVICE} == neither ]]; then
-          die "Could not determine servo V4 active device"
-        fi
-else
-	ACTIVE_DEVICE="${SERVO_TYPE}"
-fi
-
 if [[ "${SERVO_TYPE}" =~ ^servo_v4(p1)?_with_.*_and_.*$ ]]; then
 	# If there are two devices, servo v4 type will show both devices. The
 	# default device is first. The other device is second.
 	# servo_type:servo_v4{p1}_with_servo_micro_and_ccd_cr50
+	ACTIVE_DEVICE="$(dut_control_get active_dut_controller)"
+	if [[ "${ACTIVE_DEVICE}" == "neither" ]]; then
+		die "Could not determine servo V4 active device"
+	fi
 	SECOND_DEVICE="${SERVO_TYPE#*_and_}"
 	# servo_v4p1 can shared the same type with servo_v4, since there's no
 	# difference handling the flash.
@@ -513,6 +510,47 @@ servo_ec_hard_reset_or_die() {
 	else
 		info "Skipping cold reset"
 	fi
+}
+
+# Remove servod watchdogs for non-root attached servo devices so CC/PD bounces
+# do not cause servod to exit, while keeping the root servo_v4/servo_v4p1 hub
+# watchdog enabled. Uses the unprefixed 'devices' control instead of
+# active_dut_controller (b/591842058).
+disable_servo_watchdogs() {
+	local devices_json device_list dev
+	devices_json="$("${DUT_CONTROL_CMD[@]}" --value_only devices || :)"
+	if [[ -z "${devices_json}" ]]; then
+		warn "Could not query servo devices; skipping watchdog_remove"
+		return
+	fi
+	device_list="$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+if not isinstance(data, list):
+    sys.exit(1)
+seen = set()
+for entry in data:
+    if not isinstance(entry, dict):
+        continue
+    prefixes = entry.get("prefix")
+    if isinstance(prefixes, list) and "root" in prefixes:
+        continue
+    if entry.get("type") in ("servo_v4", "servo_v4p1"):
+        continue
+    target = entry.get("serial") or entry.get("type")
+    if isinstance(target, str) and target and target not in seen:
+        seen.add(target)
+        print(target)
+' <<< "${devices_json}" 2>/dev/null || :)"
+	if [[ -z "${device_list}" ]]; then
+		warn "Could not parse servo devices; skipping watchdog_remove"
+		return
+	fi
+	while IFS= read -r dev; do
+		[[ -z "${dev}" ]] && continue
+		print_or_run "${DUT_CONTROL_CMD[@]}" watchdog_remove:"${dev}" \
+			>/dev/null || warn "Failed to remove watchdog for ${dev}"
+	done <<< "${device_list}"
 }
 
 servo_ec_hard_reset() {
@@ -560,6 +598,34 @@ ec_reset() {
 	if [[ -n "${stype}" ]]; then
 		eval "${stype}_${MCU}_hard_reset"
 	fi
+}
+
+ec_hold_reset_or_die() {
+	case "${MCU}" in
+		usbpd)
+			dut_control_or_die usbpd_reset:on
+			;;
+		fpmcu)
+			dut_control_or_die fpmcu_reset:on
+			;;
+		sh)
+			dut_control_or_die sh_reset:on
+			;;
+		*)
+			# On C2D2, cold_reset asserts h1_reset (holding GSC in reset), so
+			# use gsc_ec_reset to hold only the EC. On CCD, prefer gsc_ec_reset
+			# when available so boards like rts5915 (ccd_wdt_cold_reset) do not
+			# attempt EC UART commands while the EC is halted in bootloader.
+			if [[ "${SERVO_TYPE}" =~ "c2d2" ]] || \
+			   { servo_is_ccd && dut_has_control gsc_ec_reset; }; then
+				dut_control_or_die gsc_ec_reset:on
+			elif servo_has_cold_reset; then
+				dut_control_or_die cold_reset:on
+			else
+				die "No reset control available to hold ${MCU} in reset."
+			fi
+			;;
+	esac
 }
 
 ccd_ec_boot0() {
@@ -684,6 +750,31 @@ declare -a DELETE_LIST 	# Array of file/dir names to delete at exit
 # Put back the servo and the system in a clean state at exit
 FROZEN_PIDS=""
 USBC_CHARGING_ACTIVE=0
+HOLD_RESET_ACTIVE=0
+FTDI_I2C_CLOSED=0
+
+reinit_servo_v2_ftdi_i2c() {
+	if [[ "${FTDI_I2C_CLOSED}" -ne 1 ]]; then
+		return
+	fi
+	info "Reinitializing ftdi_i2c interface"
+	# Ask servod to close its FTDI I2C interface because it
+	# could be open or closed at this point.  Using
+	# ftdii2c_cmd:close when it's already closed is okay,
+	# however ftdii2c_cmd:open when it's already open
+	# triggers an error.
+	#
+	# If there is a simple, reliable way to detect whether
+	# servod FTDI I2C interface is open or closed, it would
+	# be preferable to check and only re-initialize if it's
+	# closed.  Patches welcome.
+	dut_control ftdii2c_cmd:close
+	dut_control ftdii2c_cmd:init
+	dut_control ftdii2c_cmd:open
+	dut_control ftdii2c_cmd:setclock
+	FTDI_I2C_CLOSED=0
+}
+
 cleanup() {
 	local exit_status=$?
 
@@ -717,25 +808,7 @@ cleanup() {
 		fi
 	fi
 
-	if [ "${CHIP}" = "it83xx" ]; then
-		if [ "${SERVO_TYPE}" = "servo_v2" ]; then
-			info "Reinitializing ftdi_i2c interface"
-			# Ask servod to close its FTDI I2C interface because it
-			# could be open or closed at this point.  Using
-			# ftdii2c_cmd:close when it's already closed is okay,
-			# however ftdii2c_cmd:open when it's already open
-			# triggers an error.
-			#
-			# If there is a simple, reliable way to detect whether
-			# servod FTDI I2C interface is open or closed, it would
-			# be preferable to check and only re-initialize if it's
-			# closed.  Patches welcome.
-			dut_control ftdii2c_cmd:close
-			dut_control ftdii2c_cmd:init
-			dut_control ftdii2c_cmd:open
-			dut_control ftdii2c_cmd:setclock
-		fi
-	fi
+	reinit_servo_v2_ftdi_i2c
 
 	if [[ "${USBC_CHARGING_ACTIVE}" -eq 1 ]]; then
 		dut_control cold_reset:on || true
@@ -748,7 +821,12 @@ cleanup() {
 		print_or_run sleep 2
 	fi
 
-	servo_restore
+	local hold_reset=0
+	if [[ "${HOLD_RESET_ACTIVE}" -eq 1 && ${exit_status} -eq 0 ]]; then
+		hold_reset=1
+	fi
+
+	servo_restore "${hold_reset}"
 
 	if [ "${CHIP}" = "stm32" ] || [ "${CHIP}" = "npcx_uut" ]; then
 		dut_control "${MCU}"_boot_mode:off
@@ -759,7 +837,9 @@ cleanup() {
 		dut_control ccd_ec_boot_mode_bitbang:off
 	fi
 
-	if [[ "${USBC_CHARGING_ACTIVE}" -eq 1 ]]; then
+	if [[ "${hold_reset}" -eq 1 ]]; then
+		info "Keeping ${MCU} held in reset (--hold_reset)."
+	elif [[ "${USBC_CHARGING_ACTIVE}" -eq 1 ]]; then
 		# Allow 15V USB-PD negotiation to reach PE_SNK_Ready; skip
 		# ec_reset since resetting EC while Rd stays asserted triggers
 		# a PE_SNK_Hard_Reset VBUS drop.
@@ -777,6 +857,20 @@ cleanup() {
 		done
 	fi
 }
+
+if [[ "${FLAGS_hold_reset}" == "${FLAGS_TRUE}" ]]; then
+	if [[ "${FLAGS_try_apshutdown}" == "${FLAGS_TRUE}" ]]; then
+		die "Cannot use --hold_reset with --try_apshutdown."
+	fi
+	if [[ "${FLAGS_usbc_charging}" == "${FLAGS_TRUE}" || \
+	      "${CHIP}" == "ite_i2c_usbc_charging" ]]; then
+		die "Cannot use --hold_reset with --usbc_charging or" \
+			"ite_i2c_usbc_charging."
+	fi
+	if [[ "${NEED_SERVO}" == "no" ]]; then
+		die "--hold_reset requires a servo connection."
+	fi
+fi
 trap cleanup EXIT
 
 # TODO: the name of the RO images created for zephyr vary based on whether
@@ -1146,9 +1240,34 @@ function servo_save() {
 }
 
 function servo_restore() {
+	local hold_reset="${1:-0}"
 	info "Restoring servo settings..."
 	for ctrl in "${save[@]}"; do
 		if [[ -n "${ctrl}" ]]; then
+			if [[ "${hold_reset}" -eq 1 ]]; then
+				if [[ "${MCU}" == "ec" ]]; then
+					if [[ "${SERVO_TYPE}" =~ "c2d2" ]]; then
+						if [[ "${ctrl}" == gsc_ec_reset:* || \
+						      "${ctrl}" == cold_reset:on ]]; then
+							continue
+						fi
+					elif servo_is_ccd; then
+						if [[ "${ctrl}" == cold_reset:* || \
+						      "${ctrl}" == gsc_ec_reset:* ]]; then
+							continue
+						fi
+					else
+						if [[ "${ctrl}" == cold_reset:* ]]; then
+							continue
+						fi
+					fi
+				elif [[ "${ctrl}" == "${MCU}_reset:"* || \
+				        "${ctrl}" == cold_reset:* ]]; then
+					# Also skip cold_reset because fpmcu_reset aliases
+					# cold_reset on FPMCU dev boards.
+					continue
+				fi
+			fi
 			dut_control "${ctrl}"
 		fi
 	done
@@ -1717,6 +1836,7 @@ function ite_dfu_mode() {
 		fi
 	elif [[ "${SERVO_TYPE}" == "servo_v2" ]]; then
 		info "Closing servod connection to ftdi_i2c interface"
+		FTDI_I2C_CLOSED=1
 		dut_control_or_die ftdii2c_cmd:close
 	else
 		die "This servo type is not yet supported: ${SERVO_TYPE}"
@@ -1870,8 +1990,8 @@ function flash_it83xx() {
 		# brown-out when switching to non-PD charging.
 		dut_control cold_reset:on
 
-		info "Disable CCD watchdog"
-		dut_control watchdog_remove:"${ACTIVE_DEVICE}"
+		info "Disable servo watchdogs"
+		disable_servo_watchdogs
 		info "Switching servo_v4 to USB-C (non-PD) charging"
 		USBC_CHARGING_ACTIVE=1
 		dut_control usbc_charging:1A5
@@ -2663,7 +2783,12 @@ function flash_mchp_int_uart() {
 	"${MCHP_DIR}"/crisis_rcvry_util.py -e "${EC_IMAGE}" -p "${EC_UART}"
 
 	# Reset chip in firmware execution mode
-	dut_control cold_reset:on fw_up:off cold_reset:off
+	if [[ "${FLAGS_hold_reset}" == "${FLAGS_TRUE}" ]]; then
+		ec_hold_reset_or_die
+		dut_control fw_up:off
+	else
+		dut_control cold_reset:on fw_up:off cold_reset:off
+	fi
 
 	# Restore the EC UART interpreter back
 	dut_control ec_ec3po_interp_connect:"${ec_ec3po_interp}"
@@ -3032,4 +3157,9 @@ fi
 
 info "Flashing chip ${CHIP}."
 flash_"${CHIP}"
+if [[ "${FLAGS_hold_reset}" == "${FLAGS_TRUE}" ]]; then
+	reinit_servo_v2_ftdi_i2c
+	ec_hold_reset_or_die
+	HOLD_RESET_ACTIVE=1
+fi
 info "Flashing done."

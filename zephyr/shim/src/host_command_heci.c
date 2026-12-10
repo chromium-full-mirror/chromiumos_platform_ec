@@ -88,16 +88,20 @@ int heci_send_mkbp_event(uint32_t *timestamp)
 {
 	struct cros_ec_ishtp_msg evt = { 0 };
 	struct mrd_t m = { 0 };
+	bool sleeping = chipset_in_state(CHIPSET_STATE_ANY_SUSPEND);
 
 	/*
-	 * Do not attempt to send MKBP events over HECI while the AP is
-	 * suspended (S0ix/S3). When the AP is in S0ix, it cannot ACK the
-	 * ISH2HOST doorbell, which would block the caller (e.g. SYSWORKQ via
-	 * force_mkbp_if_events) in ipm_sedi_send() for 1000 ms while holding
-	 * dev_lock and device_write_lock. Return EC_ERROR_BUSY so MKBP defers
-	 * cleanly until the AP resumes.
+	 * Without an MKBP wakeup mask, do not ring the ISH2HOST doorbell while
+	 * the AP is suspended (S0ix/S3), or sensor FIFOs will wake the AP or
+	 * exhaust flow-control credits.
+	 *
+	 * When CONFIG_PLATFORM_EC_MKBP_EVENT_WAKEUP_MASK is enabled,
+	 * common/mkbp_event.c already filters out non-wake events before
+	 * calling here, so any event reaching this path in S0ix should wake
+	 * the AP.
 	 */
-	if (chipset_in_state(CHIPSET_STATE_ANY_SUSPEND)) {
+	if (!IS_ENABLED(CONFIG_PLATFORM_EC_MKBP_EVENT_WAKEUP_MASK) &&
+	    sleeping) {
 		return EC_ERROR_BUSY;
 	}
 
@@ -109,11 +113,17 @@ int heci_send_mkbp_event(uint32_t *timestamp)
 	*timestamp = __hw_clock_source_read();
 
 	/*
-	 * Non-blocking send: if host flow control credit is 0, do not block or
-	 * starve host commands. Return EC_ERROR_BUSY so common/mkbp_event.c
-	 * defers and retries cleanly via its 1-second timer.
+	 * Non-blocking send: in S0, return EC_ERROR_BUSY if credit is 0 so
+	 * mkbp_event.c retries when credit returns. In S0ix, if the host does
+	 * not wake (e.g. wakeup disabled in sysfs) and credits run out, return
+	 * EC_SUCCESS so mkbp_event.c stops after 3 failed_attempts instead of
+	 * retrying forever at 1 Hz.
 	 */
 	if (!heci_send_nowait(heci_cros_ec_conn_id, &m)) {
+		if (sleeping) {
+			LOG_WRN("Failed to send S0ix wake MKBP event");
+			return EC_SUCCESS;
+		}
 		return EC_ERROR_BUSY;
 	}
 

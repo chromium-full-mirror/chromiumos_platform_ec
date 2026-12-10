@@ -21,7 +21,7 @@
 		reset-delay = <205>;
 		spi-max-frequency = <6000000>;
 		bits-per-symbol = <8>;
-		spi-one-frame = <0xF8>;
+		spi-one-frame = <0xFC>;
 		spi-zero-frame = <0xC0>;
 	};
 };

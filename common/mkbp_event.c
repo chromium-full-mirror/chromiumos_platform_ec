@@ -19,6 +19,7 @@
 #include "util.h"
 
 #include <zephyr/mgmt/ec_host_cmd/backend.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 
 #define CPUTS(outstr) cputs(CC_SYSTEM, outstr)
@@ -212,7 +213,41 @@ static inline int host_is_sleeping(void)
 #endif
 	return is_sleeping;
 }
-#endif /* CONFIG_MKBP_(HOST_EVENT_)?WAKEUP_MASK */
+
+/*
+ * Get the MKBP event types that may signal the AP right now: every event type
+ * while the AP is awake, and only the wake events while it is sleeping.
+ */
+static uint32_t mkbp_get_allowed_events(void)
+{
+	uint32_t allowed = UINT32_MAX;
+
+	if (!host_is_sleeping())
+		return allowed;
+
+#ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
+	/* A key press may always wake the AP, in the wake mask or not. */
+	allowed &= mkbp_event_wake_mask | BIT(EC_MKBP_EVENT_KEY_MATRIX);
+#endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
+
+#ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
+	/*
+	 * Host events only wake the AP when at least one pending host event is
+	 * in the host event wake mask.
+	 */
+	if (!(host_get_events() & mkbp_host_event_wake_mask))
+		allowed &= ~(BIT(EC_MKBP_EVENT_HOST_EVENT) |
+			     BIT(EC_MKBP_EVENT_HOST_EVENT64));
+#endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
+
+	return allowed;
+}
+#else
+static inline uint32_t mkbp_get_allowed_events(void)
+{
+	return UINT32_MAX;
+}
+#endif /* CONFIG_MKBP_(HOST_)?EVENT_WAKEUP_MASK */
 
 /*
  * This is the deferred function that ensures that we attempt to set the MKBP
@@ -225,40 +260,36 @@ DECLARE_DEFERRED(force_mkbp_if_events);
 test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 {
 	int interrupt_id = -1;
-	int skip_interrupt = 0;
 	int rv, schedule_deferred = 0;
-
-#ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
+	uint32_t events_to_check;
 	/*
-	 * Check to see if this host event should wake the system.
-	 * Use == instead of & here since we don't want to apply the host event
-	 * skipping logic if we are adding a host event and something else.
+	 * Read the power state and the host events before taking state.lock,
+	 * so that chipset_in_state(), which may take the AP power sequence
+	 * lock, is not called with state.lock held.
 	 */
-	if (events_to_add == BIT(EC_MKBP_EVENT_HOST_EVENT) ||
-	    events_to_add == BIT(EC_MKBP_EVENT_HOST_EVENT64))
-		skip_interrupt =
-			host_is_sleeping() &&
-			!(host_get_events() & mkbp_host_event_wake_mask);
-#endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
-
-#ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
-	/* Check to see if this MKBP event should wake the system. */
-	if (!skip_interrupt)
-		skip_interrupt = host_is_sleeping() &&
-				 !(events_to_add & mkbp_event_wake_mask);
-#endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
+	const uint32_t allowed_events = mkbp_get_allowed_events();
 
 	k_mutex_lock(&state.lock, K_FOREVER);
 	state.events |= events_to_add;
 
-	/* To skip the interrupt, we cannot have the EC_MKBP_EVENT_KEY_MATRIX */
-	skip_interrupt = skip_interrupt &&
-			 !(state.events & BIT(EC_MKBP_EVENT_KEY_MATRIX));
-
-	if (state.events && state.interrupt == INTERRUPT_INACTIVE &&
-	    !skip_interrupt) {
+	/*
+	 * A new event is judged on its own, so that a non-wake event does not
+	 * wake the AP on behalf of older events. force_mkbp_if_events() retries
+	 * with events_to_add == 0; judge every pending event in that case.
+	 */
+	events_to_check = events_to_add ? events_to_add : state.events;
+	if ((events_to_check & allowed_events) &&
+	    state.interrupt == INTERRUPT_INACTIVE) {
 		state.interrupt = INTERRUPT_INACTIVE_TO_ACTIVE;
 		interrupt_id = ++state.interrupt_id;
+	} else if (!events_to_add && state.interrupt == INTERRUPT_INACTIVE) {
+		/*
+		 * A retry that has nothing to signal ends the retry cycle,
+		 * including when the AP suspended after force_mkbp_if_events()
+		 * counted the attempt. Clear the attempt counter so the next
+		 * event that may signal the AP gets all of its attempts.
+		 */
+		state.failed_attempts = 0;
 	}
 	k_mutex_unlock(&state.lock);
 
@@ -270,8 +301,9 @@ test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 	rv = mkbp_set_host_active(1, &mkbp_last_event_time);
 
 	/*
-	 * If this was the last interrupt to the AP, update state;
-	 * otherwise the latest interrupt should update state.
+	 * If this was the last interrupt to the AP, update state and arm the
+	 * retry under state.lock, so that set_inactive_if_no_events() cannot
+	 * cancel a newly armed retry or have its cancel undone.
 	 */
 	k_mutex_lock(&state.lock, K_FOREVER);
 	if (state.interrupt == INTERRUPT_INACTIVE_TO_ACTIVE &&
@@ -279,11 +311,11 @@ test_export_static void activate_mkbp_with_events(uint32_t events_to_add)
 		schedule_deferred = 1;
 		state.interrupt = rv == EC_SUCCESS ? INTERRUPT_ACTIVE :
 						     INTERRUPT_INACTIVE;
+		hook_call_deferred(&force_mkbp_if_events_data, SECOND);
 	}
 	k_mutex_unlock(&state.lock);
 
 	if (schedule_deferred) {
-		hook_call_deferred(&force_mkbp_if_events_data, SECOND);
 		if (rv != EC_SUCCESS)
 			CPRINTS("Could not activate MKBP (%d). Deferring", rv);
 	}
@@ -298,9 +330,28 @@ static void force_mkbp_if_events(void)
 {
 	int toggled = 0;
 	int send_mkbp_interrupt = 0;
+	int failure_count = 0;
+	const uint32_t allowed_events = mkbp_get_allowed_events();
 
 	k_mutex_lock(&state.lock, K_FOREVER);
-	if (state.interrupt == INTERRUPT_INACTIVE) {
+	if (state.interrupt != INTERRUPT_INACTIVE_TO_ACTIVE &&
+	    !(state.events & allowed_events)) {
+		/*
+		 * No pending event may signal the AP: it is sleeping and only
+		 * non-wake events are left, or nothing is pending any more.
+		 * The AP is not failing to respond, so clear failed_attempts
+		 * instead of counting or logging a failed attempt.
+		 *
+		 * allowed_events was read before taking state.lock. The AP may
+		 * have woken up, or a wake event may have arrived, since then,
+		 * and such an event did not signal the AP while the interrupt
+		 * was marked active. Mark it inactive and check again in
+		 * activate_mkbp_with_events(0).
+		 */
+		state.interrupt = INTERRUPT_INACTIVE;
+		state.failed_attempts = 0;
+		send_mkbp_interrupt = 1;
+	} else if (state.interrupt == INTERRUPT_INACTIVE) {
 		/*
 		 * When this function is called with state of interrupt set
 		 * to INACTIVE, it means that EC failed to send MKBP interrupt
@@ -324,14 +375,14 @@ static void force_mkbp_if_events(void)
 		 */
 		state.interrupt = INTERRUPT_INACTIVE;
 		/*
-		 * Failed attempts counter is cleared only when AP pulls all
-		 * of events or we exceed number of attempts, so marking
+		 * Failed attempts counter is cleared when AP pulls all events,
+		 * a retry is skipped, or we exceed number of attempts; marking
 		 * interrupt as INACTIVE doesn't affect failed_attempts counter.
 		 * If we need to send interrupt once again
 		 * activate_mkbp_with_events() will set interrupt state to
 		 * ACTIVE before this function will be called.
 		 */
-		++ap_comm_failure_count;
+		failure_count = ++ap_comm_failure_count;
 		if (++state.failed_attempts < 3) {
 			send_mkbp_interrupt = 1;
 			toggled = 1;
@@ -356,9 +407,9 @@ static void force_mkbp_if_events(void)
 		 * Don't spam the EC logs when the AP is hung. Instead, log the
 		 * first few failures, and then indicate the AP is likely hung.
 		 */
-		if (ap_comm_failure_count < ap_comm_failure_threshold) {
+		if (failure_count < ap_comm_failure_threshold) {
 			CPRINTS("MKBP not cleared within threshold, toggling.");
-		} else if (ap_comm_failure_count == ap_comm_failure_threshold) {
+		} else if (failure_count == ap_comm_failure_threshold) {
 			if (chipset_in_state(CHIPSET_STATE_ON))
 				CPRINTS("MKBP: The AP is failing to respond "
 					"despite being powered on.");
@@ -390,18 +441,15 @@ static int set_inactive_if_no_events(void)
 		state.failed_attempts = 0;
 		/* Only simple tasks (i.e. gpio set or no-op) allowed here */
 		mkbp_set_host_active(0, NULL);
-	}
-	k_mutex_unlock(&state.lock);
-
-	/* Cancel our safety net since the events were cleared. */
-	if (interrupt_cleared) {
+		/* Cancel our safety net since the events were cleared. */
 		hook_call_deferred(&force_mkbp_if_events_data, -1);
-		/**
+		/*
 		 * This AP communication was successful.
 		 * Reset the count to log the next AP communication failure.
 		 */
 		ap_comm_failure_count = 0;
 	}
+	k_mutex_unlock(&state.lock);
 
 	return interrupt_cleared;
 }
@@ -480,12 +528,16 @@ mkbp_get_next_event(struct ec_host_cmd_handler_args *args)
 		r->event_type = evt;
 
 		/*
-		 * get_data() can return -EC_ERROR_BUSY which indicates that the
-		 * next element in the keyboard FIFO does not match what we were
-		 * called with.  For example, get_data is expecting a keyboard
-		 * matrix, however the next element in the FIFO is a button
-		 * event instead.  Therefore, we have to service that button
-		 * event first.
+		 * get_data() can return:
+		 * - -EC_ERROR_BUSY: the next element in the keyboard FIFO does
+		 *   not match what we were called with.  For example, get_data
+		 *   is expecting a keyboard matrix, however the next element in
+		 *   the FIFO is a button event instead.  Therefore, we have to
+		 *   service that button event first.
+		 * - -EC_ERROR_UNAVAILABLE: the source no longer has any pending
+		 *   event data (e.g. its queue was cleared after
+		 *   mkbp_send_event() was called).  Leave the event bit cleared
+		 *   and continue checking other sources.
 		 */
 		data_size = src->get_data((uint8_t *)&r->data);
 		if (data_size == -EC_ERROR_BUSY) {
@@ -493,7 +545,8 @@ mkbp_get_next_event(struct ec_host_cmd_handler_args *args)
 			state.events |= BIT(evt);
 			k_mutex_unlock(&state.lock);
 		}
-	} while (data_size == -EC_ERROR_BUSY);
+	} while (data_size == -EC_ERROR_BUSY ||
+		 data_size == -EC_ERROR_UNAVAILABLE);
 
 	/*
 	 * Drop last columns if we send a key matrix with numpad to a v0 or v1
@@ -626,14 +679,15 @@ EC_HOST_CMD_HANDLER(EC_CMD_MKBP_WAKE_MASK, hc_mkbp_wake_mask, EC_VER_MASK(0),
 		    struct ec_params_mkbp_event_wake_mask,
 		    struct ec_response_mkbp_event_wake_mask);
 
-static int command_mkbp_wake_mask(int argc, const char **argv)
+static int command_mkbp_wake_mask(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	if (argc == 3) {
 		char *e;
 		uint32_t new_mask = strtoull(argv[2], &e, 0);
 
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
 		if (strncmp(argv[1], "event", 5) == 0)
@@ -645,21 +699,22 @@ static int command_mkbp_wake_mask(int argc, const char **argv)
 			mkbp_host_event_wake_mask = new_mask;
 #endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
 	} else if (argc != 1) {
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 	}
 
 #ifdef CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK
-	ccprintf("MKBP host event wake mask: 0x%08x\n",
-		 mkbp_host_event_wake_mask);
+	shell_print(sh, "MKBP host event wake mask: 0x%08x",
+		    mkbp_host_event_wake_mask);
 #endif /* CONFIG_MKBP_HOST_EVENT_WAKEUP_MASK */
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
-	ccprintf("MKBP event wake mask: 0x%08x\n", mkbp_event_wake_mask);
+	shell_print(sh, "MKBP event wake mask: 0x%08x", mkbp_event_wake_mask);
 #endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(mkbpwakemask, command_mkbp_wake_mask,
-			"[event | hostevent] [new_mask]",
-			"Show or set MKBP event/hostevent wake mask");
+SHELL_CMD_ARG_REGISTER(mkbpwakemask, NULL,
+		       "Show or set MKBP event/hostevent wake mask\n"
+		       "Usage: mkbpwakemask [event | hostevent] [new_mask]",
+		       command_mkbp_wake_mask, 1, 2);
 #endif /* CONFIG_MKBP_(HOST)?EVENT_WAKEUP_MASK */
 
 #ifdef TEST_BUILD
@@ -669,8 +724,11 @@ void mkbp_event_clear_all(void)
 	state.events = 0;
 	k_mutex_unlock(&state.lock);
 
-	/* Reset the interrupt line */
-	mkbp_set_host_active(0, NULL);
+	/*
+	 * Reset the interrupt line, the interrupt state, the failure counts
+	 * and the retry timer.
+	 */
+	set_inactive_if_no_events();
 #ifdef CONFIG_MKBP_EVENT_WAKEUP_MASK
 	mkbp_event_wake_mask = CONFIG_MKBP_EVENT_WAKEUP_MASK;
 #endif /* CONFIG_MKBP_EVENT_WAKEUP_MASK */

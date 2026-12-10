@@ -1,0 +1,102 @@
+/* Copyright 2026 The ChromiumOS Authors.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <dt-bindings/gpio_defines.h>
+
+/ {
+	aliases {
+		gpio-wp = &ec_wp_l;
+	};
+
+	named-gpios {
+		compatible = "named-gpios";
+
+		ap_ec_int_l {
+			gpios = <&gpioa 1 GPIO_OUTPUT_HIGH>;
+			enum-name = "GPIO_EC_INT_L";
+		};
+
+		ec_wp_l: write-protect {
+			gpios = <&gpiob 7 GPIO_INPUT>;
+		};
+
+		/*
+		 * Configured and disconnected in is_board_prod_hw() before
+		 * named-gpios init_gpios() runs; skip auto-init so it stays
+		 * disconnected in analog mode.
+		 */
+		fp_spi_sel: fp_spi_sel {
+			gpios = <&gpioe 1 GPIO_INPUT>;
+			no-auto-init;
+		};
+
+		slp_l: slp_l {
+			gpios = <&gpiod 13 GPIO_INPUT>;
+		};
+
+		/*
+		 * Only one SLP_ALT pin is used depending on the hardware
+		 * variant (PA11 on production hardware, PD14 on dev boards).
+		 * Skip auto-init so slp_event_init() configures only the active
+		 * pin and keeps the unused pin disconnected in analog mode.
+		 */
+		slp_alt_l: slp_alt_l {
+			gpios = <&gpioa 11 GPIO_INPUT>;
+			no-auto-init;
+		};
+
+		slp_alt_dev_l: slp_alt_dev_l {
+			gpios = <&gpiod 14 GPIO_INPUT>;
+			no-auto-init;
+		};
+
+		/*
+		 * Driven high and disconnected in is_board_prod_hw() before
+		 * named-gpios init_gpios() runs; skip auto-init so it stays
+		 * disconnected in analog mode.
+		 */
+		div_highside: div_highside {
+			gpios = <&gpiob 8 GPIO_OUTPUT_LOW>;
+			no-auto-init;
+		};
+
+		/* unimplemented GPIOs */
+		entering-rw {
+			enum-name = "GPIO_ENTERING_RW";
+		};
+	};
+};
+
+/*
+ * Set flags of unused pins as GPIO_ACTIVE_HIGH (0 << 0), which is interpreted
+ * by the GPIO driver as GPIO_DISCONNECTED without setting the pin as either
+ * input or output. The STM32 GPIO driver configures these pins in analog mode
+ * (Hi-Z with Schmitt trigger disabled), preventing floating-input leakage
+ * after a sysjump from early factory EC RO (v2.0.2887) while remaining safe on
+ * boards where the lines are externally driven or pulled up.
+ */
+&gpioc {
+	/*
+	 * PC5 (USER_PRES_L): configured as GPIO_ODR_HIGH by early factory EC
+	 * RO (v2.0.2887) and unused by Zephyr.
+	 */
+	unused {
+		gpio-hog;
+		gpios = <5 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&gpiod {
+	/*
+	 * PD3 (PCH_SLP_SUS_L) and PD8 (PCH_SLP_S4_L): configured as digital
+	 * inputs by early factory EC RO (v2.0.2887), unused by Zephyr,
+	 * unconnected on Greenfoot and newer Chromebooks, and externally
+	 * driven on Nocturne.
+	 */
+	unused {
+		gpio-hog;
+		gpios = <3 GPIO_ACTIVE_HIGH>, <8 GPIO_ACTIVE_HIGH>;
+	};
+};

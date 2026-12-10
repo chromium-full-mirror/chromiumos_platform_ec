@@ -13,6 +13,7 @@
 #include "keyboard_protocol.h"
 #include "keyboard_scan.h"
 #include "power_button.h"
+#include "shared_mem.h"
 #include "system.h"
 #include "test/drivers/test_mocks.h"
 #include "test/drivers/test_state.h"
@@ -51,6 +52,19 @@ ZTEST(keyboard_8042, test_console_cmd__typematic__status)
 	/* Check that the repeat scan code is not in the output */
 	zassert_ok(
 		!strstr(outbuffer, "Repeat scan code: {0x01, 0x02, 0x03, }"));
+
+	/* Enable keyboard and verify repeat scan code is printed */
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kbd y"));
+	set_typematic_key(scan_code, ARRAY_SIZE(scan_code));
+
+	shell_backend_dummy_clear_output(get_ec_shell());
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 typematic"));
+	outbuffer =
+		shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_not_null(
+		strstr(outbuffer, "Repeat scan code: {0x01, 0x02, 0x03, }"));
+	clear_typematic_key();
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kbd n"));
 }
 
 ZTEST(keyboard_8042, test_console_cmd__typematic__set_delays)
@@ -89,7 +103,7 @@ ZTEST(keyboard_8042, test_console_cmd__codeset__set_codeset1)
 ZTEST(keyboard_8042, test_console_cmd__codeset__set_invalid)
 {
 	/* Invalid code set */
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "8042 codeset 999"));
 }
 
@@ -112,11 +126,11 @@ ZTEST(keyboard_8042, test_console_cmd__ram__writeread)
 ZTEST(keyboard_8042, test_console_cmd__ram__invalid)
 {
 	/* Missing args */
-	zassert_equal(EC_ERROR_PARAM_COUNT,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "8042 ctrlram"));
 
 	/* Address out of bounds */
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "8042 ctrlram 9999"));
 }
 
@@ -139,7 +153,7 @@ ZTEST(keyboard_8042, test_console_cmd__enable__true)
 ZTEST(keyboard_8042, test_console_cmd__enable__invalid)
 {
 	/* Non-bool arg */
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "8042 kbd abc"));
 }
 
@@ -175,8 +189,29 @@ ZTEST(keyboard_8042, test_console_cmd__internal)
 ZTEST(keyboard_8042, test_console_cmd__invalid)
 {
 	/* Non-existent subcommand */
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "8042 foobar"));
+	zassert_equal(-EINVAL,
+		      shell_execute_cmd(get_ec_shell(), "8042 kblog invalid"));
+
+	char *buf;
+
+	zassert_ok(shared_mem_acquire(shared_mem_size(), &buf));
+	zassert_equal(-ENOMEM,
+		      shell_execute_cmd(get_ec_shell(), "8042 kblog on"));
+	shared_mem_release(buf);
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kblog on"));
+	test_set_chipset_to_s0();
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kbd y"));
+	for (int i = 0; i < 8; i++) {
+		keyboard_host_write(0xed, 0);
+	}
+	keyboard_update_button(KEYBOARD_BUTTON_POWER, 1);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 internal"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kblog"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "8042 kblog off"));
+	keyboard_update_button(KEYBOARD_BUTTON_POWER, 0);
 }
 
 ZTEST(keyboard_8042, test_console_cmd__all)

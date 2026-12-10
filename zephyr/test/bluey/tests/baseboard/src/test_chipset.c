@@ -65,45 +65,53 @@ ZTEST(bluey_baseboard_chipset, test_passthru_ac_on_to_pmic)
 /* Test ACOK passthrough interrupt handler to PMIC */
 ZTEST(bluey_baseboard_chipset, test_chipset_acok_passthru_interrupt)
 {
+	const int expected_mask = CHIPSET_STATE_SOFT_OFF |
+				  CHIPSET_STATE_ANY_SUSPEND | CHIPSET_STATE_ON;
 	const struct gpio_dt_spec *pmic_acok =
 		GPIO_DT_FROM_NODELABEL(gpio_ec_pmic_acok);
 
-	/* In HARD_OFF state: should not update PMIC ACOK */
+	/* In G3 / G3S5 / S5G3 state: should not update PMIC ACOK */
 	gpio_pin_set_dt(pmic_acok, 0);
-	chipset_in_state_fake.return_val = 1; /* CHIPSET_STATE_HARD_OFF */
-	extpower_is_present_fake.return_val = 1;
-	chipset_acok_passthru_interrupt(GPIO_AC_PRESENT);
-	zassert_equal(gpio_pin_get_dt(pmic_acok), 0,
-		      "ACOK should not be passed to PMIC during hard off");
-
-	/* Not in HARD_OFF state: should update PMIC ACOK */
 	chipset_in_state_fake.return_val = 0;
 	extpower_is_present_fake.return_val = 1;
 	chipset_acok_passthru_interrupt(GPIO_AC_PRESENT);
+	zassert_equal(chipset_in_state_fake.arg0_val, expected_mask);
+	zassert_equal(gpio_pin_get_dt(pmic_acok), 0,
+		      "ACOK should not be passed to PMIC during G3/G3S5/S5G3");
+
+	/* In S5 / S3 / S0ix / S0 state: should update PMIC ACOK */
+	chipset_in_state_fake.return_val = 1;
+	extpower_is_present_fake.return_val = 1;
+	chipset_acok_passthru_interrupt(GPIO_AC_PRESENT);
+	zassert_equal(chipset_in_state_fake.arg0_val, expected_mask);
 	zassert_equal(gpio_pin_get_dt(pmic_acok), 1,
-		      "ACOK should be passed to PMIC when not in hard off");
+		      "ACOK should be passed to PMIC when in S5/S3/S0ix/S0");
 }
 
 /* Test enabling ACOK passthrough interrupt on HOOK_INIT */
 ZTEST(bluey_baseboard_chipset, test_enable_acok_passthru_interrupt_init)
 {
+	const int expected_mask = CHIPSET_STATE_SOFT_OFF |
+				  CHIPSET_STATE_ANY_SUSPEND | CHIPSET_STATE_ON;
 	const struct gpio_dt_spec *pmic_acok =
 		GPIO_DT_FROM_NODELABEL(gpio_ec_pmic_acok);
 
-	/* In HARD_OFF state on init */
+	/* In G3 / G3S5 / S5G3 state on init */
 	gpio_pin_set_dt(pmic_acok, 0);
-	chipset_in_state_fake.return_val = 1; /* CHIPSET_STATE_HARD_OFF */
-	extpower_is_present_fake.return_val = 1;
-	hook_notify(HOOK_INIT);
-	zassert_equal(gpio_pin_get_dt(pmic_acok), 0,
-		      "Init should not passthru ACOK during hard off");
-
-	/* Not in HARD_OFF state on init */
 	chipset_in_state_fake.return_val = 0;
 	extpower_is_present_fake.return_val = 1;
 	hook_notify(HOOK_INIT);
+	zassert_equal(chipset_in_state_fake.arg0_val, expected_mask);
+	zassert_equal(gpio_pin_get_dt(pmic_acok), 0,
+		      "Init should not passthru ACOK during G3/G3S5/S5G3");
+
+	/* In S5 / S3 / S0ix / S0 state on init */
+	chipset_in_state_fake.return_val = 1;
+	extpower_is_present_fake.return_val = 1;
+	hook_notify(HOOK_INIT);
+	zassert_equal(chipset_in_state_fake.arg0_val, expected_mask);
 	zassert_equal(gpio_pin_get_dt(pmic_acok), 1,
-		      "Init should passthru ACOK when not hard off");
+		      "Init should passthru ACOK when in S5/S3/S0ix/S0");
 }
 
 /* Test resetting all PMIC passthrough signals */

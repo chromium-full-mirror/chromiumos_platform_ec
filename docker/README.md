@@ -33,6 +33,9 @@ The workspace directory structure matches standard expectations of ChromiumOS
 *   `entrypoint.sh`: Runs on container startup to populate/update checkouts,
     initialize python virtual environments, and auto-install `.vpython3`
     dependencies.
+*   `compose.yaml`: How the container runs: its workspace mount, hardware
+    access, and named task services.
+*   `run_docker.sh`: Starts the container with `docker compose run --rm`.
 *   `workspace/`: Bind mount source for the container. Tracked, but empty, so
     that a fresh checkout owns it; everything below it is ignored.
 *   `workspace/src/platform/ec/`: The Chromium OS EC firmware source.
@@ -53,13 +56,17 @@ The workspace directory structure matches standard expectations of ChromiumOS
 ## Getting Started
 
 ### Prerequisites
-Ensure you have **Docker** installed and running on your workstation.
+Ensure you have **Docker** and the **Docker Compose** plugin (`docker compose`)
+installed and running on your workstation.
+
+Run `docker compose` commands from `docker/`. Unlike `docker compose`,
+`run_docker.sh` works from any directory.
 
 ### 1. Build the Docker Image
 Run the following command inside this directory to build the image:
 
 ```bash
-docker build -t ec-builder .
+docker compose build
 ```
 
 ### 2. Run the Container (Interactive Development)
@@ -67,15 +74,16 @@ To spin up the container, map your persistent local workspace, and drop into a
 bash shell with all dependencies ready:
 
 ```bash
-docker run -it --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder
+docker compose run --rm shell
 ```
 
 Or using the helper script:
 ```bash
 ./run_docker.sh
 ```
+
+`run_docker.sh` runs `docker compose run --rm shell` with the configuration in
+`compose.yaml`, and passes its arguments on as the command to run.
 
 > **The container runs as the owner of `workspace/`.** That directory is part
 > of the checkout, so it belongs to whoever cloned the tree, and build
@@ -87,7 +95,9 @@ Or using the helper script:
 > **Only `--rm` containers are supported.** `run_docker.sh` always passes
 > `--rm`. Each time a container starts, the entrypoint creates a user for the
 > owner of `workspace/`, so a stopped container cannot be started again: it
-> exits with `useradd: user 'hostuser' already exists`.
+> exits with `useradd: user 'hostuser' already exists`. For the same reason,
+> do not start the container with `docker compose up` or `docker compose
+> start`.
 
 > **Updating Repositories**: Container startup skips remote git checks by
 > default so existing checkouts launch immediately and local state is left
@@ -98,35 +108,20 @@ Or using the helper script:
 > ```
 
 ### 3. Hardware Access (Flashing and Device Testing)
-The plain `docker run` above is enough for building. Flashing and device
-testing additionally need the host's USB devices, serial ports, and `udev`
-hotplug events, which `run_docker.sh` configures automatically. To do the same
-from a raw `docker run`, add:
-
-```bash
-docker run -it --rm \
-  --net=host \
-  --device-cgroup-rule="c *:* rmw" \
-  -v $(pwd)/workspace:/workspace \
-  -v /dev:/dev \
-  -v /run/udev:/run/udev:ro \
-  ec-builder
-```
-
-Bind mounting `/dev` keeps device nodes visible across hotplug and
-re-enumeration, while `--net=host` and `-v /run/udev:/run/udev:ro` allow
-`libusb` (via `libudev` netlink events) to detect when a board resets into its
-USB DFU bootloader and returns under a different USB address or `ttyACM` number.
-The cgroup rule is required because Docker denies `open()` on devices outside a
-small default allowlist; limiting it to character devices leaves block devices
-(disks) inaccessible. `--privileged` is not needed.
+The container, as configured by `compose.yaml`, can access the host's USB
+devices, serial ports, and `udev` hotplug events, including devices that appear
+or re-enumerate after the container starts. A board that resets into its USB DFU
+bootloader and returns under a different USB address or `ttyACM` number remains
+usable.
 
 ---
 
 ## Using the Tools (Inside the Container)
 
 Once you have entered the container, the virtual environment is automatically
-activated and environment variables are exported globally.
+activated and environment variables are exported globally. The shell, and any
+command passed to the container, starts in the EC checkout,
+`/workspace/src/platform/ec`.
 
 ### Verify `zmake` is working
 ```bash
@@ -148,14 +143,9 @@ The final firmware image will be populated on your host filesystem at
 ### Run Host-Based Twister Emulation Tests
 To run host-based emulation tests using Zephyr's Twister inside the container:
 
-1. Navigate to the EC platform directory:
-   ```bash
-   cd /workspace/src/platform/ec
-   ```
-2. Run the tests:
-   ```bash
-   ./twister -ivc -s hibernate_z5.default
-   ```
+```bash
+./twister -ivc -s hibernate_z5.default
+```
 
 *(For running on-device tests on a Dagwood fixture, see [`DAGWOOD.md`](./DAGWOOD.md).)*
 
@@ -164,17 +154,35 @@ You can trigger builds or run tests directly from your host machine:
 
 **For builds:**
 ```bash
-docker run --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder zmake --checkout /workspace build skyrim
+docker compose run --rm shell zmake --checkout /workspace build skyrim
 ```
 
 **For Twister tests:**
 ```bash
-docker run --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder bash -c "cd /workspace/src/platform/ec && ./twister -ivc -s hibernate_z5.default"
+docker compose run --rm shell ./twister -ivc -s hibernate_z5.default
 ```
+
+Or using `run_docker.sh`:
+```bash
+./run_docker.sh zmake --checkout /workspace build skyrim
+./run_docker.sh ./twister -ivc -s hibernate_z5.default
+```
+
+---
+
+## Named Compose Services
+
+`compose.yaml` also defines named services for common tasks. They can be
+run directly with `docker compose run --rm <service>`:
+
+| Task | Command |
+|---|---|
+| Build EC firmware | `docker compose run --rm zmake build skyrim` |
+| Host-based emulation tests | `docker compose run --rm twister -ivc -s hibernate_z5.default` |
+| Test on Dagwood | `docker compose run --rm dagwood -p realtek/rts5912` |
+| Flash an EC image onto the AIC | `docker compose run --rm flash-dagwood-aic -b <project>` |
+| List Dagwood boards | `docker compose run --rm flash-dagwood-aic -l` |
+| Build and flash the Dagwood fixture firmware (DFU) | `docker compose run --rm flash-dagwood-fixture` |
 
 ---
 

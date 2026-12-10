@@ -40,12 +40,10 @@ ZTEST_USER(console_cmd_accelrange, test_num_args)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange 0 1 2 3");
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrange, test_bad_sensor_num)
@@ -53,16 +51,13 @@ ZTEST_USER(console_cmd_accelrange, test_bad_sensor_num)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange t");
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange -1");
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange 100");
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrange, test_print_range)
@@ -74,8 +69,7 @@ ZTEST_USER(console_cmd_accelrange, test_set_invalid_range)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelrange 0 t");
 
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelrange, test_set_range_round_up_implicit)
@@ -113,6 +107,5 @@ ZTEST_USER(console_cmd_accelrange, test_i2c_error)
 					  BMA2x2_RANGE_SELECT_ADDR);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelrange 0 3");
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }

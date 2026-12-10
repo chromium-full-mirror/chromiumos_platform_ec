@@ -6,6 +6,7 @@
 / {
 	aliases {
 		gpio-wp = &gpio_ec_wp_od;
+		gpio-btn-ign-in = &gpio_fp_btn_ign;
 	};
 
 	named-adc-channels {
@@ -74,10 +75,6 @@
 		};
 		gpio_en_pp5000_usba: en_pp5000_usba {
 			gpios = <&gpiof 4 (GPIO_OUTPUT_LOW)>;
-		};
-		gpio_ec_kb_bl_en: ec_kb_bl_en {
-			gpios = <&gpioi 6 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
-			enum-name = "GPIO_EN_KEYBOARD_BACKLIGHT";
 		};
 		/* Power sequencing signal needed by temp sensor driver */
 		gpio_en_s5_rails: en_s5_rails {
@@ -215,6 +212,7 @@
 			<&gpiog 4 0>, /* SPARE GPG4 */
 			<&gpiog 5 0>, /* SPARE GPG5 */
 			<&gpiog 7 0>, /* SPARE GPG7 */
+			<&gpioi 6 0>, /* ec_kb_bl_en */
 			<&gpioj 4 0>; /* SPARE GPJ4 */
 	};
 };

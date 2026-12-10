@@ -29,6 +29,12 @@ struct fingerprint_sensor_state {
 	int get_info_result;
 	int acquire_image_result;
 	int last_acquire_image_mode;
+	/**
+	 * Called at the start of each image acquisition, from the context of
+	 * the caller (e.g. the fingerprint task), if not NULL. Lets tests run
+	 * code while an image is being captured.
+	 */
+	void (*acquire_image_hook)(void);
 };
 
 /**

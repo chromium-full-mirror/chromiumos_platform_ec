@@ -109,7 +109,7 @@ ZTEST(console_cmd_reboot, test_reboot_invalid)
 
 	ret = shell_execute_cmd(get_ec_shell(), "reboot i-am-not-an-argument");
 
-	zassert_equal(ret, EC_ERROR_PARAM1, "invalid return value: %d", ret);
+	zassert_equal(ret, -EINVAL, "invalid return value: %d", ret);
 	zassert_equal(system_reset_fake.call_count, 0,
 		      "Unexpected call count: %d",
 		      system_reset_fake.call_count);

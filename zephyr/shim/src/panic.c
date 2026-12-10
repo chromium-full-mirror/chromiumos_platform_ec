@@ -384,8 +384,7 @@ __override void zassert_fail(const char *cond, const char *file,
 	if (IS_ENABLED(CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED))
 		command_crash_nested_handler();
 
-	if (!IS_ENABLED(CONFIG_ASSERT_NO_FILE_INFO) &&
-	    IS_ENABLED(CONFIG_PLATFORM_EC_PANIC_PRINT_STACK_ON_ASSERT)) {
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_PANIC_PRINT_STACK_ON_ASSERT)) {
 		print_stack_trace(k_current_get());
 	}
 

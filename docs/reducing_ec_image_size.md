@@ -302,21 +302,23 @@ shipping firmware.
 Zephyr's `zassert` subsystem controls assertion checks and output across EC and
 kernel code. `ASSERT()`, `assert()`, and `__ASSERT()` use the built-in `DEFAULT`
 module (`CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_*`). Non-test builds default to
-`TERSE`, which keeps runtime checks and reboots on failure (`ASSERTION FAIL`)
-while omitting condition, message, and file/line strings, so only
-`CONFIG_ASSERT=n` reduces size further.
+`NORMAL`, which keeps runtime checks, reboots on failure, and records the file
+and line (`ASSERTION FAIL @ <file>:<line>`) while omitting condition and message
+strings. Set `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_TERSE=y` to strip file and line
+strings while keeping runtime checks, or `CONFIG_ASSERT=n` to disable assertions
+globally.
 
 Set one of the following Kconfig options in `prj.conf` or `project.conf` to
 change the assertion level:
 
 <!-- mdformat off(Don't format table) -->
 
-Level | Kconfig setting | Console output | Flash vs Terse | RAM vs Terse
+Level | Kconfig setting | Console output | Flash vs Normal | RAM vs Normal
 :--- | :--- | :--- | :--- | :---
-Verbose | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_VERBOSE=y` | `ASSERTION FAIL [<expr>] @ <file>:<line>` (+ message) | +11 to +20 KB | 0 B (+8 to +9.5 KB on IT8xxx2)
-Normal | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_NORMAL=y` | `ASSERTION FAIL @ <file>:<line>` | +3.5 to +6 KB | 0 B (+1.3 to +2.7 KB on IT8xxx2)
-Terse | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_TERSE=y` (default) | `ASSERTION FAIL` | 0 B (baseline) | 0 B (baseline)
-Disabled | `CONFIG_ASSERT=n` | None (compiled out globally) | -3 to -9 KB | 0 B (-1.2 to -2.8 KB on IT8xxx2)
+Verbose | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_VERBOSE=y` | `ASSERTION FAIL [<expr>] @ <file>:<line>` (+ message) | +7.5 to +14.5 KB | 0 B (+6.5 to +6.8 KB on IT8xxx2)
+Normal | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_NORMAL=y` (default) | `ASSERTION FAIL @ <file>:<line>` | 0 B (baseline) | 0 B (baseline)
+Terse | `CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_TERSE=y` | `ASSERTION FAIL` | -2.5 to -7 KB | 0 B (-2.5 to -2.8 KB on IT8xxx2, -2.9 to -3.8 KB on ISH)
+Disabled | `CONFIG_ASSERT=n` | None (compiled out globally) | -6.5 to -14 KB | 0 B (-3.8 to -5.5 KB on IT8xxx2)
 
 <!-- mdformat on -->
 

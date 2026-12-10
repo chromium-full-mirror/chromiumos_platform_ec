@@ -18,6 +18,8 @@
 #include "usb_pd.h"
 #include "util.h"
 
+#include <zephyr/init.h>
+
 #define BB_RETIMER_REG_SIZE 4
 #define BB_RETIMER_READ_SIZE (BB_RETIMER_REG_SIZE + 1)
 #define BB_RETIMER_WRITE_SIZE (BB_RETIMER_REG_SIZE + 2)
@@ -737,15 +739,18 @@ void bb_retimer_hpd_update(const struct usb_mux *me, mux_state_t hpd_state,
 	k_mutex_unlock(&bb_retimer_lock[port]);
 }
 
-static void init_retimer_mutexes(void)
+static int init_retimer_mutexes(void)
 {
 	int port;
 
 	for (port = 0; port < CONFIG_USB_PD_PORT_MAX_COUNT; port++) {
 		k_mutex_init(&bb_retimer_lock[port]);
 	}
+
+	return 0;
 }
-DECLARE_HOOK(HOOK_INIT, init_retimer_mutexes, HOOK_PRIO_FIRST);
+SYS_INIT(init_retimer_mutexes, POST_KERNEL,
+	 CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
 
 static int retimer_low_power_mode(const struct usb_mux *me)
 {

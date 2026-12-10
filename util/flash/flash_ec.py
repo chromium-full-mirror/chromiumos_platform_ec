@@ -230,12 +230,36 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=False,
         help_text="Enable UART bitbang mode",
     )
+    parser.add_argument(
+        "--bitbang_rate",
+        "--bitbang-rate",
+        type=int,
+        default=57600,
+        help=(
+            "UART baud rate to use when bitbang programming "
+            "(9600, 19200, 38400, or 57600; default: 57600)"
+        ),
+    )
+    parser.add_argument(
+        "-L",
+        "--logfile",
+        type=str,
+        help="STM32 only: file path to save stm32mon communication logs",
+    )
     _add_bool_arg(
         parser,
         "usbc_charging",
         default=False,
         help_text=(
             "Switch servo_v4p1 to USB-C (non-PD) charging during programming"
+        ),
+    )
+    _add_bool_arg(
+        parser,
+        "hold_reset",
+        default=False,
+        help_text=(
+            "Keep the MCU held in reset after flashing instead of rebooting it"
         ),
     )
     _add_bool_arg(

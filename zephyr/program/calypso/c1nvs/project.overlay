@@ -27,8 +27,9 @@
 #include "../c1nv/gpios.dtsi"
 #include "../c1nv/i2c.dtsi"
 #include "../c1nv/interrupts.dtsi"
-#include "../c1nv/keyboard.dtsi"
 #include "../c1nv/temp_sensors.dtsi"
+
+#include "keyboard.dtsi"
 
 /* c1nvs overrides follow... */
 

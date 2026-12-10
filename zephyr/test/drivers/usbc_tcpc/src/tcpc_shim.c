@@ -5,6 +5,7 @@
 
 #include "gpio_signal.h"
 #include "hooks.h"
+#include "task.h"
 #include "test/drivers/test_state.h"
 #include "timer.h"
 #include "usb_pd.h"
@@ -231,3 +232,31 @@ void tcpc_shim_after_test(void *data)
 
 ZTEST_SUITE(tcpc_shim, NULL, NULL, tcpc_shim_before_test, tcpc_shim_after_test,
 	    NULL);
+
+#ifdef CONFIG_HAS_TASK_PD_INT_SHARED
+static atomic_t shared_alert_port_mask;
+static K_SEM_DEFINE(shared_alert_sem, 0, K_SEM_MAX_LIMIT);
+
+void board_process_pd_alert(int port)
+{
+	if (task_get_current() == TASK_ID_PD_INT_SHARED) {
+		atomic_or(&shared_alert_port_mask, BIT(port));
+		k_sem_give(&shared_alert_sem);
+	}
+}
+
+ZTEST(pd_shared_alert, test_shared_alert_skips_unconfigured_ports)
+{
+	atomic_set(&shared_alert_port_mask, 0);
+	k_sem_reset(&shared_alert_sem);
+
+	schedule_deferred_pd_interrupt(0);
+	zassert_ok(k_sem_take(&shared_alert_sem, K_MSEC(500)));
+	k_sleep(K_MSEC(10));
+
+	zassert_equal(atomic_get(&shared_alert_port_mask), BIT(0));
+}
+
+ZTEST_SUITE(pd_shared_alert, drivers_predicate_post_main, NULL, NULL, NULL,
+	    NULL);
+#endif /* CONFIG_HAS_TASK_PD_INT_SHARED */

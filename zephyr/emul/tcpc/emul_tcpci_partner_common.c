@@ -628,27 +628,20 @@ static void tcpci_partner_sender_response_timeout(struct k_work *work)
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct tcpci_partner_data *data = CONTAINER_OF(
 		dwork, struct tcpci_partner_data, sender_response_timeout);
+	struct i2c_common_emul_data *common_i2c = data->common_i2c;
 
-	if (k_mutex_lock(&data->transmit_mutex, K_NO_WAIT) != 0) {
-		/*
-		 * Emulator is probably handling received message,
-		 * try later if timer wasn't stopped.
-		 */
-		k_work_submit(work);
-		return;
-	}
+	i2c_common_emul_lock_data(common_i2c, K_FOREVER);
 
 	/* Make sure that timer isn't stopped */
 	if (k_work_busy_get(work) & K_WORK_CANCELING) {
-		k_mutex_unlock(&data->transmit_mutex);
+		i2c_common_emul_unlock_data(common_i2c);
 		return;
 	}
 
 	data->tcpm_timeouts++;
 	tcpci_partner_common_send_hard_reset(data);
 	LOG_ERR("Timeout for TCPM response");
-
-	k_mutex_unlock(&data->transmit_mutex);
+	i2c_common_emul_unlock_data(common_i2c);
 }
 
 void tcpci_partner_start_sender_response_timer(struct tcpci_partner_data *data)
@@ -1506,27 +1499,14 @@ static void tcpci_partner_transmit_op(const struct emul *emul,
 		CONTAINER_OF(ops, struct tcpci_partner_data, ops);
 	enum tcpci_partner_handler_res processed;
 	struct tcpci_partner_extension *ext;
-	int ret;
 
 	data->received_msg_status = tcpci_partner_log_msg(
 		data, tx_msg, TCPCI_PARTNER_SENDER_TCPM, TCPCI_EMUL_TX_UNKNOWN);
 
-	ret = k_mutex_lock(&data->transmit_mutex, K_FOREVER);
-	if (ret) {
-		LOG_ERR("Failed to get partner mutex");
-		/* Inform TCPM that message send failed */
-		if (type != TCPCI_MSG_TX_HARD_RESET &&
-		    type != TCPCI_MSG_CABLE_RESET) {
-			tcpci_partner_received_msg_status(data,
-							  TCPCI_EMUL_TX_FAILED);
-		}
-		return;
-	}
-
 	/* Handle hard reset */
 	if (type == TCPCI_MSG_TX_HARD_RESET) {
 		tcpci_partner_common_hard_reset(data);
-		goto message_handled;
+		return;
 	}
 
 	/* Skip handling of non-SOP/SOP'/SOP'' messages */
@@ -1536,7 +1516,7 @@ static void tcpci_partner_transmit_op(const struct emul *emul,
 			tcpci_partner_received_msg_status(
 				data, TCPCI_EMUL_TX_SUCCESS);
 		}
-		goto message_handled;
+		return;
 	}
 
 	/* Call common SOP handler */
@@ -1552,7 +1532,7 @@ static void tcpci_partner_transmit_op(const struct emul *emul,
 		 * transit successfully.
 		 */
 		tcpci_partner_received_msg_status(data, TCPCI_EMUL_TX_FAILED);
-		goto message_handled;
+		return;
 	} else if (data->send_goodcrc ||
 		   processed != TCPCI_PARTNER_COMMON_MSG_NOT_HANDLED) {
 		/* Always send GoodCRC for messages handled by common handler */
@@ -1561,7 +1541,7 @@ static void tcpci_partner_transmit_op(const struct emul *emul,
 
 	/* Continue only for unhandled messages */
 	if (processed != TCPCI_PARTNER_COMMON_MSG_NOT_HANDLED) {
-		goto message_handled;
+		return;
 	}
 
 	for (ext = data->extensions; ext != NULL; ext = ext->next) {
@@ -1570,15 +1550,12 @@ static void tcpci_partner_transmit_op(const struct emul *emul,
 		}
 		processed = ext->ops->sop_msg_handler(ext, data, tx_msg);
 		if (processed == TCPCI_PARTNER_COMMON_MSG_HANDLED) {
-			goto message_handled;
+			return;
 		}
 	}
 
 	/* Send reject for not handled messages (PD rev 2.0) */
 	tcpci_partner_send_control_msg(data, PD_CTRL_REJECT, 0);
-
-message_handled:
-	k_mutex_unlock(&data->transmit_mutex);
 }
 
 /**
@@ -1645,6 +1622,7 @@ int tcpci_partner_connect_to_tcpci(struct tcpci_partner_data *data,
 	int ret;
 
 	data->tcpci_emul = tcpci_emul;
+	data->common_i2c = emul_tcpci_generic_get_i2c_common_data(tcpci_emul);
 
 	for (ext = data->extensions; ext != NULL; ext = ext->next) {
 		if (ext->ops->connect == NULL) {
@@ -1688,10 +1666,10 @@ void tcpci_partner_init(struct tcpci_partner_data *data, enum pd_rev_type rev)
 			      tcpci_partner_sender_response_timeout);
 	sys_slist_init(&data->to_send);
 	k_mutex_init(&data->to_send_mutex);
-	k_mutex_init(&data->transmit_mutex);
 	sys_slist_init(&data->msg_log);
 	k_mutex_init(&data->msg_log_mutex);
 	data->collect_msg_log = false;
+	data->common_i2c = NULL;
 	tcpci_partner_common_reset(data);
 	data->tcpm_timeouts = 0;
 	data->identity_vdos = 0;

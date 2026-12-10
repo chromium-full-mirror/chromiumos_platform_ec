@@ -61,17 +61,23 @@ static timestamp_t encryption_deadline;
 /* Delay between 2 s of the sensor to detect finger removal */
 #define FINGER_POLLING_DELAY (100 * MSEC)
 
-/* Timing statistics. */
-static uint32_t capture_time_us;
-static uint32_t matching_time_us;
-static uint32_t overall_time_us;
-static timestamp_t overall_t0;
-static uint8_t timestamps_invalid;
-/*
- * Last matched template index, persisted for telemetry (EC_CMD_FP_STATS).
- * Unlike global_context, this is not cleared when the secret is read.
- */
-static int8_t stats_template_matched;
+namespace
+{
+/* Timing and match statistics reported by EC_CMD_FP_STATS. */
+struct FpStats {
+	timestamp_t overall_t0{};
+	uint32_t capture_time_us = 0;
+	uint32_t matching_time_us = 0;
+	uint32_t overall_time_us = 0;
+	uint8_t timestamps_invalid = 0;
+	/*
+	 * Last matched template index, persisted for telemetry.
+	 * Unlike global_context, this is not cleared when the secret is read.
+	 */
+	int8_t template_matched = 0;
+};
+FpStats fp_stats;
+} // namespace
 
 BUILD_ASSERT(sizeof(struct ec_fp_template_encryption_metadata) % 4 == 0);
 
@@ -92,20 +98,52 @@ extern "C" void fps_event(enum gpio_signal signal)
 	task_set_event(TASK_ID_FPSENSOR, TASK_EVENT_SENSOR_IRQ);
 }
 
-static void send_mkbp_event(uint32_t event)
+static void send_mkbp_event(fp_event_t event)
 {
-	atomic_or(&global_context.fp_events, event);
+	fp_push_event(event);
 	mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
 }
 
 #ifdef HAVE_FP_PRIVATE_DRIVER
 
 /*
- * contains the bit FP_MODE_ENROLL_SESSION if a finger enrollment is on-going.
- * It is used to detect the ENROLL_SESSION transition when sensor_mode is
- * updated by the host.
+ * Non-zero if a finger enrollment is on-going. It is used to detect the
+ * ENROLL_SESSION transition when sensor_mode is updated by the host.
+ *
+ * Only fp_task writes it. It is atomic because EC_CMD_FP_ESTABLISH_SESSION
+ * reads it from the host command task: the host can clear
+ * FP_MODE_ENROLL_SESSION in sensor_mode at any time, but the enrollment stays
+ * open until fp_task calls fp_enrollment_finish().
  */
-static uint32_t enroll_session;
+static atomic_t enrollment_active;
+
+/*
+ * Non-zero while fp_task handles an event (mode change, sensor IRQ or timer).
+ * Only fp_task writes it. EC_CMD_FP_ESTABLISH_SESSION reads it from the host
+ * command task and refuses to reset the context while it is set, since the
+ * host can clear sensor_mode with FP_MODE(0) at any time and fp_task would
+ * otherwise act on, or write, state from the previous session after the reset
+ * (e.g. a captured frame, a template or the positive match secret).
+ */
+static atomic_t fp_task_busy;
+
+namespace
+{
+/* Sets fp_task_busy for its lifetime. */
+class ScopedFpTaskBusy {
+    public:
+	ScopedFpTaskBusy()
+	{
+		atomic_set(&fp_task_busy, 1);
+	}
+	~ScopedFpTaskBusy()
+	{
+		atomic_set(&fp_task_busy, 0);
+	}
+	ScopedFpTaskBusy(const ScopedFpTaskBusy &) = delete;
+	ScopedFpTaskBusy &operator=(const ScopedFpTaskBusy &) = delete;
+};
+} // namespace
 
 #ifdef CONFIG_PLATFORM_EC_FP_VENDOR_DATA
 /*
@@ -160,7 +198,7 @@ static void vendor_data_sync(void)
 }
 #endif /* CONFIG_PLATFORM_EC_FP_VENDOR_DATA */
 
-static uint32_t fp_process_enroll(void)
+static fp_event_t fp_process_enroll(void)
 {
 	int percent = 0;
 
@@ -169,7 +207,7 @@ static uint32_t fp_process_enroll(void)
 		CPRINTS("Error: Max templates reached.");
 		fp_enrollment_finish(nullptr);
 		global_context.sensor_mode &= ~FP_MODE_ENROLL_SESSION;
-		enroll_session &= ~FP_MODE_ENROLL_SESSION;
+		atomic_set(&enrollment_active, 0);
 		return EC_MKBP_FP_ENROLL |
 		       EC_MKBP_FP_ERRCODE(EC_MKBP_FP_ERR_ENROLL_INTERNAL);
 	}
@@ -186,13 +224,14 @@ static uint32_t fp_process_enroll(void)
 	if (res < 0)
 		return EC_MKBP_FP_ENROLL |
 		       EC_MKBP_FP_ERRCODE(EC_MKBP_FP_ERR_ENROLL_INTERNAL);
-	global_context.templ_dirty |= BIT(global_context.templ_valid);
 	if (percent == 100) {
 		res = fp_enrollment_finish(
 			fp_template[global_context.templ_valid]);
 		if (res) {
 			res = EC_MKBP_FP_ERR_ENROLL_INTERNAL;
 		} else {
+			global_context.templ_dirty |=
+				BIT(global_context.templ_valid);
 			global_context.template_newly_enrolled =
 				global_context.templ_valid;
 
@@ -216,20 +255,20 @@ static uint32_t fp_process_enroll(void)
 			}
 		}
 		global_context.sensor_mode &= ~FP_MODE_ENROLL_SESSION;
-		enroll_session &= ~FP_MODE_ENROLL_SESSION;
+		atomic_set(&enrollment_active, 0);
 	}
 	return EC_MKBP_FP_ENROLL | EC_MKBP_FP_ERRCODE(res) |
 	       (percent << EC_MKBP_FP_ENROLL_PROGRESS_OFFSET);
 }
 
-static uint32_t fp_process_match(void)
+static fp_event_t fp_process_match(void)
 {
 	timestamp_t t0 = get_time();
 	int res = -1;
 	uint32_t updated = 0;
 	uint32_t matched_idx = FP_NO_SUCH_TEMPLATE;
-	timestamps_invalid = 0;
-	stats_template_matched = static_cast<int8_t>(FP_NO_SUCH_TEMPLATE);
+	fp_stats.timestamps_invalid = 0;
+	fp_stats.template_matched = static_cast<int8_t>(FP_NO_SUCH_TEMPLATE);
 
 	/* match finger against current templates */
 	fp_disable_positive_match_secret(
@@ -241,7 +280,7 @@ static uint32_t fp_process_match(void)
 	if (templ_count > FP_MAX_FINGER_COUNT) {
 		CPRINTS("Error: Invalid template count %d", templ_count);
 		res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-		timestamps_invalid |= FPSTATS_MATCHING_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 	} else if (templ_count) {
 		int32_t fgr = FP_NO_SUCH_TEMPLATE;
 		res = fp_finger_match(fp_template[0], templ_count, fp_buffer,
@@ -258,14 +297,15 @@ static uint32_t fp_process_match(void)
 			 */
 			if (fgr >= 0 && fgr < templ_count) {
 				matched_idx = static_cast<uint32_t>(fgr);
-				stats_template_matched = fgr;
+				fp_stats.template_matched = fgr;
 				fp_enable_positive_match_secret(
 					fgr,
 					&global_context
 						 .positive_match_secret_state);
 			} else {
 				res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-				timestamps_invalid |= FPSTATS_MATCHING_INV;
+				fp_stats.timestamps_invalid |=
+					FPSTATS_MATCHING_INV;
 			}
 		} else if (res < 0) {
 			/*
@@ -275,7 +315,7 @@ static uint32_t fp_process_match(void)
 			 * happened.
 			 */
 			res = EC_MKBP_FP_ERR_MATCH_NO_INTERNAL;
-			timestamps_invalid |= FPSTATS_MATCHING_INV;
+			fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 		}
 
 		fp_led::update_match(fp_match_success(res));
@@ -285,10 +325,10 @@ static uint32_t fp_process_match(void)
 	} else {
 		CPRINTS("No enrolled templates");
 		res = EC_MKBP_FP_ERR_MATCH_NO_TEMPLATES;
-		timestamps_invalid |= FPSTATS_MATCHING_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_MATCHING_INV;
 	}
 
-	matching_time_us = time_since32(t0);
+	fp_stats.matching_time_us = time_since32(t0);
 	return EC_MKBP_FP_MATCH | EC_MKBP_FP_ERRCODE(res) |
 	       ((matched_idx << EC_MKBP_FP_MATCH_IDX_OFFSET) &
 		EC_MKBP_FP_MATCH_IDX_MASK);
@@ -303,14 +343,14 @@ static void fp_process_finger(void)
 
 	CPRINTS("Capturing ...");
 	int res = fp_acquire_image(fp_buffer, capture_type);
-	capture_time_us = time_since32(t0);
+	fp_stats.capture_time_us = time_since32(t0);
 	if (res) {
-		timestamps_invalid |= FPSTATS_CAPTURE_INV;
+		fp_stats.timestamps_invalid |= FPSTATS_CAPTURE_INV;
 		return;
 	}
 
 	global_context.current_capture_type = capture_type;
-	uint32_t evt = EC_MKBP_FP_IMAGE_READY;
+	fp_event_t evt = EC_MKBP_FP_IMAGE_READY;
 
 #ifndef CONFIG_ZEPHYR
 	/* Clean up SPI before clocking up to avoid hang on the dsb
@@ -333,14 +373,202 @@ static void fp_process_finger(void)
 	global_context.sensor_mode &=
 		~(FP_MODE_ANY_CAPTURE | FP_MODE_CAPTURE_TYPE_MASK |
 		  FP_MODE_MATCH_NO_TEMPLATE_UPDATE);
-	overall_time_us = time_since32(overall_t0);
+	fp_stats.overall_time_us = time_since32(fp_stats.overall_t0);
 	send_mkbp_event(evt);
 }
-#endif /* HAVE_FP_PRIVATE_DRIVER */
 
 static enum ec_error_list encrypt_template(uint16_t fgr);
 static enum ec_host_cmd_status
 fp_commit_template(std::span<const uint8_t> context);
+
+/*
+ * Handles the events fp_task woke up for. Returns false if fp_task must go
+ * back to waiting for events right away, without the vendor data write back.
+ */
+static bool fp_handle_event(uint32_t evt, int &timeout_us)
+{
+	/*
+	 * Refuse EC_CMD_FP_ESTABLISH_SESSION until this event has been handled.
+	 * The event is handled from the sensor_mode read under the guard, so a
+	 * session established before it is taken only affects how the new mode
+	 * is applied, never state from the previous session. The vendor data
+	 * write back that may follow only touches the vendor data cache and
+	 * flash, not any session state, so it is not covered.
+	 */
+	ScopedFpTaskBusy busy;
+
+	if (evt & TASK_EVENT_UPDATE_CONFIG) {
+		uint32_t mode = global_context.sensor_mode;
+		/*
+		 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
+		 * migration to Zephyr is completed.
+		 */
+#ifdef CONFIG_ZEPHYR
+		/*
+		 * We are about to change sensor mode, so exit any
+		 * previous states.
+		 */
+		fp_idle();
+#else
+		gpio_disable_interrupt(GPIO_FPS_INT);
+#endif
+		const bool enroll_requested = mode & FP_MODE_ENROLL_SESSION;
+		if (enroll_requested != (atomic_get(&enrollment_active) != 0)) {
+			int ret = 0;
+			if (enroll_requested) {
+				ret = fp_enrollment_begin();
+				if (ret)
+					global_context.sensor_mode &=
+						~FP_MODE_ENROLL_SESSION;
+			} else {
+				fp_enrollment_finish(nullptr);
+			}
+			atomic_set(&enrollment_active,
+				   (enroll_requested && !ret) ? 1 : 0);
+		}
+		if (!is_finger_needed(mode)) {
+			enum fp_capture_type capture_type =
+				FP_CAPTURE_TYPE(mode);
+			global_context.current_capture_type =
+				FP_CAPTURE_TYPE_INVALID;
+			if (!fp_acquire_image(fp_buffer, capture_type)) {
+				global_context.current_capture_type =
+					capture_type;
+			}
+			global_context.sensor_mode &=
+				~(FP_MODE_CAPTURE | FP_MODE_CAPTURE_TYPE_MASK);
+			send_mkbp_event(EC_MKBP_FP_IMAGE_READY);
+			return false;
+		} else if (global_context.sensor_mode &
+			   FP_MODE_ANY_DETECT_FINGER) {
+			/* wait for a finger on the sensor */
+			fp_configure_detect();
+		}
+		if (global_context.sensor_mode & FP_MODE_DEEPSLEEP)
+			/* Shutdown the sensor */
+			fp_sensor_low_power();
+		if (global_context.sensor_mode & FP_MODE_FINGER_UP)
+			/* Poll the sensor to detect finger removal */
+			timeout_us = FINGER_POLLING_DELAY;
+		else
+			timeout_us = -1;
+		if (mode & FP_MODE_ANY_DETECT_FINGER) {
+			/*
+			 * FP_MODE_ANY_WAIT_IRQ is a subset of
+			 * FP_MODE_ANY_DETECT_FINGER. In Zephyr FPMCU
+			 * interrupts are enabled by the sensor driver
+			 * when configuring finger detection.
+			 */
+#ifndef CONFIG_ZEPHYR
+			if (mode & FP_MODE_ANY_WAIT_IRQ) {
+				gpio_clear_pending_interrupt(GPIO_FPS_INT);
+				gpio_enable_interrupt(GPIO_FPS_INT);
+			}
+#endif
+		} else if (mode & FP_MODE_RESET_SENSOR) {
+			fp_reset_and_clear_context();
+			global_context.sensor_mode &= ~FP_MODE_RESET_SENSOR;
+		} else if (mode & FP_MODE_SENSOR_MAINTENANCE) {
+			fp_maintenance();
+			global_context.sensor_mode &=
+				~FP_MODE_SENSOR_MAINTENANCE;
+		} else if (mode & FP_MODE_ENCRYPT_TEMPLATE) {
+			global_context.fp_encryption_status &=
+				~FP_ENCRYPTED_TEMPLATE_READY;
+			if (global_context.template_encrypted_id !=
+			    FP_NO_SUCH_TEMPLATE) {
+				ScopedFastCpu fast_cpu;
+
+				if (encrypt_template(
+					    global_context
+						    .template_encrypted_id) ==
+				    EC_SUCCESS) {
+					global_context.fp_encryption_status |=
+						FP_ENCRYPTED_TEMPLATE_READY;
+				}
+			}
+			global_context.sensor_mode &= ~FP_MODE_ENCRYPT_TEMPLATE;
+		} else if (mode & FP_MODE_DECRYPT_TEMPLATE) {
+			ScopedFastCpu fast_cpu;
+
+			enum ec_host_cmd_status res =
+				fp_commit_template(global_context.user_id);
+			atomic_set(&global_context.template_decryption_result,
+				   res);
+			global_context.sensor_mode &= ~FP_MODE_DECRYPT_TEMPLATE;
+		} else {
+			fp_sensor_low_power();
+		}
+	} else if (evt & (TASK_EVENT_SENSOR_IRQ | TASK_EVENT_TIMER)) {
+		enum finger_state st = FINGER_NONE;
+
+		fp_stats.overall_t0 = get_time();
+		/*
+		 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
+		 * migration to Zephyr is completed.
+		 */
+#ifndef CONFIG_ZEPHYR
+		gpio_disable_interrupt(GPIO_FPS_INT);
+#endif
+		if (global_context.sensor_mode & FP_MODE_ANY_DETECT_FINGER) {
+			st = fp_finger_status();
+			if (st == FINGER_PRESENT &&
+			    global_context.sensor_mode & FP_MODE_FINGER_DOWN) {
+				CPRINTS("Finger!");
+				global_context.sensor_mode &=
+					~FP_MODE_FINGER_DOWN;
+				send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
+			}
+			if (st == FINGER_NONE &&
+			    global_context.sensor_mode & FP_MODE_FINGER_UP) {
+				global_context.sensor_mode &=
+					~FP_MODE_FINGER_UP;
+				timeout_us = -1;
+				send_mkbp_event(EC_MKBP_FP_FINGER_UP);
+			}
+		}
+
+		if (st == FINGER_PRESENT &&
+		    (global_context.sensor_mode & FP_MODE_ANY_CAPTURE)) {
+			CPRINTS("Finger down (capture mode)!");
+			/*
+			 * Send FINGER_DOWN immediately upon detection
+			 * during a capture session so the host can
+			 * accurately measure interaction latency.
+			 */
+			send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
+			fp_process_finger();
+		}
+
+		if (global_context.sensor_mode & FP_MODE_ANY_WAIT_IRQ) {
+			fp_configure_detect();
+
+			/* In Zephyr FPMCU interrupts are enabled by the
+			 * sensor driver when configuring finger
+			 * detection.
+			 */
+#ifndef CONFIG_ZEPHYR
+			gpio_clear_pending_interrupt(GPIO_FPS_INT);
+			gpio_enable_interrupt(GPIO_FPS_INT);
+#endif
+		} else if (!(global_context.sensor_mode & FP_MODE_FINGER_UP)) {
+			/*
+			 * In Zephyr FPMCU interrupts are managed by
+			 * the driver.
+			 */
+#ifndef CONFIG_ZEPHYR
+			if (evt & (TASK_EVENT_SENSOR_IRQ))
+				gpio_clear_pending_interrupt(GPIO_FPS_INT);
+#endif
+			fp_sensor_low_power();
+		}
+	}
+	fp_btn_ign_out::update(global_context.sensor_mode);
+	fp_led::update_mode(global_context.sensor_mode);
+
+	return true;
+}
+#endif /* HAVE_FP_PRIVATE_DRIVER */
 
 extern "C" void fp_task(void)
 {
@@ -372,8 +600,6 @@ extern "C" void fp_task(void)
 		sizeof(fp_buffer));
 
 	while (1) {
-		enum finger_state st = FINGER_NONE;
-
 		/* Unlock PM while waiting for an event except for an
 		 * enrollment process.
 		 */
@@ -392,187 +618,8 @@ extern "C" void fp_task(void)
 			pm_locked = true;
 		}
 
-		if (evt & TASK_EVENT_UPDATE_CONFIG) {
-			uint32_t mode = global_context.sensor_mode;
-			/*
-			 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
-			 * migration to Zephyr is completed.
-			 */
-#ifdef CONFIG_ZEPHYR
-			/*
-			 * We are about to change sensor mode, so exit any
-			 * previous states.
-			 */
-			fp_idle();
-#else
-			gpio_disable_interrupt(GPIO_FPS_INT);
-#endif
-			if ((mode ^ enroll_session) & FP_MODE_ENROLL_SESSION) {
-				int ret = 0;
-				if (mode & FP_MODE_ENROLL_SESSION) {
-					ret = fp_enrollment_begin();
-					if (ret)
-						global_context.sensor_mode &=
-							~FP_MODE_ENROLL_SESSION;
-				} else {
-					fp_enrollment_finish(nullptr);
-				}
-				enroll_session =
-					ret ? 0 :
-					      (mode & FP_MODE_ENROLL_SESSION);
-			}
-			if (!is_finger_needed(mode)) {
-				enum fp_capture_type capture_type =
-					FP_CAPTURE_TYPE(mode);
-				global_context.current_capture_type =
-					FP_CAPTURE_TYPE_INVALID;
-				if (!fp_acquire_image(fp_buffer,
-						      capture_type)) {
-					global_context.current_capture_type =
-						capture_type;
-				}
-				global_context.sensor_mode &=
-					~(FP_MODE_CAPTURE |
-					  FP_MODE_CAPTURE_TYPE_MASK);
-				send_mkbp_event(EC_MKBP_FP_IMAGE_READY);
-				continue;
-			} else if (global_context.sensor_mode &
-				   FP_MODE_ANY_DETECT_FINGER) {
-				/* wait for a finger on the sensor */
-				fp_configure_detect();
-			}
-			if (global_context.sensor_mode & FP_MODE_DEEPSLEEP)
-				/* Shutdown the sensor */
-				fp_sensor_low_power();
-			if (global_context.sensor_mode & FP_MODE_FINGER_UP)
-				/* Poll the sensor to detect finger removal */
-				timeout_us = FINGER_POLLING_DELAY;
-			else
-				timeout_us = -1;
-			if (mode & FP_MODE_ANY_DETECT_FINGER) {
-				/*
-				 * FP_MODE_ANY_WAIT_IRQ is a subset of
-				 * FP_MODE_ANY_DETECT_FINGER. In Zephyr FPMCU
-				 * interrupts are enabled by the sensor driver
-				 * when configuring finger detection.
-				 */
-#ifndef CONFIG_ZEPHYR
-				if (mode & FP_MODE_ANY_WAIT_IRQ) {
-					gpio_clear_pending_interrupt(
-						GPIO_FPS_INT);
-					gpio_enable_interrupt(GPIO_FPS_INT);
-				}
-#endif
-			} else if (mode & FP_MODE_RESET_SENSOR) {
-				fp_reset_and_clear_context();
-				global_context.sensor_mode &=
-					~FP_MODE_RESET_SENSOR;
-			} else if (mode & FP_MODE_SENSOR_MAINTENANCE) {
-				fp_maintenance();
-				global_context.sensor_mode &=
-					~FP_MODE_SENSOR_MAINTENANCE;
-			} else if (mode & FP_MODE_ENCRYPT_TEMPLATE) {
-				global_context.fp_encryption_status &=
-					~FP_ENCRYPTED_TEMPLATE_READY;
-				if (global_context.template_encrypted_id !=
-				    FP_NO_SUCH_TEMPLATE) {
-					ScopedFastCpu fast_cpu;
-
-					if (encrypt_template(
-						    global_context
-							    .template_encrypted_id) ==
-					    EC_SUCCESS) {
-						global_context
-							.fp_encryption_status |=
-							FP_ENCRYPTED_TEMPLATE_READY;
-					}
-				}
-				global_context.sensor_mode &=
-					~FP_MODE_ENCRYPT_TEMPLATE;
-			} else if (mode & FP_MODE_DECRYPT_TEMPLATE) {
-				ScopedFastCpu fast_cpu;
-
-				enum ec_host_cmd_status res =
-					fp_commit_template(
-						global_context.user_id);
-				atomic_set(&global_context
-						    .template_decryption_result,
-					   res);
-				global_context.sensor_mode &=
-					~FP_MODE_DECRYPT_TEMPLATE;
-			} else {
-				fp_sensor_low_power();
-			}
-		} else if (evt & (TASK_EVENT_SENSOR_IRQ | TASK_EVENT_TIMER)) {
-			overall_t0 = get_time();
-			/*
-			 * TODO(b/316859625): Remove CONFIG_ZEPHYR block after
-			 * migration to Zephyr is completed.
-			 */
-#ifndef CONFIG_ZEPHYR
-			gpio_disable_interrupt(GPIO_FPS_INT);
-#endif
-			if (global_context.sensor_mode &
-			    FP_MODE_ANY_DETECT_FINGER) {
-				st = fp_finger_status();
-				if (st == FINGER_PRESENT &&
-				    global_context.sensor_mode &
-					    FP_MODE_FINGER_DOWN) {
-					CPRINTS("Finger!");
-					global_context.sensor_mode &=
-						~FP_MODE_FINGER_DOWN;
-					send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
-				}
-				if (st == FINGER_NONE &&
-				    global_context.sensor_mode &
-					    FP_MODE_FINGER_UP) {
-					global_context.sensor_mode &=
-						~FP_MODE_FINGER_UP;
-					timeout_us = -1;
-					send_mkbp_event(EC_MKBP_FP_FINGER_UP);
-				}
-			}
-
-			if (st == FINGER_PRESENT &&
-			    (global_context.sensor_mode &
-			     FP_MODE_ANY_CAPTURE)) {
-				CPRINTS("Finger down (capture mode)!");
-				/*
-				 * Send FINGER_DOWN immediately upon detection
-				 * during a capture session so the host can
-				 * accurately measure interaction latency.
-				 */
-				send_mkbp_event(EC_MKBP_FP_FINGER_DOWN);
-				fp_process_finger();
-			}
-
-			if (global_context.sensor_mode & FP_MODE_ANY_WAIT_IRQ) {
-				fp_configure_detect();
-
-				/* In Zephyr FPMCU interrupts are enabled by the
-				 * sensor driver when configuring finger
-				 * detection.
-				 */
-#ifndef CONFIG_ZEPHYR
-				gpio_clear_pending_interrupt(GPIO_FPS_INT);
-				gpio_enable_interrupt(GPIO_FPS_INT);
-#endif
-			} else if (!(global_context.sensor_mode &
-				     FP_MODE_FINGER_UP)) {
-				/*
-				 * In Zephyr FPMCU interrupts are managed by
-				 * the driver.
-				 */
-#ifndef CONFIG_ZEPHYR
-				if (evt & (TASK_EVENT_SENSOR_IRQ))
-					gpio_clear_pending_interrupt(
-						GPIO_FPS_INT);
-#endif
-				fp_sensor_low_power();
-			}
-		}
-		fp_btn_ign_out::update(global_context.sensor_mode);
-		fp_led::update_mode(global_context.sensor_mode);
+		if (!fp_handle_event(evt, timeout_us))
+			continue;
 
 #ifdef CONFIG_PLATFORM_EC_FP_VENDOR_DATA
 		/*
@@ -605,6 +652,15 @@ extern "C" void fp_task(void)
 		send_mkbp_event(evt);
 	}
 #endif /* !HAVE_FP_PRIVATE_DRIVER */
+}
+
+bool fp_task_session_busy()
+{
+#ifdef HAVE_FP_PRIVATE_DRIVER
+	return atomic_get(&fp_task_busy) || atomic_get(&enrollment_active);
+#else
+	return false;
+#endif
 }
 
 static enum ec_host_cmd_status
@@ -988,13 +1044,13 @@ fp_command_stats(struct ec_host_cmd_handler_args *args)
 {
 	auto *r = static_cast<struct ec_response_fp_stats *>(args->output_buf);
 
-	r->capture_time_us = capture_time_us;
-	r->matching_time_us = matching_time_us;
-	r->overall_time_us = overall_time_us;
-	r->overall_t0.lo = overall_t0.le.lo;
-	r->overall_t0.hi = overall_t0.le.hi;
-	r->timestamps_invalid = timestamps_invalid;
-	r->template_matched = stats_template_matched;
+	r->capture_time_us = fp_stats.capture_time_us;
+	r->matching_time_us = fp_stats.matching_time_us;
+	r->overall_time_us = fp_stats.overall_time_us;
+	r->overall_t0.lo = fp_stats.overall_t0.le.lo;
+	r->overall_t0.hi = fp_stats.overall_t0.le.hi;
+	r->timestamps_invalid = fp_stats.timestamps_invalid;
+	r->template_matched = fp_stats.template_matched;
 
 	args->output_buf_size = sizeof(*r);
 	return EC_HOST_CMD_SUCCESS;

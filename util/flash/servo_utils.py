@@ -4,6 +4,8 @@
 
 """Servo communication wrapper utilities for EC flashing."""
 
+from collections.abc import Collection
+import json
 import logging
 import os
 import re
@@ -16,6 +18,53 @@ from typing import List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 SKIP_PROCESS_REGEX = re.compile(r"(servod|grpc_server_setup|/sbin/init)")
+
+# Root hub devices (prefix "root" or servo_v4/servo_v4p1 type) stay connected
+# when cc off/on bounces DUT-side CC lines; keep their servod watchdog active
+# so later root-hub disconnects are still detected (b/591842058).
+_ROOT_SERVO_PREFIX = "root"
+_ROOT_SERVO_TYPES = frozenset({"servo_v4", "servo_v4p1"})
+
+
+def _parse_servo_device_targets(devices_json: str) -> tuple[str, ...]:
+    """Extracts unique non-root watchdog device identifiers from servod JSON.
+
+    Skips the root ``servo_v4``/``servo_v4p1`` hub device because ``cc off`` /
+    ``cc on`` only bounces DUT-side CC lines and ``watchdog_remove`` persists
+    for the lifetime of ``servod``.
+
+    Args:
+        devices_json: JSON string returned by the servod ``devices`` control.
+
+    Returns:
+        A tuple of unique non-root device serial numbers (or device types when a
+        serial is absent) in discovery order, or an empty tuple if
+        ``devices_json`` is empty, invalid, or contains only root hub devices.
+    """
+    if not devices_json:
+        return ()
+    try:
+        raw_devices = json.loads(devices_json)
+    except json.JSONDecodeError:
+        return ()
+    if not isinstance(raw_devices, list):
+        return ()
+
+    seen_targets: set[str] = set()
+    device_targets: list[str] = []
+    for entry in raw_devices:
+        if not isinstance(entry, dict):
+            continue
+        prefixes = entry.get("prefix")
+        if isinstance(prefixes, list) and _ROOT_SERVO_PREFIX in prefixes:
+            continue
+        if entry.get("type") in _ROOT_SERVO_TYPES:
+            continue
+        target = entry.get("serial") or entry.get("type")
+        if isinstance(target, str) and target and target not in seen_targets:
+            seen_targets.add(target)
+            device_targets.append(target)
+    return tuple(device_targets)
 
 
 class ServoError(Exception):
@@ -114,23 +163,57 @@ class ServoDriver:
         res = self._run_dut_control(["-i", prefixed_ctrl], check=False)
         return res.returncode == 0
 
-    def get(self, control: str, default: Optional[str] = None) -> str:
-        """Query the value of a single servo control."""
+    def get(
+        self,
+        control: str,
+        default: str | None = None,
+        *,
+        unprefixed: bool = False,
+    ) -> str:
+        """Queries the value of a single servo control.
+
+        Args:
+            control: Servod control name.
+            default: Value returned when servod raises ServoError.
+            unprefixed: When True, omits ``self.prefix`` even on dual-servo
+                setups (for root-level controls such as ``devices``).
+
+        Returns:
+            The stripped string value returned by servod, or ``default`` when
+            provided and servod raises ServoError.
+        """
         if control == "servo_type" and self._effective_servo_type is not None:
             return self._effective_servo_type
-        prefixed_ctrl = f"{self.prefix}{control}" if self.prefix else control
+        control_name = control
+        if self.prefix and not unprefixed:
+            control_name = f"{self.prefix}{control}"
         try:
-            res = self._run_dut_control(["-o", prefixed_ctrl], check=True)
-            return res.stdout.strip()
+            result = self._run_dut_control(["-o", control_name], check=True)
+            return result.stdout.strip()
         except ServoError:
             if default is not None:
                 return default
             raise
 
-    def set(self, control: str, value: str) -> None:
-        """Set the value of a single servo control."""
-        prefixed_ctrl = f"{self.prefix}{control}" if self.prefix else control
-        self._run_dut_control([f"{prefixed_ctrl}:{value}"], check=True)
+    def set(
+        self,
+        control: str,
+        value: str,
+        *,
+        unprefixed: bool = False,
+    ) -> None:
+        """Sets the value of a single servo control.
+
+        Args:
+            control: Servod control name.
+            value: Value to write to the control.
+            unprefixed: When True, omits ``self.prefix`` even on dual-servo
+                setups (for root-level controls such as ``watchdog_remove``).
+        """
+        control_name = control
+        if self.prefix and not unprefixed:
+            control_name = f"{self.prefix}{control}"
+        self._run_dut_control([f"{control_name}:{value}"], check=True)
 
     def set_many(self, controls: List[Tuple[str, str]]) -> None:
         """Set multiple servo controls in a single dut-control invocation."""
@@ -144,6 +227,8 @@ class ServoDriver:
         self, control: str, override_restore_val: Optional[str] = None
     ) -> None:
         """Save the current value of a control to be restored on exit."""
+        if not self.has_control(control):
+            return
         if override_restore_val is not None:
             self._saved_state.insert(0, (control, override_restore_val))
         else:
@@ -293,13 +378,41 @@ class ServoDriver:
                     )
         self._frozen_pids.clear()
 
-    def restore_state(self) -> None:
-        """Restore all saved controls in LIFO order."""
+    def disable_watchdogs(self) -> None:
+        """Disables servod watchdogs for non-root attached servo devices."""
+        devices_json = self.get("devices", default="", unprefixed=True)
+        device_targets = _parse_servo_device_targets(devices_json)
+        if not device_targets:
+            logger.warning(
+                "Could not determine servo devices from servod; "
+                "skipping watchdog_remove"
+            )
+            return
+        for device_target in device_targets:
+            try:
+                self.set("watchdog_remove", device_target, unprefixed=True)
+            except ServoError as error:
+                logger.warning(
+                    "Failed to remove watchdog for %s: %s",
+                    device_target,
+                    error,
+                )
+
+    def restore_state(self, skip_controls: Collection[str] = ()) -> None:
+        """Restores all saved controls in LIFO order.
+
+        Args:
+            skip_controls: Control names to omit from restoration (for example,
+                reset controls intentionally held when ``--hold_reset`` is set).
+        """
         self.release_pty()
         if not self._saved_state:
             return
         logger.info("Restoring servo settings...")
+        skip_set = frozenset(skip_controls)
         for control, val in self._saved_state:
+            if control in skip_set:
+                continue
             try:
                 self.set(control, val)
             except ServoError as err:

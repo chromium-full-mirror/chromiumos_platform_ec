@@ -3,6 +3,7 @@
  * found in the LICENSE file.
  */
 
+#include "cpu.h"
 #include "system.h"
 
 #include <zephyr/device.h>
@@ -39,10 +40,7 @@ void chip_pre_system_jump(void)
 	 * BASEPRI before jumping so Legacy EC enters init.S with
 	 * PRIMASK=1 and BASEPRI=0.
 	 */
-	__disable_irq();
-	__set_BASEPRI(0);
-	__DSB();
-	__ISB();
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 }
 
 /*

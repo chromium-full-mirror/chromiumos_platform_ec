@@ -271,6 +271,8 @@ class BoardConfig:
     rollback_region0_regex: re.Pattern[str]
     rollback_region1_regex: re.Pattern[str]
     mpu_regex: re.Pattern[str]
+    # Delay used by power_cycle() and fallback sysinfo probe interval in
+    # wait_for_boot().
     reboot_timeout: timedelta
     fp_power_supply: str
     mcu_power_supply: str
@@ -502,7 +504,7 @@ class Renode(Platform):
         cmd = [
             "./util/renode-ec-launch",
             "--board",
-            board_config.name,
+            test_config.build_board or board_config.name,
             "--uart",
             str(uart_pty),
             "--gdb-port",
@@ -606,12 +608,6 @@ class Renode(Platform):
         ]:
             return True
 
-        if zephyr and test_config.config_name in [
-            "panic_data_bloonchipper_v2.0.4277",  # TODO(b/484099558)
-            "panic_data_bloonchipper_v2.0.5938",  # TODO(b/484099558)
-        ]:
-            return True
-
         # bloonchipper EC tests to skip on Renode.
         if test_name in [
             "rtc_stm32f4",  # TODO(b/384991107)
@@ -622,14 +618,11 @@ class Renode(Platform):
 
     def _skip_test_chudow(self, test_config: TestConfig) -> bool:
         if test_config.test_name in [
-            "boringssl_crypto",  # TODO(b/556233130)
             "flash_physical",  # TODO(b/485314159)
             "flash_protection",  # TODO(b/508240888)
             "flash_protection_rw",  # TODO(b/508240888)
             "fp_buffer_clear",  # TODO(b/556401798)
             "fpsensor_auth_crypto_stateful",  # TODO(b/485316342)
-            "fpsensor_auth_crypto_stateless",  # TODO(b/556233130)
-            "fpsensor_crypto",  # TODO(b/556233130)
             "otp_key",  # TODO(b/485316342)
             "rollback",  # TODO(b/485315275)
             "flash_write_protect",  # TODO(b/485316223)
@@ -704,7 +697,6 @@ class Renode(Platform):
             "fpsensor_debug",  # TODO(b/474439863)
             "otp_key",  # TODO(b/483121090)
             "restricted_console",  # TODO(b/474439863)
-            "tpm_seed_clear",  # TODO(b/556233130)
             "zephyr_cpp_newlib",  # TODO(b/484366615)
             "zephyr_cpp_std20",  # TODO(b/484366615)
             "zephyr_drivers_entropy",  # TODO(b/484366615)
@@ -1103,6 +1095,10 @@ class AllTests:
                 ],
                 skip_for_zephyr=True,
             ),
+            TestConfig(
+                test_name="rwsig_info",
+                skip_for_ec_legacy=True,
+            ),
             TestConfig(test_name="sbrk", imagetype_to_use=ImageType.RO),
             TestConfig(test_name="sha256"),
             TestConfig(test_name="sha256_unrolled"),
@@ -1233,6 +1229,18 @@ class AllTests:
                 )
             )
 
+        # Run rwsig_info test for all boards and RO versions.
+        for variant_name, variant_info in board_config.variants.items():
+            tests.append(
+                TestConfig(
+                    config_name=f"rwsig_info_{variant_name}",
+                    test_name="rwsig_info",
+                    skip_for_ec_legacy=True,
+                    ro_image=variant_info.get("ro_image_path"),
+                    build_board=variant_info.get("build_board"),
+                )
+            )
+
         return tests
 
     @staticmethod
@@ -1320,8 +1328,7 @@ BLOONCHIPPER_CONFIG = BoardConfig(
     architecture=Architecture.ARM,
     servo_uart_name="raw_fpmcu_console_uart_pty",
     servo_power_enable="fpmcu_pp3300",
-    # TODO(b/410057326): add polling logic to reboot to RW, then decrease this timeout to 2s.
-    reboot_timeout=timedelta(seconds=4),
+    reboot_timeout=timedelta(seconds=2),
     rollback_region0_regex=DATA_ACCESS_VIOLATION_8020000_REGEX,
     rollback_region1_regex=DATA_ACCESS_VIOLATION_8040000_REGEX,
     mpu_regex=DATA_ACCESS_VIOLATION_20000000_REGEX,
@@ -1447,8 +1454,7 @@ SANOK_CONFIG = BoardConfig(
     architecture=Architecture.RISCV,
     servo_uart_name="raw_fpmcu_console_uart_pty",
     servo_power_enable="fpmcu_pp3300",
-    # TODO(b/410057326): use polling instead of hardcoded timeout
-    reboot_timeout=timedelta(seconds=5),
+    reboot_timeout=timedelta(seconds=3),
     # TODO(b/468406461): configure rollback regex.
     rollback_region0_regex=NEVER_MATCH_REGEX,
     rollback_region1_regex=NEVER_MATCH_REGEX,
@@ -1854,21 +1860,22 @@ def readlines_until_timeout(file: BinaryIO, timeout: timedelta) -> list[bytes]:
 CONSOLE_DRAIN_CHUNK_SIZE_BYTES = 4096
 
 
-def _drain_console(console: BinaryIO) -> None:
-    """Discard any unread bytes currently buffered on console.
+def _drain_console(console: BinaryIO) -> bytes:
+    """Read and return any unread bytes currently buffered on console.
 
     The console stream must be unbuffered (buffering=0) and non-blocking so
     select.select() reflects all unread data and read() never blocks.
     """
-    drained_bytes = 0
+    drained = bytearray()
     with suppress(OSError):
         while select.select([console], [], [], 0)[0]:
             chunk = console.read(CONSOLE_DRAIN_CHUNK_SIZE_BYTES)
             if not chunk:
                 break
-            drained_bytes += len(chunk)
-    if drained_bytes:
-        logging.debug("Discarded %d stale console bytes", drained_bytes)
+            drained.extend(chunk)
+    if drained:
+        logging.debug("Drained %d buffered console bytes", len(drained))
+    return bytes(drained)
 
 
 def process_console_output_line(line: bytes, test: TestConfig):
@@ -1910,6 +1917,88 @@ def _test_command(test: TestConfig, zephyr: bool) -> Optional[bytes]:
     return f"\nztest run-testcase {suite}\n".encode()
 
 
+_MIN_BOOT_PROBE_INTERVAL = timedelta(seconds=1)
+_IMAGE_BOOTED_REGEX = re.compile(r"\[Image: (\w+),")
+_SYSINFO_COPY_REGEX = re.compile(r"^(?:\S*[>$]\s*)?Copy:\s+(\w+)\s*$")
+
+
+def wait_for_boot(
+    console: BinaryIO,
+    target_image: ImageType,
+    logs: list[bytes],
+    probe_interval: timedelta,
+    deadline: float,
+) -> bool:
+    """Wait for the EC console to finish booting into target_image.
+
+    Reads console lines until deadline (a time.monotonic() timestamp),
+    appending every line read to logs in-place. Periodically probes the console
+    with sysinfo every probe_interval (clamped to at least
+    _MIN_BOOT_PROBE_INTERVAL) until target_image is confirmed, accepting a
+    matching "Copy: <target>" response only after a probe sent after the last
+    boot banner.
+    """
+    probe_interval_secs = max(
+        probe_interval, _MIN_BOOT_PROBE_INTERVAL
+    ).total_seconds()
+    next_probe_time = time.monotonic() + probe_interval_secs
+    current_image: Optional[str] = None
+    probe_sent = False
+    partial_line = bytearray()
+
+    try:
+        while (now := time.monotonic()) < deadline:
+            if now >= next_probe_time:
+                # An in-flight probe may answer after wait_for_boot() returns
+                # and be scanned by process_console_output_line() in
+                # run_test(); sysinfo output does not match any
+                # pass/fail/finish regexes.
+                console.write(b"\nsysinfo\n")
+                console.flush()
+                probe_sent = True
+                next_probe_time = now + probe_interval_secs
+            read_timeout = min(deadline - now, next_probe_time - now)
+
+            try:
+                line = readline(console, read_timeout)
+            except EOFError:
+                logging.error("Console disconnected")
+                return False
+            if not line:
+                continue
+
+            partial_line.extend(line)
+            if not line.endswith(b"\n"):
+                continue
+
+            complete_line = bytes(partial_line)
+            partial_line.clear()
+            logs.append(complete_line)
+            line_str = complete_line.decode(errors="replace")
+            logging.debug(line_str.rstrip())
+
+            if banner_match := _IMAGE_BOOTED_REGEX.search(line_str):
+                current_image = banner_match.group(1)
+                probe_sent = False
+                next_probe_time = time.monotonic() + probe_interval_secs
+            elif (
+                current_image == target_image.name and "Inits done" in line_str
+            ):
+                return True
+            elif (
+                probe_sent
+                and (copy_match := _SYSINFO_COPY_REGEX.match(line_str))
+                and copy_match.group(1) == target_image.name
+            ):
+                return True
+    finally:
+        if partial_line:
+            logs.append(bytes(partial_line))
+
+    logging.error("Timed out waiting for %s image to boot", target_image.name)
+    return False
+
+
 def run_test(
     test: TestConfig,
     board_config: BoardConfig,
@@ -1925,11 +2014,30 @@ def run_test(
         return False
 
     if test_cmd := _test_command(test, zephyr):
-        time.sleep(board_config.reboot_timeout.total_seconds())
+        if not wait_for_boot(
+            console,
+            ImageType.RW,
+            test.logs,
+            board_config.reboot_timeout,
+            deadline,
+        ):
+            logging.error("Initial RW boot failed")
+            return False
 
         if test.imagetype_to_use == ImageType.RO:
+            if drained := _drain_console(console):
+                test.logs.extend(drained.splitlines(keepends=True))
             console.write(b"\nreboot ro\n")
-            time.sleep(board_config.reboot_timeout.total_seconds())
+            console.flush()
+            if not wait_for_boot(
+                console,
+                ImageType.RO,
+                test.logs,
+                board_config.reboot_timeout,
+                deadline,
+            ):
+                logging.error("RO boot failed after 'reboot ro'")
+                return False
 
         console.write(test_cmd)
 

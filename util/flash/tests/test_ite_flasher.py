@@ -5,9 +5,10 @@
 
 """Unit tests for IteI2cFlasher and IteUartFlasher."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import io
 import subprocess
+import time
 from typing import Optional
 import unittest
 from unittest.mock import call
@@ -28,6 +29,24 @@ def _make_popen_proc(returncode: int = 0, stderr: bytes = b"") -> MagicMock:
     proc.stderr = io.BytesIO(stderr)
     proc.wait.return_value = returncode
     return proc
+
+
+def _make_servo_getter(
+    values_by_control: Mapping[str, str],
+) -> Callable[..., str]:
+    """Creates a side-effect callback returning stubbed servod control values.
+
+    Args:
+        values_by_control: Mapping from servod control name to string value.
+
+    Returns:
+        A callable compatible with ``ServoDriver.get(control, default)``.
+    """
+
+    def _get(control: str, default: str = "") -> str:
+        return values_by_control.get(control, default)
+
+    return _get
 
 
 class TestIteI2cFlasher(unittest.TestCase):
@@ -80,27 +99,37 @@ class TestIteI2cFlasher(unittest.TestCase):
     ) -> None:
         """Verifies non-PD charging setup and PD settle cleanup on servo_v4."""
         self.args.chip = "ite_i2c_usbc_charging"
-
-        def mock_get(key: str, default: str = "") -> str:
-            values = {
-                "active_dut_controller": "ccd_cr50",
-                "servo_type": "servo_v4p1_with_ccd_cr50",
-                "ccd_i2c_en": "Always",
-            }
-            return values.get(key, default)
-
-        self.servo.get.side_effect = mock_get
-        self.servo.has_control.side_effect = lambda k: k == "cold_reset"
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_ccd_cr50",
+            "ccd_i2c_en": "Always",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+        self.servo.has_control.side_effect = (
+            lambda control: control == "cold_reset"
+        )
 
         self.flasher.prepare_dut()
 
+        queried_controls = [
+            call_args.args[0] for call_args in self.servo.get.call_args_list
+        ]
+        self.assertNotIn("active_dut_controller", queried_controls)
         self.servo.set_many.assert_called_once_with(
             [("cold_reset", "on"), ("cold_reset", "off")]
+        )
+        self.servo.disable_watchdogs.assert_called_once_with()
+        self.servo.assert_has_calls(
+            [
+                call.set("cold_reset", "on"),
+                call.disable_watchdogs(),
+                call.set("usbc_charging", "1A5"),
+                call.set("servo_v4p1_uart_cmd", "cc off"),
+                call.set("servo_v4p1_uart_cmd", "cc on"),
+            ]
         )
         self.servo.set.assert_has_calls(
             [
                 call("cold_reset", "on"),
-                call("watchdog_remove", "ccd_cr50"),
                 call("usbc_charging", "1A5"),
                 call("servo_v4p1_uart_cmd", "cc off"),
                 call("servo_v4p1_uart_cmd", "cc on"),
@@ -133,6 +162,43 @@ class TestIteI2cFlasher(unittest.TestCase):
             ]
         )
         mock_sleep.assert_has_calls([call(2), call(3)])
+
+    @patch("time.sleep")
+    def test_given_single_ti50_when_prepare_then_skips_active_dut_controller(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Skips active_dut_controller on single-controller Ti50 setups."""
+        self.args.chip = "ite_i2c_usbc_charging"
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_ccd_gsc",
+            "active_dut_controller": "neither",
+            "ccd_i2c_en": "Always",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+        self.servo.has_control.return_value = False
+
+        self.flasher.prepare_dut()
+
+        queried_controls = [
+            call_args.args[0] for call_args in self.servo.get.call_args_list
+        ]
+        self.assertNotIn("active_dut_controller", queried_controls)
+        self.servo.disable_watchdogs.assert_called_once_with()
+
+    def test_given_dual_servo_neither_when_prepare_then_raises_servo_error(
+        self,
+    ) -> None:
+        """Raises ServoError on dual-servo setups when controller is neither."""
+        values_by_control: Mapping[str, str] = {
+            "servo_type": "servo_v4p1_with_servo_micro_and_ccd_gsc",
+            "active_dut_controller": "neither",
+        }
+        self.servo.get.side_effect = _make_servo_getter(values_by_control)
+
+        with self.assertRaisesRegex(
+            ServoError, "Could not determine servo V4 active device"
+        ):
+            self.flasher.prepare_dut()
 
     @patch("time.sleep")
     def test_prepare_and_cleanup_ccd_ignores_sysrst_servo_error(
@@ -609,6 +675,66 @@ class TestIteI2cFlasher(unittest.TestCase):
             {"stderr": subprocess.PIPE, "bufsize": 0},
         )
 
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_ccd(self, _mock_sleep: MagicMock) -> None:
+        """Holds gsc_ec_reset on CCD and skips reset release during restore."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.servo.get.side_effect = _make_servo_getter(
+            {
+                "servo_type": "servo_v4p1_with_ccd_ti50",
+                "ccd_i2c_en": "Always",
+            }
+        )
+        self.servo.has_control.side_effect = lambda ctrl: ctrl in (
+            "gsc_ec_reset",
+            "cold_reset",
+        )
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        gsc_reset_idx = self.servo.set.call_args_list.index(
+            call("gsc_ec_reset", "on")
+        )
+        sysrst_deassert_idx = self.servo.set.call_args_list.index(
+            call("gsc_uart_cmd", "sysrst deassert")
+        )
+        self.assertLess(gsc_reset_idx, sysrst_deassert_idx)
+        self.assertNotIn(
+            call("gsc_ec_reset", "off"), self.servo.set.call_args_list
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"cold_reset", "gsc_ec_reset"})
+        )
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_c2d2(self, _mock_sleep: MagicMock) -> None:
+        """Holds gsc_ec_reset on C2D2 while allowing other controls to restore."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.servo.get.side_effect = _make_servo_getter(
+            {"servo_type": "servo_v4p1_with_c2d2"}
+        )
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        self.assertEqual(
+            self.servo.set.call_args_list[-1],
+            call("gsc_ec_reset", "on"),
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"gsc_ec_reset"})
+        )
+
 
 class TestIteUartFlasher(unittest.TestCase):
     """Tests for IteUartFlasher."""
@@ -800,7 +926,7 @@ class TestIteUartFlasher(unittest.TestCase):
         )
 
     def test_cleanup_dut_with_ccd(self) -> None:
-        """Verify boot0/bitbang off, cold_reset pulse, and sysrst deassert on CCD."""
+        """Verify boot0/bitbang off, gsc_ec_reset pulse, and sysrst deassert on CCD."""
 
         def mock_get(key: str, default: str = "") -> str:
             if key == "servo_type":
@@ -812,13 +938,16 @@ class TestIteUartFlasher(unittest.TestCase):
         self.flasher.cleanup_dut()
         self.servo.set.assert_has_calls(
             [
-                call("cold_reset", "off"),
+                call("gsc_ec_reset", "off"),
                 call("ccd_ec_boot_mode_uut", "off"),
                 call("ccd_ec_boot_mode_bitbang", "off"),
-                call("cold_reset", "on"),
-                call("cold_reset", "off"),
+                call("gsc_ec_reset", "on"),
+                call("gsc_ec_reset", "off"),
                 call("gsc_uart_cmd", "sysrst deassert"),
             ]
+        )
+        self.assertNotIn(
+            "cold_reset", [c.args[0] for c in self.servo.set.call_args_list]
         )
 
     def test_cleanup_dut(self) -> None:
@@ -850,6 +979,76 @@ class TestIteUartFlasher(unittest.TestCase):
         self.servo.set_many.assert_called_once_with(
             [("gsc_ec_reset", "on"), ("gsc_ec_reset", "off")]
         )
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_ccd(self, _mock_sleep: MagicMock) -> None:
+        """Holds gsc_ec_reset on CCD and skips post-flash reset release."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.servo.get.side_effect = _make_servo_getter(
+            {"servo_type": "servo_v4p1_with_ccd_ti50"}
+        )
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        gsc_reset_idx = self.servo.set.call_args_list.index(
+            call("gsc_ec_reset", "on")
+        )
+        post_hold_sets = self.servo.set.call_args_list[gsc_reset_idx:]
+        self.assertEqual(
+            post_hold_sets,
+            [
+                call("gsc_ec_reset", "on"),
+                call("ccd_ec_boot_mode_uut", "off"),
+                call("ccd_ec_boot_mode_bitbang", "off"),
+                call("gsc_uart_cmd", "sysrst deassert"),
+            ],
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"cold_reset", "gsc_ec_reset"})
+        )
+
+    @patch.object(time, "sleep", autospec=True)
+    def test_run_hold_reset_c2d2_and_servo_micro(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Skips post-flash reset pulse on C2D2 and servo_micro."""
+        cases = (
+            ("servo_v4p1_with_c2d2", "gsc_ec_reset"),
+            ("servo_v4_with_servo_micro", "cold_reset"),
+        )
+        for servo_type, expected_ctrl in cases:
+            with self.subTest(servo_type=servo_type):
+                self.servo.reset_mock()
+                self.args.hold_reset = True
+                self.args.try_apshutdown = False
+                self.args.usbc_charging = False
+                self.servo.get.side_effect = _make_servo_getter(
+                    {"servo_type": servo_type}
+                )
+                self.servo.has_control.return_value = True
+
+                with patch.object(
+                    self.flasher, "execute_flash", autospec=True
+                ) as mock_execute:
+                    self.flasher.run()
+
+                mock_execute.assert_called_once_with()
+                # Only prepare_dut's _enter_uart_boot0() calls set_many.
+                self.assertEqual(self.servo.set_many.call_count, 1)
+                self.assertEqual(
+                    self.servo.set.call_args_list[-1],
+                    call(expected_ctrl, "on"),
+                )
+                self.servo.restore_state.assert_called_once_with(
+                    skip_controls=frozenset({expected_ctrl})
+                )
 
 
 if __name__ == "__main__":

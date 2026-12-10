@@ -29,10 +29,8 @@ if [ "$(id -u)" = "0" ]; then
         fi
         # Grant access to serial TTYs and USB devices for flashing/debug
         usermod -aG dialout,plugdev hostuser
-        # Prepare devutils directory for monitor binary installation
-        mkdir -p /usr/share/ec-devutils
+        # Let the build user install the monitor binaries
         chown -R "${HOST_UID}:${HOST_GID}" /usr/share/ec-devutils
-        chmod 755 /entrypoint.sh
         exec gosu hostuser /bin/bash /entrypoint.sh "$@"
     fi
 fi
@@ -129,9 +127,7 @@ echo "Activating virtual environment..."
 # shellcheck disable=SC1091
 source "${VENV_DIR}/bin/activate"
 
-# Configure PATH for U-Boot binman tools. Prioritize local workspace tools if
-# present, falling back to the container cache.
-export PATH="${PATH}:/opt/repos/src/third_party/u-boot/tools/binman"
+# Put U-Boot's binman tools on PATH.
 export PATH="/workspace/src/third_party/u-boot/tools/binman:${PATH}"
 
 # Set up Coreboot SDK cache directory symlink for the current user. The target
@@ -215,68 +211,36 @@ else
     echo "${CURRENT_HASH}" > "${HASH_FILE}"
 fi
 
-# Set up Realtek monitor binary (rtk_flame)
-MONITOR_CACHE="/workspace/.cache/rts5915_flash_upload.bin"
-MONITOR_DEST_DIR="/usr/share/ec-devutils"
-MONITOR_DEST="${MONITOR_DEST_DIR}/rts5915_flash_upload.bin"
+# Build, cache, and install a device monitor binary into /usr/share/ec-devutils.
+setup_monitor_binary() {
+    local target="${1}"
+    local filename="${2}"
+    local cache_bin="/workspace/.cache/${filename}"
+    local build_bin="/workspace/src/platform/ec/build/zephyr/${target}"
+    build_bin="${build_bin}/build-singleimage/${filename}"
 
-if [ ! -f "${MONITOR_CACHE}" ]; then
-    if [ -f "${MONITOR_DEST}" ]; then
-        echo "Copying pre-installed Realtek monitor binary to cache..."
-        mkdir -p "$(dirname "${MONITOR_CACHE}")"
-        cp "${MONITOR_DEST}" "${MONITOR_CACHE}"
-    else
-        echo "Monitor binary not found in cache. Building rtk_flame..."
-        if zmake --checkout /workspace build rtk_flame; then
-            echo "Caching monitor binary..."
-            mkdir -p "$(dirname "${MONITOR_CACHE}")"
-            build_bin="/workspace/src/platform/ec/build/zephyr"
-            build_bin="${build_bin}/rtk_flame/build-singleimage"
-            build_bin="${build_bin}/rts5915_flash_upload.bin"
-            cp "${build_bin}" "${MONITOR_CACHE}"
-        else
-            echo "Warning: Failed to build rtk_flame." \
-                 "Realtek flashing may not work."
+    if [ ! -f "${cache_bin}" ]; then
+        echo "Building ${target}..."
+        # Keep starting for other targets; flashing this chip fails later in
+        # flash.py or flash_ec when the binary is missing.
+        if ! zmake --checkout /workspace build "${target}"; then
+            echo "Warning: Failed to build ${target};" \
+                 "flashing may not work." >&2
+            return 0
         fi
+        cp "${build_bin}" "${cache_bin}"
     fi
-fi
 
-if [ -f "${MONITOR_CACHE}" ] && [ ! -f "${MONITOR_DEST}" ]; then
-    echo "Installing monitor binary to ${MONITOR_DEST}..."
-    mkdir -p "${MONITOR_DEST_DIR}"
-    cp "${MONITOR_CACHE}" "${MONITOR_DEST}"
-fi
+    cp "${cache_bin}" "/usr/share/ec-devutils/${filename}"
+}
 
-# Set up NPCX monitor binary (npcx_monitor)
-NPCX_MONITOR_CACHE="/workspace/.cache/npcx_monitor.bin"
-NPCX_MONITOR_DEST_DIR="/usr/share/ec-devutils"
-NPCX_MONITOR_DEST="${NPCX_MONITOR_DEST_DIR}/npcx_monitor.bin"
+setup_monitor_binary rtk_flame rts5915_flash_upload.bin
+setup_monitor_binary npcx_monitor npcx_monitor.bin
 
-if [ ! -f "${NPCX_MONITOR_CACHE}" ]; then
-    if [ -f "${NPCX_MONITOR_DEST}" ]; then
-        echo "Copying pre-installed NPCX monitor binary to cache..."
-        mkdir -p "$(dirname "${NPCX_MONITOR_CACHE}")"
-        cp "${NPCX_MONITOR_DEST}" "${NPCX_MONITOR_CACHE}"
-    else
-        echo "Monitor binary not found in cache. Building npcx_monitor..."
-        if zmake --checkout /workspace build npcx_monitor; then
-            echo "Caching monitor binary..."
-            mkdir -p "$(dirname "${NPCX_MONITOR_CACHE}")"
-            build_bin="/workspace/src/platform/ec/build/zephyr"
-            build_bin="${build_bin}/npcx_monitor/build-singleimage"
-            build_bin="${build_bin}/npcx_monitor.bin"
-            cp "${build_bin}" "${NPCX_MONITOR_CACHE}"
-        else
-            echo "Warning: Failed to build npcx_monitor." \
-                 "NPCX flashing may not work."
-        fi
-    fi
-fi
-
-if [ -f "${NPCX_MONITOR_CACHE}" ] && [ ! -f "${NPCX_MONITOR_DEST}" ]; then
-    echo "Installing monitor binary to ${NPCX_MONITOR_DEST}..."
-    mkdir -p "${NPCX_MONITOR_DEST_DIR}"
-    cp "${NPCX_MONITOR_CACHE}" "${NPCX_MONITOR_DEST}"
+# Start in the EC checkout, where the EC tools expect to run, unless the
+# caller requested another working directory with --workdir.
+if [ "${PWD}" = "/workspace" ]; then
+    cd /workspace/src/platform/ec
 fi
 
 # Run the requested command (if any), or drop to bash

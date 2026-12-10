@@ -152,9 +152,13 @@ int configure_uart(int fd)
 	/* Disable output processing */
 	tty.c_oflag &= ~OPOST;
 
-	/* Set read timeout: 0.5 second */
+	/*
+	 * Set pure read timeout of 0.5 second (VMIN=0, VTIME>0) so read()
+	 * cannot block indefinitely if another reader consumes input between
+	 * poll() and read().
+	 */
 	tty.c_cc[VTIME] = 5;
-	tty.c_cc[VMIN] = 1;
+	tty.c_cc[VMIN] = 0;
 	tty.c_cflag |= (CLOCAL | CREAD); /* ignore modem controls */
 
 	/* enable reading */
@@ -190,7 +194,7 @@ int read_exact(int fd, unsigned char *buf, size_t count, int timeout_ms)
 			return -1;
 		}
 
-		size_t bytes_read =
+		ssize_t bytes_read =
 			read(fd, buf + total_read, count - total_read);
 		if (bytes_read <= 0) {
 			DBG_PRINT("read failed\n");

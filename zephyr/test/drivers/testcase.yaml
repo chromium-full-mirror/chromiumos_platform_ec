@@ -531,6 +531,7 @@ tests:
     - host_cmd
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_CONSOLE=y
+    - CONFIG_PLATFORM_EC_KEYBOARD=n
   drivers.console.ec_host_cmd:
     tags:
     - host_cmd
@@ -709,6 +710,7 @@ tests:
     - CONFIG_LINK_TEST_SUITE_FLASH=y
     - CONFIG_PLATFORM_EC_CONSOLE_CMD_FLASH=y
     - CONFIG_PLATFORM_EC_ROLLBACK=y
+    - CONFIG_PLATFORM_EC_FLASH_PROTECT_RW=y
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./flash/rollback.dts
@@ -1060,12 +1062,16 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_LED_COMMON=y
     - CONFIG_PLATFORM_EC_LED_DT=n
+    - CONFIG_PLATFORM_EC_LED_PWM_TASK_DISABLED=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_LEDTEST=y
   drivers.led_common.ec_host_cmd:
     tags:
     - host_cmd
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_LED_COMMON=y
     - CONFIG_PLATFORM_EC_LED_DT=n
+    - CONFIG_PLATFORM_EC_LED_PWM_TASK_DISABLED=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_LEDTEST=y
     extra_conf_files:
     - prj.conf
     - ec_host_cmd.conf
@@ -1999,6 +2005,17 @@ tests:
     - CONFIG_LINK_TEST_SUITE_USBC_TCPC=y
     - CONFIG_PLATFORM_EC_USB_PD_DUAL_ROLE_AUTO_TOGGLE=n
     - CONFIG_PLATFORM_EC_USB_PD_DISCHARGE_TCPC=n
+  drivers.usbc_tcpc.pd_int_shared:
+    extra_dtc_overlay_files:
+    - default/boards/native_sim.overlay
+    - usbc_tcpc/tcpc_alts.dts
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_USBC_TCPC=y
+    - CONFIG_PLATFORM_EC_USB_PD_DUAL_ROLE_AUTO_TOGGLE=n
+    - CONFIG_PLATFORM_EC_USB_PD_DISCHARGE_TCPC=n
+    - CONFIG_PLATFORM_EC_USB_PD_INT_SHARED=y
+    - CONFIG_PLATFORM_EC_USB_PD_PORT_0_SHARED=y
+    - CONFIG_PLATFORM_EC_USB_PD_PORT_1_SHARED=n
   drivers.usbc_sm:
     extra_dtc_overlay_files:
     - default/boards/native_sim.overlay
@@ -2402,4 +2419,8 @@ tests:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_PCHG=y
     - CONFIG_PLATFORM_EC_PERIPHERAL_CHARGER=y
+    - CONFIG_PLATFORM_EC_CPS8100=y
     - CONFIG_HAS_TASK_PCHG=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./pchg/pchg.dts

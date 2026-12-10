@@ -646,7 +646,7 @@ ZTEST_USER(console, test_cprint_too_big)
 
 ZTEST_USER(console, test_cmd_chan_invalid_mask)
 {
-	zassert_equal(EC_ERROR_PARAM1,
+	zassert_equal(-EINVAL,
 		      shell_execute_cmd(get_ec_shell(), "chan foobar"));
 }
 
@@ -736,6 +736,41 @@ ZTEST_USER(console, test_cmd_chan_save_restore)
 	zassert_false(console_channel_is_disabled(CC_COMMAND));
 	zassert_false(console_channel_is_disabled(CC_ACCEL));
 	zassert_true(console_channel_is_disabled(CC_CHARGER));
+}
+
+ZTEST_USER(console, test_cmd_chan_reset)
+{
+	/* Disable all channels except command, then reset to boot defaults. */
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan 0"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_true(console_channel_is_disabled(CC_ACCEL));
+	zassert_true(console_channel_is_disabled(CC_CHARGER));
+	zassert_true(console_channel_is_disabled(CC_EVENTS));
+	zassert_true(console_channel_is_disabled(CC_LPC));
+	zassert_true(console_channel_is_disabled(CC_HOSTCMD));
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan reset"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_false(console_channel_is_disabled(CC_ACCEL));
+	zassert_false(console_channel_is_disabled(CC_CHARGER));
+	zassert_true(console_channel_is_disabled(CC_EVENTS));
+	zassert_true(console_channel_is_disabled(CC_LPC));
+	zassert_true(console_channel_is_disabled(CC_HOSTCMD));
+
+	/* Enable all channels, then verify reset disables boot-disabled ones.
+	 */
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan 0xffffffff"));
+	zassert_false(console_channel_is_disabled(CC_EVENTS));
+	zassert_false(console_channel_is_disabled(CC_LPC));
+	zassert_false(console_channel_is_disabled(CC_HOSTCMD));
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "chan reset"));
+	zassert_false(console_channel_is_disabled(CC_COMMAND));
+	zassert_false(console_channel_is_disabled(CC_ACCEL));
+	zassert_false(console_channel_is_disabled(CC_CHARGER));
+	zassert_true(console_channel_is_disabled(CC_EVENTS));
+	zassert_true(console_channel_is_disabled(CC_LPC));
+	zassert_true(console_channel_is_disabled(CC_HOSTCMD));
 }
 
 ZTEST_SUITE(console, drivers_predicate_post_main, NULL, NULL, NULL, NULL);

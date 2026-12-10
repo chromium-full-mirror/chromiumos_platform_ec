@@ -252,8 +252,7 @@ ZTEST_USER(system, test_console_cmd_sysjump__no_args)
 	const struct shell *shell_zephyr = get_ec_shell();
 
 	/* No output from no-arg commands, so just test failure */
-	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump"),
-		      EC_ERROR_PARAM_COUNT);
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump"), -EINVAL);
 }
 
 ZTEST_USER(system, test_console_cmd_sysjump__RO)
@@ -297,8 +296,7 @@ ZTEST_USER(system, test_console_cmd_sysjump__B)
 	const struct shell *shell_zephyr = get_ec_shell();
 
 	/* Downstream Zephyr isn't setup with A/B images */
-	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump B"),
-		      EC_ERROR_PARAM1);
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump B"), -EINVAL);
 	zassert_equal(system_run_image_copy_with_flags_fake.call_count, 0);
 }
 
@@ -319,7 +317,7 @@ ZTEST_USER(system, test_console_cmd_sysjump__addr_while_sys_locked)
 
 	/* No output to test against */
 	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump 0x1234"),
-		      EC_ERROR_ACCESS_DENIED);
+		      -EACCES);
 	zassert_equal(system_is_locked_fake.call_count, 1);
 }
 
@@ -340,9 +338,29 @@ ZTEST_USER(system, test_console_cmd_sysjump__addr_bad_number)
 
 	/* No output to test against */
 	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump O___o"),
-		      EC_ERROR_PARAM1);
+		      -EINVAL);
 	zassert_equal(system_is_locked_fake.call_count, 1);
 	zassert_equal(jump_to_image_fake.call_count, 0);
+}
+
+ZTEST_USER(system, test_console_cmd_misc)
+{
+	const struct shell *shell_zephyr = get_ec_shell();
+
+	test_set_chipset_to_s0();
+	set_ac_enabled(true);
+	zassert_ok(shell_execute_cmd(shell_zephyr, "syslock"));
+	zassert_ok(shell_execute_cmd(shell_zephyr, "hibernate"));
+	zassert_ok(shell_execute_cmd(shell_zephyr, "hibernate 1 2"));
+
+	system_run_image_copy_with_flags_fake.return_val =
+		EC_ERROR_UNIMPLEMENTED;
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump RO"), -ENOTSUP);
+	system_run_image_copy_with_flags_fake.return_val = EC_ERROR_TIMEOUT;
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump RO"),
+		      -ETIMEDOUT);
+	system_run_image_copy_with_flags_fake.return_val = EC_ERROR_TRY_AGAIN;
+	zassert_equal(shell_execute_cmd(shell_zephyr, "sysjump RO"), -EAGAIN);
 }
 
 ZTEST_SUITE(system, drivers_predicate_post_main, NULL, system_before_after,

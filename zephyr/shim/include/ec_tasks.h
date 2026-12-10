@@ -17,6 +17,11 @@ extern "C" {
 /** Starts all of the shimmed EC tasks. Requires CONFIG_SHIMMED_TASKS=y. */
 void start_ec_tasks(void);
 
+#if defined(CONFIG_SHIMMED_TASKS) && defined(CONFIG_HAS_TASK_FPSENSOR)
+/** Returns the FPSENSOR thread id. */
+k_tid_t get_fpsensor_thread(void);
+#endif
+
 #ifdef TEST_BUILD
 /**
  * Set TASK_ID_TEST_RUNNER to current thread tid. Some functions that are tested

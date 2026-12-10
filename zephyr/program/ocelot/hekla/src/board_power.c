@@ -79,36 +79,41 @@ static int board_ap_power_action_g3_run(void *data)
 AP_POWER_APP_STATE_DEFINE(G3, board_ap_power_action_g3_entry,
 			  board_ap_power_action_g3_run, NULL);
 
+static void board_s0ix_rails_cb(struct ap_power_ev_callback *cb,
+				struct ap_power_ev_data data)
+{
+	switch (data.event) {
+	case AP_POWER_SUSPEND:
+		/* S0 -> S0ix/S3: turn off board VRs */
+		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 0);
+		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl_ls_en),
+				0);
+		break;
+	case AP_POWER_RESUME:
+		/* S0ix/S3 -> S0: turn on board VRs */
+		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl_ls_en),
+				1);
+		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 1);
+		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_touchpad_en), 1);
+		break;
+	default:
+		break;
+	}
+}
+
+AP_POWER_EVENT_CALLBACK_DEFINE(board_s0ix_rails_cb, AP_POWER_SUSPEND,
+			       AP_POWER_RESUME);
+
 static int board_ap_power_action_s3_run(void *data)
 {
 	/* Disable VR before goto S4 */
 	if (power_signal_get(PWR_RSMRST_PWRGD) == 0 ||
 	    power_signal_get(PWR_SLP_S4)) {
 		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_touchpad_en), 0);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 0);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl_ls_en),
-				0);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_ssd_pln), 0);
-
 		return 0;
 	}
-
-	/* Enable VR before goto S0 */
-	if (!power_wait_signals_on_timeout(
-		    POWER_SIGNAL_MASK(PWR_ALL_SYS_PWRGD),
-		    AP_PWRSEQ_DT_VALUE(all_sys_pwrgd_timeout))) {
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_ssd_pln), 1);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl_ls_en),
-				1);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_edp_bl), 1);
-		gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_touchpad_en), 1);
-
-		return 0;
-	}
-
 	return 0;
 }
-
 AP_POWER_APP_STATE_DEFINE(S3, NULL, board_ap_power_action_s3_run, NULL);
 
 int power_signal_external_init(void)

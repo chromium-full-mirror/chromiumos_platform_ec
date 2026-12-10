@@ -123,6 +123,9 @@
 			<&gpioe 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio9 6 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio9 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			<&gpio5 6 (GPIO_INPUT | GPIO_PULL_DOWN)>;
+			<&gpio5 6 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 2 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 4 (GPIO_INPUT | GPIO_PULL_DOWN)>;
 	};
 };

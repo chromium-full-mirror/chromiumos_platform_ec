@@ -18,6 +18,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Print additional data */
 #define CPS8100_DEBUG
 
@@ -1445,34 +1447,35 @@ static void cps8100_dump(struct pchg *ctx)
 		cps8100_print_alert_info(val);
 }
 
-static int cc_cps8100(int argc, const char **argv)
+static int cc_cps8100(const struct shell *sh, size_t argc, char **argv)
 {
 	struct pchg *ctx;
 	char *end;
 	int port;
 
-	if (argc < 2 || 3 < argc)
-		return EC_ERROR_PARAM_COUNT;
+	ARG_UNUSED(sh);
 
 	port = strtoi(argv[1], &end, 0);
 	if (*end || port < 0 || board_get_pchg_count() <= port)
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	ctx = &pchgs[port];
 
 	if (argc == 2) {
 		cps8100_dump(ctx);
-		return EC_SUCCESS;
+		return 0;
 	}
 
 	if (!strcasecmp(argv[2], "reset")) {
 		cps8x00_reset(ctx);
 		cps8x00_init(ctx);
 	} else {
-		return EC_ERROR_PARAM3;
+		return -EINVAL;
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(cps8100, cc_cps8100, "<port> [reset]",
-			"Print status of or reset CPS8100");
+SHELL_CMD_ARG_REGISTER(cps8100, NULL,
+		       SHELL_HELP("Print status of or reset CPS8100",
+				  "<port> [reset]"),
+		       cc_cps8100, 2, 1);

@@ -15,6 +15,7 @@
 #include <ec_commands.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <optional>
 #include <span>
 
 /* Define the missing FFF mocks for the linker */
@@ -506,6 +507,142 @@ ZTEST_USER(fpsensor_state, test_fp_clear_finger_context_cleanses_valid_slots)
 	}
 }
 
+ZTEST_USER(fpsensor_state, test_fp_pop_event)
+{
+	zassert_equal(fp_pop_event(), std::nullopt);
+
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_pop_event(), EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_clear_events)
+{
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_IMAGE_READY), EC_SUCCESS);
+
+	fp_clear_events();
+	zassert_equal(fp_pop_event(), std::nullopt);
+
+	/* Queue remains usable after clearing. */
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_UP), EC_SUCCESS);
+	zassert_equal(fp_pop_event(), EC_MKBP_FP_FINGER_UP);
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_reset_context_clears_events)
+{
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_IMAGE_READY), EC_SUCCESS);
+	fp_reset_context();
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_get_next_event_unavailable)
+{
+	fp_event_t event = 0xDEADBEEF;
+
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      -EC_ERROR_UNAVAILABLE);
+	zassert_equal(event, 0xDEADBEEF);
+
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      sizeof(event));
+	zassert_equal(event, EC_MKBP_FP_FINGER_DOWN);
+
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      -EC_ERROR_UNAVAILABLE);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_event_queue_fifo_order)
+{
+	constexpr uint32_t kMatchEvent = EC_MKBP_FP_MATCH |
+					 EC_MKBP_FP_ERR_MATCH_YES;
+
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_IMAGE_READY), EC_SUCCESS);
+	zassert_equal(fp_push_event(kMatchEvent), EC_SUCCESS);
+
+	zassert_equal(fp_pop_event(), EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_pop_event(), EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(fp_pop_event(), kMatchEvent);
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_event_queue_overflow_preserves_existing)
+{
+	for (uint32_t i = 1; i <= CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE; ++i) {
+		zassert_equal(fp_push_event(i), EC_SUCCESS);
+	}
+
+	/* Queue is full; pushing another event fails without dropping queued
+	 * items. */
+	zassert_equal(fp_push_event(0xDEADBEEF), EC_ERROR_OVERFLOW);
+
+	for (uint32_t i = 1; i <= CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE; ++i) {
+		zassert_equal(fp_pop_event(), i);
+	}
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_event_queue_wraparound)
+{
+	constexpr uint32_t kHalf = CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE / 2;
+
+	for (uint32_t i = 1; i <= CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE; ++i) {
+		zassert_equal(fp_push_event(i), EC_SUCCESS);
+	}
+	for (uint32_t i = 1; i <= kHalf; ++i) {
+		zassert_equal(fp_pop_event(), i);
+	}
+	for (uint32_t i = 1; i <= kHalf; ++i) {
+		zassert_equal(
+			fp_push_event(CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE +
+				      i),
+			EC_SUCCESS);
+	}
+	for (uint32_t i = kHalf + 1;
+	     i <= CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE + kHalf; ++i) {
+		zassert_equal(fp_pop_event(), i);
+	}
+	zassert_equal(fp_pop_event(), std::nullopt);
+}
+
+ZTEST_USER(fpsensor_state, test_fp_get_next_event_retriggers_mkbp)
+{
+	uint32_t event = 0;
+
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_DOWN), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_IMAGE_READY), EC_SUCCESS);
+	zassert_equal(fp_push_event(EC_MKBP_FP_FINGER_UP), EC_SUCCESS);
+
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      sizeof(event));
+	zassert_equal(event, EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(mkbp_send_event_fake.call_count, 1);
+	zassert_equal(mkbp_send_event_fake.arg0_history[0],
+		      EC_MKBP_EVENT_FINGERPRINT);
+
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      sizeof(event));
+	zassert_equal(event, EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(mkbp_send_event_fake.call_count, 2);
+	zassert_equal(mkbp_send_event_fake.arg0_history[1],
+		      EC_MKBP_EVENT_FINGERPRINT);
+
+	/* Last event drained: must not re-trigger MKBP. */
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      sizeof(event));
+	zassert_equal(event, EC_MKBP_FP_FINGER_UP);
+	zassert_equal(mkbp_send_event_fake.call_count, 2);
+
+	/* Empty queue returns -EC_ERROR_UNAVAILABLE without triggering MKBP. */
+	zassert_equal(fp_get_next_event(reinterpret_cast<uint8_t *>(&event)),
+		      -EC_ERROR_UNAVAILABLE);
+	zassert_equal(mkbp_send_event_fake.call_count, 2);
+}
+
 static void *fpsensor_setup(void)
 {
 	/* Start shimmed tasks. */
@@ -519,6 +656,7 @@ static void fpsensor_state_before(void *f)
 {
 	/* Reset context before each test case. */
 	fp_reset_and_clear_context();
+	fp_clear_events();
 
 	/* Reset manual mock states. */
 	validate_request_call_count = 0;

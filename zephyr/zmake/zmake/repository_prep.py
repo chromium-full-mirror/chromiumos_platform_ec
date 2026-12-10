@@ -47,6 +47,14 @@ _SHADOW_GIT_ENV = {
     "GIT_COMMITTER_NAME": "Shadow Builder",
     "GIT_COMMITTER_EMAIL": "shadow@builder.org",
 }
+_NO_AUTO_GC = (
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "core.fsmonitor=false",
+)
 _PrepOpts = collections.namedtuple(
     "_PrepOpts", ["dirty_files", "commit", "allow_dirty", "path_mappings"]
 )
@@ -409,13 +417,15 @@ class CodebasePreparer:
             ):
                 logger.info("Committing applied changes in %s", repo)
                 try:
-                    _git(repo, "add", "-A", text=True)
+                    _git(repo, *_NO_AUTO_GC, "add", "-A", text=True)
                     if _git(
-                        repo, "status", "--porcelain", text=True
+                        repo, *_NO_AUTO_GC, "status", "--porcelain", text=True
                     ).stdout.strip():
                         _git(
                             repo,
+                            *_NO_AUTO_GC,
                             "commit",
+                            "--no-verify",
                             "-m",
                             "applied patches and overrides",
                             text=True,
@@ -757,6 +767,7 @@ def create_shadow_checkout(
     paths_to_handle = {
         "zephyr_base": pathlib.Path(zephyr_base),
         "ec_private": real_root / "src" / "platform" / "ec-private",
+        "dagwood": real_root / "src" / "platform" / "dagwood",
         "chromiumos_overlay": tp_dir / "chromiumos-overlay",
         **{f"module:{k}": pathlib.Path(v) for k, v in modules.items()},
         **{
@@ -804,8 +815,11 @@ def create_shadow_checkout(
             for args in (
                 ("init",),
                 ("config", "core.abbrev", "10"),
+                ("config", "gc.auto", "0"),
+                ("config", "maintenance.auto", "false"),
+                ("config", "core.fsmonitor", "false"),
                 ("add", "-A"),
-                ("commit", "-m", "initial"),
+                ("commit", "--no-verify", "-m", "initial"),
             ):
                 _git(dst_path, *args, env=git_env)
         else:
@@ -843,7 +857,7 @@ def resolve_prep_dirs(checkout_root, opts):
     return p_dirs, o_dirs, has_work
 
 
-def _remap_to_shadow(path, real_co, shadow_co, default_rel=None):
+def remap_to_shadow(path, real_co, shadow_co, default_rel=None):
     """Remap a path under real_co to shadow_co, or fallback to default_rel."""
     try:
         return shadow_co / pathlib.Path(path).resolve().relative_to(real_co)
@@ -855,17 +869,15 @@ def _remap_shadow_opts(opts, real_co, shadow_co, zp_rel):
     """Remap CLI path options on opts into shadow_co."""
     opts.checkout = shadow_co
     if getattr(opts, "zephyr_base", None):
-        opts.zephyr_base = _remap_to_shadow(
+        opts.zephyr_base = remap_to_shadow(
             opts.zephyr_base, real_co, shadow_co, zp_rel
         )
     if getattr(opts, "projects_dirs", None):
         opts.projects_dirs = [
-            _remap_to_shadow(p, real_co, shadow_co) for p in opts.projects_dirs
+            remap_to_shadow(p, real_co, shadow_co) for p in opts.projects_dirs
         ]
     if getattr(opts, "modules_dir", None):
-        opts.modules_dir = _remap_to_shadow(
-            opts.modules_dir, real_co, shadow_co
-        )
+        opts.modules_dir = remap_to_shadow(opts.modules_dir, real_co, shadow_co)
 
 
 @contextlib.contextmanager
@@ -910,7 +922,7 @@ def prepared_workspace(opts, modules=None, checkout=None):
         ec_rel = modules["ec"].resolve().relative_to(real_co)
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            shadow_co = pathlib.Path(tmp_dir) / "shadow"
+            shadow_co = (pathlib.Path(tmp_dir) / "shadow").resolve()
             shadow_co.mkdir()
             prev_co = set_checkout(shadow_co)
             shadow_ready = False

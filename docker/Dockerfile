@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.14
 # Copyright 2026 The ChromiumOS Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
@@ -165,15 +166,17 @@ RUN git clone --depth 1 \
     cd / && \
     rm -rf /tmp/vboot_reference
 
-COPY --chmod=755 vpython3 /usr/local/bin/vpython3
+COPY --chmod=u=rwx,go=rx vpython3 /usr/local/bin/vpython3
+
+# The entrypoint installs the monitor binaries here.
+RUN mkdir -p /usr/share/ec-devutils
 
 # The entrypoint creates the build user with the workspace owner's UID. Free
 # UID 1000, which the base image assigns to an unused "ubuntu" user.
 RUN userdel -r ubuntu
 
 # Copy the entrypoint script
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY --chmod=u=rwx,go=rx entrypoint.sh /entrypoint.sh
 
 # Set the entrypoint
 ENTRYPOINT ["/entrypoint.sh"]

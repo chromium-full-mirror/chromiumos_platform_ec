@@ -154,9 +154,9 @@ BUILD_ASSERT(ARRAY_SIZE(power_signal_list) == POWER_SIGNAL_COUNT);
 
 /*
  * The timeout of waiting for PMIC to assert AP_RST_L during warm reset.
- * Observed that the worst case is ~1.1s. Pick a safe value.
+ * Observed up to ~2.1s during two-pass warm reset. Pick a safe value.
  */
-#define PMIC_WARM_RESET_AP_RST_TIMEOUT (1500 * MSEC)
+#define PMIC_WARM_RESET_AP_RST_TIMEOUT (3000 * MSEC)
 
 /*
  * Duration to disable the AC_PRESENT interrupt to ignore the
@@ -340,7 +340,7 @@ void chipset_ap_rst_interrupt(enum gpio_signal signal)
 static void lid_event(void)
 {
 #ifdef CONFIG_PLATFORM_EC_PMIC_PASSTHRU_POWER_SIGNALS
-	if (!chipset_in_state(CHIPSET_STATE_HARD_OFF))
+	if (chipset_in_state(CHIPSET_STATE_PMIC_PASSTHRU))
 		passthru_lid_open_to_pmic();
 #endif
 	/* Power task only cares about lid-open events */

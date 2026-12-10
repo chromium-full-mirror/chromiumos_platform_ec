@@ -123,13 +123,13 @@
 			gpios = <RTS5912_GPIO021 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH)>;
 		};
 
-		/* ACPRESENT */
-		gpio_acpresent: acpresent{
-			gpios = <RTS5912_GPIO090 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH | GPIO_VOLTAGE_1P8)>;
+		/* EC_B10 */
+		gpio_ec_b10: ec_b10{
+			gpios = <RTS5912_GPIO090 GPIO_INPUT>;
 		};
 		/* EC_SSD_PLN */
 		gpio_ec_ssd_pln: ec_ssd_pln {
-			gpios = <RTS5912_GPIO088 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <RTS5912_GPIO088 GPIO_INPUT>;
 		};
 		/* EC_A8 EC_EDP_BL_LS_EN */
 		gpio_ec_edp_bl_ls_en: ec_edp_bl_ls_en {
@@ -141,7 +141,7 @@
 		};
 		/* EC_B1 EC_EN_EDP_BL*/
 		gpio_ec_edp_bl: ec_edp_bl {
-			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_LOW)>;
 		};
 		/* EC_PD0_INT */
 		gpio_ec_pd0_int: ec_pd0_int {

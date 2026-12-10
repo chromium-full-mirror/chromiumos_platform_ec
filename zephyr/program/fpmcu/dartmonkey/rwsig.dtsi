@@ -1,8 +1,7 @@
-/* Copyright 2025 The ChromiumOS Authors.
+/* Copyright 2026 The ChromiumOS Authors.
  * Use of this source code is governed by a BSD-style license that can be
  * found in the LICENSE file.
  */
-#include <cros/binman.dtsi>
 
 &binman {
 	wp-ro {
@@ -10,7 +9,7 @@
 			key-ro {
 				compatible = "cros-ec,flash-layout";
 				type = "section";
-				offset = <0x1fc00>;
+				offset = <(0xc0000 - 0x400)>;
 				size = <0x400>;
 			};
 		};
@@ -18,6 +17,8 @@
 
 	ec-rw {
 		rw-fw {
+			pad-byte = <0xff>;
+
 			rw-rbver {
 				size = <4>;
 				type = "null";
@@ -28,12 +29,13 @@
 					"current_image_data", <40>;
 				overlap;
 			};
+
 			sig-rw {
 				type = "section";
-				offset = <0x4fc00>;
+				/* Offset within rw-fw */
+				offset = <(0x100000 - 0x400)>;
 				size = <0x400>;
 			};
-			pad-byte = <0xff>;
 		};
 	};
 };

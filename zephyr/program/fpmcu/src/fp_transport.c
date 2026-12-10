@@ -10,9 +10,14 @@
 
 enum fp_transport_type get_fp_transport_type(void)
 {
-#ifdef CONFIG_EC_HOST_CMD_BACKEND_USB
+#if defined(CONFIG_EC_HOST_CMD_BACKEND_USB)
 	return FP_TRANSPORT_TYPE_USB;
-#else /* CONFIG_EC_HOST_CMD_BACKEND_USB */
+#elif !DT_NODE_EXISTS(DT_NODELABEL(transport_sel)) && \
+	(defined(CONFIG_EC_HOST_CMD_BACKEND_SPI) ||   \
+	 defined(CONFIG_EC_HOST_CMD_BACKEND_SHI)) &&  \
+	!defined(CONFIG_EC_HOST_CMD_BACKEND_UART)
+	return FP_TRANSPORT_TYPE_SPI;
+#else
 	static enum fp_transport_type ret = FP_TRANSPORT_TYPE_UNKNOWN;
 
 	if (ret == FP_TRANSPORT_TYPE_UNKNOWN) {
@@ -33,5 +38,5 @@ enum fp_transport_type get_fp_transport_type(void)
 	}
 
 	return ret;
-#endif /* CONFIG_EC_HOST_CMD_BACKEND_USB */
+#endif
 }

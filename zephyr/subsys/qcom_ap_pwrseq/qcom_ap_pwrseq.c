@@ -15,6 +15,7 @@
 #include "system.h"
 #include "util.h"
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -31,10 +32,6 @@ LOG_MODULE_REGISTER(qcom_ap_pwrseq, LOG_LEVEL_INF);
 BUILD_ASSERT(
 	DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
 	"Exactly one instance of cros-ec,qcom-ap-pwrseq should be defined.");
-
-BUILD_ASSERT(DT_NODE_HAS_COMPAT(DT_INST_PHANDLE(0, switchcap),
-				cros_ec_switchcap),
-	     "switchcap property must reference a cros-ec,switchcap device");
 
 /* Timing constants from power/qcom.c */
 #define DELAY_FORCE_SHUTDOWN_MS (8 * MSEC_PER_SEC)
@@ -65,6 +62,13 @@ enum ap_power_state {
 	AP_POWER_STATE_S3S0, /* Transitioning S3 -> S0 */
 	AP_POWER_STATE_S0G3, /* Transitioning S0 -> G3 */
 	AP_POWER_STATE_S3G3, /* Transitioning S3 -> G3 */
+};
+
+static const char *const qcom_state_names[] = {
+	[AP_POWER_STATE_G3] = "G3",	[AP_POWER_STATE_G3S0] = "G3S0",
+	[AP_POWER_STATE_S0] = "S0",	[AP_POWER_STATE_S0S3] = "S0S3",
+	[AP_POWER_STATE_S3] = "S3",	[AP_POWER_STATE_S3S0] = "S3S0",
+	[AP_POWER_STATE_S0G3] = "S0G3", [AP_POWER_STATE_S3G3] = "S3G3",
 };
 
 enum pwr_event {
@@ -605,6 +609,50 @@ int chipset_in_or_transitioning_to_state(int state_mask)
 	}
 }
 
+static uint32_t qcom_get_power_signals(void)
+{
+	static const struct {
+		const struct gpio_dt_spec *gpio;
+		uint32_t mask;
+	} sigs[] = {
+		{ &qcom_cfg.ap_rst_gpio, BIT(0) },
+		{ &qcom_cfg.power_good_gpio, BIT(1) },
+		{ &qcom_cfg.ap_suspend_gpio, BIT(2) },
+	};
+	uint32_t mask = 0;
+
+	for (size_t i = 0; i < ARRAY_SIZE(sigs); i++) {
+		if (gpio_pin_get_dt(sigs[i].gpio) > 0) {
+			mask |= sigs[i].mask;
+		}
+	}
+
+	if (cros_switchcap_is_power_good(qcom_cfg.switchcap_dev)) {
+		mask |= BIT(3);
+	}
+
+	return mask;
+}
+
+int chipset_get_power_info(struct chipset_power_info *info)
+{
+	enum ap_power_state state;
+
+	if (!info) {
+		return -EINVAL;
+	}
+
+	state = qcom_data.ap_state;
+	if ((size_t)state >= ARRAY_SIZE(qcom_state_names)) {
+		return -EINVAL;
+	}
+
+	info->state = state;
+	info->state_name = qcom_state_names[state];
+	info->in_signals = qcom_get_power_signals();
+	return 0;
+}
+
 static void qcom_power_button_changed(void)
 {
 	if (power_button_is_pressed()) {
@@ -931,10 +979,7 @@ static int qcom_ap_pwrseq_init(const struct device *dev)
 		    sizeof(struct pwr_msg), PWRSEQ_MSGQ_SIZE);
 
 	LOG_INF("Qualcomm AP power sequence driver ready (initial state: %s)",
-		qcom_data.ap_state == AP_POWER_STATE_S0 ?
-			"S0" :
-			(qcom_data.ap_state == AP_POWER_STATE_S3 ? "S3" :
-								   "G3"));
+		qcom_state_names[qcom_data.ap_state]);
 	return 0;
 }
 

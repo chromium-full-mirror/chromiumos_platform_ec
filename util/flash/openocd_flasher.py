@@ -60,10 +60,19 @@ class OpenOcdFlasher(BaseEcFlasher):
             raise ValueError("--ocd_chip_cfg is required for OpenOCD flashing")
         ocd_cmds = getattr(self.args, "ocd_cmds", None)
         if not ocd_cmds:
+            reset_action = (
+                "reset halt" if self._hold_reset_requested() else "reset run"
+            )
             ocd_cmds = (
                 "init; reset halt; "
                 "flash write_image erase {image} {offset}; "
-                "reset run; shutdown"
+                f"{reset_action}; shutdown"
+            )
+        elif self._hold_reset_requested() and "reset run" in ocd_cmds:
+            logger.warning(
+                "--hold_reset combined with custom --ocd_cmds containing "
+                "'reset run'; MCU may briefly boot before hardware reset is "
+                "asserted."
             )
 
         offset_val = getattr(self.args, "offset", None)

@@ -162,13 +162,17 @@ lis2dh_config_interrupt(const struct motion_sensor_t *s)
 /**
  * Load data from internal sensor FIFO.
  * @s: Motion sensor pointer
+ * @nsamples: Number of samples to read from FIFO
+ * @timestamp: Interrupt timestamp latched for the anchor sample
+ * @anchor_sample: 1-based sample index anchored to @timestamp
+ * @total_read_count: Running sample count across passes in lis2dh_irq_handler
  */
 static int lis2dh_load_fifo(struct motion_sensor_t *s, int nsamples,
-			    uint32_t timestamp)
+			    uint32_t timestamp, int anchor_sample,
+			    int *total_read_count)
 {
 	int ret, left, length, i;
 	uint8_t fifo[FIFO_READ_LEN];
-	int read_count = 0;
 	uint32_t ts;
 
 	/* Each sample are OUT_XYZ_SIZE bytes. */
@@ -209,21 +213,28 @@ static int lis2dh_load_fifo(struct motion_sensor_t *s, int nsamples,
 				vect.sensor_num = s - motion_sensors;
 
 				/*
-				 * TODO (b/522434347): The minimum number of
-				 * samples that will be read from the fifo is 2
-				 * because interrupts are triggering when fss >
-				 * fth. Because the motionsense fifo needs to
-				 * pair each sample with a unique timestamp,
-				 * generate a timestamp for the 1st sample from
-				 * the timestamp that was latched in the
-				 * interrupt handler for the 2nd sample.
+				 * With FTH = 1, watermark interrupts trigger
+				 * when fss > fth (2 samples). Because the
+				 * motionsense fifo needs to pair each sample
+				 * with a unique timestamp, step backward from
+				 * the latched interrupt timestamp for samples
+				 * before anchor_sample (the 2nd sample for
+				 * watermark interrupts) and forward for any
+				 * later samples that arrived before the fifo
+				 * was drained.
 				 */
-				read_count++;
-				ts = nsamples > 1 ?
-					     timestamp - s->collection_rate *
-								 (nsamples -
-								  read_count) :
-					     timestamp;
+				(*total_read_count)++;
+				if (*total_read_count < anchor_sample) {
+					ts = timestamp -
+					     (uint32_t)(anchor_sample -
+							*total_read_count) *
+						     s->collection_rate;
+				} else {
+					ts = timestamp +
+					     (uint32_t)(*total_read_count -
+							anchor_sample) *
+						     s->collection_rate;
+				}
 				motion_sense_fifo_stage_data(&vect, s, 3, ts);
 			} else {
 				motion_sense_push_raw_xyz(s);
@@ -271,6 +282,8 @@ static int lis2dh_irq_handler(struct motion_sensor_t *s, uint32_t *event)
 {
 	uint32_t interrupt_timestamp = last_interrupt_timestamp;
 	bool commit_needed = false;
+	int total_read_count = 0;
+	int anchor_sample = 0;
 	int nsamples;
 
 	if (!(*event & ACCEL_LIS2DH_INT_EVENT)) {
@@ -304,9 +317,13 @@ static int lis2dh_irq_handler(struct motion_sensor_t *s, uint32_t *event)
 		RETURN_ERROR(lis2dh_get_fifo_samples(s, &nsamples));
 
 		if (nsamples != 0) {
+			if (anchor_sample == 0) {
+				anchor_sample = (nsamples == 1) ? 1 : 2;
+			}
 			commit_needed = true;
-			RETURN_ERROR(lis2dh_load_fifo(s, nsamples,
-						      interrupt_timestamp));
+			RETURN_ERROR(lis2dh_load_fifo(
+				s, nsamples, interrupt_timestamp, anchor_sample,
+				&total_read_count));
 		}
 	} while (nsamples != 0);
 

@@ -66,8 +66,7 @@ ZTEST_USER(console_cmd_accelread, test_too_few_arguments)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelread");
 
-	zassert_equal(EC_ERROR_PARAM_COUNT, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelread, test_invalid_sensor_num)
@@ -75,16 +74,13 @@ ZTEST_USER(console_cmd_accelread, test_invalid_sensor_num)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelread f");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelread -1");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelread 100");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 static struct console_cmd_accelread_fixture *current_fixture;

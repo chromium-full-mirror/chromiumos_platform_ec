@@ -542,23 +542,21 @@ int tcpci_tcpc_drp_toggle(int port)
 {
 	int rv;
 	enum tcpc_cc_pull pull;
+	int role;
 
 	/*
-	 * Set auto drp toggle
-	 *
-	 *     Set RC.DRP=1b (DRP)
-	 *     Set RC.RpValue=00b (smallest Rp to save power)
-	 *     Set RC.CC1=(Rp) or (Rd)
-	 *     Set RC.CC2=(Rp) or (Rd)
-	 *
-	 * TCPCI r1 wants both lines to be set to Rd
-	 * TCPCI r2 wants both lines to be set to Rp
-	 *
-	 * Set the Rp Value to be the minimal to save power
+	 * TCPCI Rev 1.0 and Rev 2.0 v1.2, section 4.4.5.2 allow starting
+	 * autonomous DRP toggling (RC.DRP=1b, RC.RpValue=00b for minimum power)
+	 * with CC1/CC2 set to either Rp/Rp or Rd/Rd. Set the opposite of the
+	 * current CC1 pull so as to alternate CC termination when entering DRP
+	 * Autotoggle.
 	 */
-	pull = (tcpc_config[port].flags & TCPC_FLAGS_TCPCI_REV2_0) ?
-		       TYPEC_CC_RP :
-		       TYPEC_CC_RD;
+	if (tcpc_read(port, TCPC_REG_ROLE_CTRL, &role) == EC_SUCCESS &&
+	    TCPC_REG_ROLE_CTRL_CC1(role) == TYPEC_CC_RP) {
+		pull = TYPEC_CC_RD;
+	} else {
+		pull = TYPEC_CC_RP;
+	}
 
 	rv = tcpci_set_role_ctrl(port, TYPEC_DRP, TYPEC_RP_USB, pull);
 	if (rv)
@@ -1407,8 +1405,11 @@ void tcpci_tcpc_alert_with_value(int port, int alert_value)
 	 * transmission and asserts the Alert# pin.
 	 */
 	if (alert & TCPC_REG_ALERT_TX_SUCCESS &&
-	    alert & TCPC_REG_ALERT_TX_FAILED)
+	    alert & TCPC_REG_ALERT_TX_FAILED) {
 		CPRINTS("C%d Hard Reset sent", port);
+
+		tcpm_hard_reset_reinit(port);
+	}
 
 	if (tcpm_tcpc_has_frs_control(port) &&
 	    (alert_ext & TCPC_REG_ALERT_EXT_SNK_FRS))

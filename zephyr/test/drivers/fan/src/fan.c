@@ -8,10 +8,12 @@
 #include "gpio.h"
 #include "hooks.h"
 #include "include/power.h"
+#include "system.h"
 #include "test/drivers/test_state.h"
 #include "test/drivers/utils.h"
 #include "thermal.h"
 
+#include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
 #define GPIO_PG_PATH NAMED_GPIOS_GPIO_NODE(test)
@@ -566,4 +568,25 @@ ZTEST(fan_common, test_temp_ratio_to_rpm_hysteresis)
 	zassert_equal(temp_to_rpm(42), 3200);
 	zassert_equal(temp_to_rpm(37), 2500);
 	zassert_equal(temp_to_rpm(35), 0);
+}
+
+ZTEST(fan_common, test_fan_sleep_mask_multi_fan)
+{
+	fan_set_count(2);
+	fan_set_duty(0, 0);
+	fan_set_duty(1, 0);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_FAN, 0);
+
+	/*
+	 * Keep SLEEP_MASK_FAN set while another fan has non-zero duty, even if
+	 * its status is still FAN_STATUS_STOPPED.
+	 */
+	fan_set_duty(0, 50);
+	zassert_equal(fan_get_status(0), FAN_STATUS_STOPPED);
+	fan_set_duty(1, 0);
+	zassert_not_equal(atomic_get(&sleep_mask) & SLEEP_MASK_FAN, 0);
+
+	/* Clearing the remaining fan releases SLEEP_MASK_FAN immediately. */
+	fan_set_duty(0, 0);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_FAN, 0);
 }

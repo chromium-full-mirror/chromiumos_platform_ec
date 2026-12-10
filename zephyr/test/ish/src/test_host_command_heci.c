@@ -99,6 +99,17 @@ static int test_switch_get_data(uint8_t *data)
 }
 DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_SWITCH, test_switch_get_data);
 
+static int test_sensor_get_data(uint8_t *data)
+{
+	struct ec_response_motion_sense_fifo_info info = {
+		.count = 4,
+	};
+
+	memcpy(data, &info, sizeof(info));
+	return sizeof(info);
+}
+DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_SENSOR_FIFO, test_sensor_get_data);
+
 static uint8_t calc_ec_request_checksum(const uint8_t *buf, size_t len)
 {
 	uint8_t sum = 0;
@@ -303,32 +314,90 @@ ZTEST(host_command_heci, test_mkbp_awake_send_and_busy)
 	zassert_equal(EC_ERROR_BUSY, heci_send_mkbp_event(&ts));
 }
 
-ZTEST(host_command_heci, test_mkbp_s0ix_deferral)
+ZTEST(host_command_heci, test_mkbp_s0ix_wake_policy)
 {
 	/* Unhandled sleep event value (0) leaves chipset state ON. */
 	send_sleep_event(0);
 	zassert_equal(CHIPSET_STATE_ON, chipset_in_state(CHIPSET_STATE_ON));
 
+	if (!IS_ENABLED(CONFIG_PLATFORM_EC_MKBP_EVENT_WAKEUP_MASK)) {
+		/*
+		 * Legacy ISH boards without a wakeup mask defer all MKBP sends
+		 * in S0ix and deliver them once the AP resumes.
+		 */
+		send_sleep_event(HOST_SLEEP_EVENT_S0IX_SUSPEND);
+		zassert_equal(CHIPSET_STATE_SUSPEND,
+			      chipset_in_state(CHIPSET_STATE_SUSPEND));
+
+		mkbp_send_event(EC_MKBP_EVENT_SWITCH);
+		k_sleep(K_MSEC(2500));
+		zassert_equal(0, mkbp_tx_count);
+
+		send_sleep_event(HOST_SLEEP_EVENT_S0IX_RESUME);
+		k_sleep(K_MSEC(1200));
+		zassert_equal(1, mkbp_tx_count);
+		drain_next_mkbp_event_over_heci(EC_MKBP_EVENT_SWITCH,
+						TEST_SWITCH_VAL);
+		return;
+	}
+
 	/*
-	 * Enter S0ix via EC_CMD_HOST_SLEEP_EVENT. Raise an MKBP event and wait
-	 * across two 1-second deferred retries: chipset_in_state() must block
-	 * HECI doorbell sends throughout S0ix.
+	 * 1. Non-wake SENSOR_FIFO in S0ix: 0 HECI sends while sleeping, but
+	 * the event remains pending and can be read once the AP resumes.
 	 */
 	send_sleep_event(HOST_SLEEP_EVENT_S0IX_SUSPEND);
-	zassert_equal(CHIPSET_STATE_SUSPEND,
-		      chipset_in_state(CHIPSET_STATE_SUSPEND));
-
-	mkbp_send_event(EC_MKBP_EVENT_SWITCH);
+	mkbp_send_event(EC_MKBP_EVENT_SENSOR_FIFO);
 	k_sleep(K_MSEC(2500));
-	zassert_equal(0, mkbp_tx_count);
+	zassert_equal(0, mkbp_tx_count,
+		      "Expected 0 HECI sends for masked event, got %d",
+		      mkbp_tx_count);
+
+	send_sleep_event(HOST_SLEEP_EVENT_S0IX_RESUME);
+	drain_next_mkbp_event_over_heci(EC_MKBP_EVENT_SENSOR_FIFO, 0);
 
 	/*
-	 * Resume to S0: the 1-second deferred retry now delivers the pending
-	 * MKBP event over HECI and the host can drain its payload.
+	 * 2. Happy-path S0ix wake: wake-masked SWITCH immediately rings HECI
+	 * once, AP resumes and drains the event, and no retries follow.
+	 */
+	mkbp_event_clear_all();
+	mkbp_tx_count = 0;
+	send_sleep_event(HOST_SLEEP_EVENT_S0IX_SUSPEND);
+
+	mkbp_send_event(EC_MKBP_EVENT_SWITCH);
+	zassert_equal(1, mkbp_tx_count);
+
+	send_sleep_event(HOST_SLEEP_EVENT_S0IX_RESUME);
+	drain_next_mkbp_event_over_heci(EC_MKBP_EVENT_SWITCH, TEST_SWITCH_VAL);
+	k_sleep(K_SECONDS(2));
+	zassert_equal(1, mkbp_tx_count);
+
+	/*
+	 * 3. Unacknowledged S0ix wake: SWITCH retries 2 more times (3 total)
+	 * and then stops.
+	 */
+	mkbp_event_clear_all();
+	mkbp_tx_count = 0;
+	send_sleep_event(HOST_SLEEP_EVENT_S0IX_SUSPEND);
+
+	mkbp_send_event(EC_MKBP_EVENT_SWITCH);
+	k_sleep(K_MSEC(5500));
+	zassert_equal(3, mkbp_tx_count,
+		      "Expected 3 S0ix wake doorbell attempts, got %d",
+		      mkbp_tx_count);
+
+	/*
+	 * 4. Host wakeup disabled / credits exhausted in S0ix: returning
+	 * EC_SUCCESS still caps attempts at 3 instead of looping at 1 Hz.
 	 */
 	send_sleep_event(HOST_SLEEP_EVENT_S0IX_RESUME);
-	zassert_equal(CHIPSET_STATE_ON, chipset_in_state(CHIPSET_STATE_ON));
-	k_sleep(K_MSEC(1200));
-	zassert_equal(1, mkbp_tx_count);
-	drain_next_mkbp_event_over_heci(EC_MKBP_EVENT_SWITCH, TEST_SWITCH_VAL);
+	mkbp_event_clear_all();
+	send_sleep_event(HOST_SLEEP_EVENT_S0IX_SUSPEND);
+	mkbp_tx_count = 0;
+	heci_send_timeout_fake.custom_fake = custom_heci_send_timeout_fail;
+
+	mkbp_send_event(EC_MKBP_EVENT_SWITCH);
+	k_sleep(K_MSEC(5500));
+	zassert_equal(3, mkbp_tx_count,
+		      "Expected 3 bounded attempts on send failure, got %d",
+		      mkbp_tx_count);
 }

@@ -18,6 +18,7 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 
 /* Peripheral Charge Manager */
@@ -201,20 +202,20 @@ test_export_static const char *_text_state(enum pchg_state state)
 	return state_names[state];
 }
 
-static void pchg_print_status(const struct pchg *ctx)
+static void pchg_print_status(const struct shell *sh, const struct pchg *ctx)
 {
 	int port = PCHG_CTX_TO_PORT(ctx);
 	enum pchg_event event = PCHG_EVENT_NONE;
 
 	queue_peek_units(&ctx->events, &event, 0, 1);
-	ccprintf("P%d STATE_%s EVENT_%s SOC=%d%%\n", port,
-		 _text_state(ctx->state), _text_event(ctx->event),
-		 ctx->battery_percent);
-	ccprintf("mode=%s\n", _text_mode(ctx->mode));
-	ccprintf("error=0x%x dropped=%u fw_version=0x%x\n", ctx->error,
-		 ctx->dropped_event_count, ctx->fw_version);
-	ccprintf("bist_cmd=0x%02x next_event=%s\n", ctx->bist_cmd,
-		 _text_event(event));
+	shell_print(sh, "P%d STATE_%s EVENT_%s SOC=%d%%", port,
+		    _text_state(ctx->state), _text_event(ctx->event),
+		    ctx->battery_percent);
+	shell_print(sh, "mode=%s", _text_mode(ctx->mode));
+	shell_print(sh, "error=0x%x dropped=%u fw_version=0x%x", ctx->error,
+		    ctx->dropped_event_count, ctx->fw_version);
+	shell_print(sh, "bist_cmd=0x%02x next_event=%s", ctx->bist_cmd,
+		    _text_event(event));
 }
 
 int pchg_get_battery_percent(int port)
@@ -1159,23 +1160,20 @@ EC_HOST_CMD_HANDLER(EC_CMD_PCHG_UPDATE, hc_pchg_update, EC_VER_MASK(0),
 		    struct ec_response_pchg_update);
 #endif /* CONFIG_PLATFORM_EC_PERIPHERAL_CHARGER_UPDATE */
 
-static int cc_pchg(int argc, const char **argv)
+static int cc_pchg(const struct shell *sh, size_t argc, const char **argv)
 {
 	int port;
 	char *end;
 	struct pchg *ctx;
 
-	if (argc < 2 || 4 < argc)
-		return EC_ERROR_PARAM_COUNT;
-
 	port = strtoi(argv[1], &end, 0);
 	if (*end || port < 0 || port >= pchg_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	ctx = &pchgs[port];
 
 	if (argc == 2) {
-		pchg_print_status(ctx);
-		return EC_SUCCESS;
+		pchg_print_status(sh, ctx);
+		return 0;
 	}
 
 	if (!strcasecmp(argv[2], "reset")) {
@@ -1184,7 +1182,7 @@ static int cc_pchg(int argc, const char **argv)
 		else if (!strcasecmp(argv[3], "download"))
 			ctx->mode = PCHG_MODE_DOWNLOAD;
 		else
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 		gpio_disable_interrupt(ctx->cfg->irq_pin);
 		_clear_port(ctx);
 		ctx->cfg->drv->reset(ctx);
@@ -1194,16 +1192,17 @@ static int cc_pchg(int argc, const char **argv)
 	} else if (!strcasecmp(argv[2], "disable")) {
 		pchg_queue_event(ctx, PCHG_EVENT_DISABLE);
 	} else {
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 	}
 
 	task_wake(TASK_ID_PCHG);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(pchg, cc_pchg,
-			"\n\t<port>"
-			"\n\t<port> reset [download]"
-			"\n\t<port> enable"
-			"\n\t<port> disable",
-			"Control peripheral chargers");
+SHELL_CMD_ARG_REGISTER(pchg, NULL,
+		       SHELL_HELP("Control peripheral chargers",
+				  "\n\t<port>"
+				  "\n\t<port> reset [download]"
+				  "\n\t<port> enable"
+				  "\n\t<port> disable"),
+		       cc_pchg, 2, 2);

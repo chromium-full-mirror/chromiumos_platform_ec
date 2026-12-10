@@ -60,6 +60,7 @@ FAKE_VALUE_FUNC(int, charge_manager_get_active_charge_port);
 FAKE_VALUE_FUNC(enum ec_error_list, charger_discharge_on_ac, int);
 FAKE_VALUE_FUNC(int, chipset_in_state, int);
 FAKE_VOID_FUNC(usb_charger_task_set_event_sync, int, uint8_t);
+FAKE_VALUE_FUNC(uint8_t, board_get_usb_pd_port_count);
 
 FAKE_VALUE_FUNC(int, cbi_get_ssfc, uint32_t *);
 FAKE_VOID_FUNC(bmi3xx_interrupt, enum gpio_signal);
@@ -85,6 +86,9 @@ static void test_before(void *fixture)
 	RESET_FAKE(charge_manager_get_active_charge_port);
 	RESET_FAKE(charger_discharge_on_ac);
 	RESET_FAKE(chipset_in_state);
+	RESET_FAKE(usb_charger_task_set_event_sync);
+	RESET_FAKE(board_get_usb_pd_port_count);
+	board_get_usb_pd_port_count_fake.return_val = 2;
 
 	raa489000_is_acok_fake.custom_fake = raa489000_is_acok_absent;
 
@@ -414,7 +418,7 @@ ZTEST(epic, test_process_pd_alert)
 	const struct gpio_dt_spec *c1_int =
 		GPIO_DT_FROM_ALIAS(gpio_usb_c1_int_odl);
 
-	gpio_emul_input_set(c0_int->port, c0_int->pin, 0);
+	zassert_ok(gpio_emul_input_set(c0_int->port, c0_int->pin, 0));
 	board_process_pd_alert(0);
 	/* We ran BC1.2 processing inline */
 	zassert_equal(usb_charger_task_set_event_sync_fake.call_count, 1);
@@ -427,10 +431,25 @@ ZTEST(epic, test_process_pd_alert)
 	 */
 
 	/* Port 1 also works */
-	gpio_emul_input_set(c1_int->port, c1_int->pin, 0);
+	zassert_ok(gpio_pin_configure_dt(c1_int, GPIO_INPUT_PULL_UP));
+	zassert_ok(gpio_emul_input_set(c1_int->port, c1_int->pin, 0));
 	board_process_pd_alert(1);
 	zassert_equal(usb_charger_task_set_event_sync_fake.call_count, 2);
 	zassert_equal(usb_charger_task_set_event_sync_fake.arg0_val, 1);
+	zassert_equal(usb_charger_task_set_event_sync_fake.arg1_val,
+		      USB_CHG_EVENT_BC12);
+
+	/* Absent port 1 is ignored even when gpio_sb_1 is output-only */
+	board_get_usb_pd_port_count_fake.return_val = 1;
+	zassert_ok(gpio_pin_configure_dt(c1_int, GPIO_OUTPUT_INACTIVE));
+	zassert_equal(gpio_pin_get_dt(c1_int), 0);
+	board_process_pd_alert(1);
+	zassert_equal(usb_charger_task_set_event_sync_fake.call_count, 2);
+
+	/* Port 0 still runs on a 1-port SKU */
+	board_process_pd_alert(0);
+	zassert_equal(usb_charger_task_set_event_sync_fake.call_count, 3);
+	zassert_equal(usb_charger_task_set_event_sync_fake.arg0_val, 0);
 	zassert_equal(usb_charger_task_set_event_sync_fake.arg1_val,
 		      USB_CHG_EVENT_BC12);
 }

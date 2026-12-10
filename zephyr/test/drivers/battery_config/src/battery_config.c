@@ -76,7 +76,7 @@ static void cbi_set_batt_conf(const struct board_batt_params *conf,
 {
 	uint8_t buf[BATT_CONF_MAX_SIZE];
 	struct batt_conf_header *head = (void *)buf;
-	void *p = buf;
+	uint8_t *p = buf;
 	uint8_t size;
 
 	head->struct_version = EC_BATTERY_CONFIG_STRUCT_VERSION;

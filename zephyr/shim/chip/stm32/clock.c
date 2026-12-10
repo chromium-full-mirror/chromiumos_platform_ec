@@ -16,10 +16,39 @@
 #include <stm32_ll_rcc.h>
 #include <stm32_ll_utils.h>
 
+#define PLL_DIV_M DT_PROP(DT_NODELABEL(pll), div_m)
+#define PLL_MUL_N DT_PROP(DT_NODELABEL(pll), mul_n)
+#define PLL_DIV_P DT_PROP(DT_NODELABEL(pll), div_p)
+
 #define HSI_FREQ ((1ULL * STM32_HSI_FREQ) / (STM32_HSI_DIVISOR))
-#define PLL_FREQ                                   \
-	(((HSI_FREQ) * (STM32_PLL_N_MULTIPLIER)) / \
-	 ((STM32_PLL_M_DIVISOR) * (STM32_PLL_P_DIVISOR)))
+
+#define REF_CK_FREQ ((HSI_FREQ) / (PLL_DIV_M))
+#define VCO_CK_FREQ ((REF_CK_FREQ) * (PLL_MUL_N))
+#define PLL_FREQ ((VCO_CK_FREQ) / (PLL_DIV_P))
+
+#define VCOH_MIN_FREQ \
+	DT_PROP_BY_IDX(STM32_CLOCK_CONTROL_NODE, st_vcoh_frequency_range, 0)
+#define VCOH_MAX_FREQ \
+	DT_PROP_BY_IDX(STM32_CLOCK_CONTROL_NODE, st_vcoh_frequency_range, 1)
+
+BUILD_ASSERT(DT_NODE_HAS_PROP(DT_NODELABEL(pll), div_p),
+	     "PLL's div_p must be defined: pll1_p_ck powers SYSCLK");
+
+BUILD_ASSERT(DT_SAME_NODE(DT_CLOCKS_CTLR(DT_NODELABEL(pll)),
+			  DT_NODELABEL(clk_hsi)),
+	     "Only HSI is supported as PLL1 clock source");
+
+BUILD_ASSERT(
+	!DT_NODE_HAS_PROP(DT_NODELABEL(pll), fracn),
+	"Fractional mode requires different VCO CK calculation and is unsupported!");
+
+BUILD_ASSERT(
+	IN_RANGE(REF_CK_FREQ, MHZ(8), MHZ(16)),
+	"Input reference clock must fall in 8-16 MHz range to fit wide-range VCO, VCOH");
+
+BUILD_ASSERT(
+	IN_RANGE(VCO_CK_FREQ, VCOH_MIN_FREQ, VCOH_MAX_FREQ),
+	"VCO CK must fall in the VCOH range configured by the rcc node in dts");
 
 #define RCC_AHB_DIV_(v) LL_RCC_AHB_DIV_##v
 #define RCC_AHB_PRESCALER(v) RCC_AHB_DIV_(v)
@@ -27,6 +56,81 @@
 #define PLL_RCC_AHB_DIV_2 2
 
 static K_SEM_DEFINE(fast_cpu_lock, 1, 1);
+
+static void disable_unused_pll_outputs(void)
+{
+	/*
+	 * RM0433 Rev. 8, Sec 8.5.5, Note:
+	 * "To insure an optimal behavior of the PLL when one of the
+	 * post-divider (DIVP, DIVQ or DIVR) is not used, the application shall
+	 * set the enable bit (DIVyEN) as well as the corresponding post-divider
+	 * bits (DIVP, DIVQ or DIVR) to ‘0’. If the above rules are not
+	 * respected, the PLL output frequency is not guaranteed."
+	 */
+	LL_RCC_PLL1Q_Disable();
+	LL_RCC_PLL1_SetQ(1);
+	LL_RCC_PLL1R_Disable();
+	LL_RCC_PLL1_SetR(1);
+
+	LL_RCC_PLL2P_Disable();
+	LL_RCC_PLL2Q_Disable();
+	LL_RCC_PLL2R_Disable();
+
+	LL_RCC_PLL3P_Disable();
+	LL_RCC_PLL3Q_Disable();
+	LL_RCC_PLL3R_Disable();
+}
+
+static void configure_pll1(void)
+{
+	LL_RCC_PLL1_SetM(PLL_DIV_M);
+
+	LL_RCC_PLL1_SetVCOInputRange(LL_RCC_PLLINPUTRANGE_8_16);
+	LL_RCC_PLL1_SetVCOOutputRange(LL_RCC_PLLVCORANGE_WIDE);
+
+	LL_RCC_PLL1_SetN(PLL_MUL_N);
+
+	LL_RCC_PLL1_SetP(PLL_DIV_P);
+	LL_RCC_PLL1P_Enable();
+}
+
+static void pll_enable(void)
+{
+	/* Ensure the PLL is disabled before writing its registers */
+	LL_RCC_PLL1_Disable();
+	while (LL_RCC_PLL1_IsReady() != 0U) {
+	}
+
+	/*
+	 * RM0433 Rev. 8, Sec 8.7.12:
+	 * Reset value of RCC_PLLCFGR is 0x01FF0000, which makes all PLL outputs
+	 * enabled by default.
+	 *
+	 * When no PLLs are enabled in dts, the upstream clock control driver
+	 * handles that reset value by setting the PLL source to none, gating
+	 * the input clock to the PLLs. However, since the PLL source is set to
+	 * HSI below, all unused PLL outputs need to be disabled manually to
+	 * prevent them from wasting power.
+	 */
+	disable_unused_pll_outputs();
+
+	/*
+	 * RM0433 Rev. 8, Sec. 8.5.7:
+	 * "The content of the RCC registers is not altered except for PLL1ON,
+	 * PLL2ON, PLL3ON, HSEON and HSI48ON which are set to ‘0’."
+	 *
+	 * It _should_ be enough to configure the registers below once but since
+	 * the clock control driver initializes on every wake-up, set them
+	 * unconditionally to remove any implicit dependencies on the upstream
+	 * implementation of that init function.
+	 */
+	LL_RCC_PLL_SetSource(LL_RCC_PLLSOURCE_HSI);
+	configure_pll1();
+
+	LL_RCC_PLL1_Enable();
+	while (LL_RCC_PLL1_IsReady() != 1U) {
+	}
+}
 
 test_mockable void clock_enable_module(enum module_id module, int enable)
 {
@@ -68,12 +172,9 @@ test_mockable void clock_enable_module(enum module_id module, int enable)
 		}
 
 		/*
-		 * PLL1 is configured by the clock control driver using its
-		 * dts properties, including no-auto-enable. Just enable it.
+		 * Configure and enable PLL1.
 		 */
-		LL_RCC_PLL1_Enable();
-		while (LL_RCC_PLL1_IsReady() != 1U) {
-		}
+		pll_enable();
 
 		/* Set HPRE to 2 so that the AHB frequency is 200 MHz, the
 		 * maximum allowed frequency according to STM32H7 Reference

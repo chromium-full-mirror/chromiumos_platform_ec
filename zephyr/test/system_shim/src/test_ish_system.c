@@ -88,12 +88,15 @@ ZTEST(system, test_save_read_chip_reset_flags)
 
 ZTEST(system, test_set_get_scratchpad)
 {
+	const struct shell *sh = get_ec_shell();
 	uint32_t set_value = 0x1234;
 	uint32_t read_value;
 
 	zassert_equal(EC_ERROR_UNIMPLEMENTED, system_set_scratchpad(set_value));
 	zassert_equal(EC_ERROR_UNIMPLEMENTED,
 		      system_get_scratchpad(&read_value));
+	zassert_equal(-EIO, shell_execute_cmd(sh, "scratchpad 0x1234"));
+	zassert_equal(-EIO, shell_execute_cmd(sh, "scratchpad"));
 }
 
 ZTEST(system, test_ish_system_get_chip_values)

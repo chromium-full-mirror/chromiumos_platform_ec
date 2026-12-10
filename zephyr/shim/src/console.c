@@ -129,6 +129,13 @@ static void shell_uninit_callback(const struct shell *shell, int res)
 		 */
 		uart_irq_tx_disable(uart_shell_dev);
 
+		/* Drain any remaining bytes in the HW TX FIFO (e.g. from
+		 * printk) */
+		uart_tx_flush();
+
+		/* Clear all pending input before enabling RX interrupts */
+		uart_clear_input();
+
 		/* Enable RX interrupts */
 		uart_irq_rx_enable(uart_shell_dev);
 #endif
@@ -168,14 +175,19 @@ int uart_shell_stop(void)
 	 * be sent to the uart via zephyr_fprintf after this point.
 	 */
 	shell_stopped = true;
-	/* Clear all pending input */
-	uart_clear_input();
 
-#if defined(CONFIG_UART_INTERRUPT_DRIVEN)
-	/* Disable RX and TX interrupts */
-	uart_irq_rx_disable(uart_shell_dev);
-	uart_irq_tx_disable(uart_shell_dev);
-#endif
+	/*
+	 * Stop the shell before teardown so shell_thread does not process
+	 * queued RX commands while flushing TX or waiting for shell_uninit().
+	 */
+	if (shell_stop(shell_zephyr) == 0) {
+		/*
+		 * Drain the shell's TX ring buffer before shell_uninit()
+		 * disables TX IRQs. Only flush when the shell was already
+		 * running (shell_stop() returns 0 if the shell was active).
+		 */
+		uart_tx_flush();
+	}
 
 	/* Initialize the uninit signal */
 	k_poll_signal_init(&shell_uninit_signal);
@@ -244,82 +256,6 @@ void uart_shell_start(void)
 	k_poll(&event, 1, K_FOREVER);
 	shell_stopped = false;
 }
-
-#ifdef CONFIG_SHELL_HELP
-static void print_console_help(const char *name,
-			       const struct zephyr_console_command *command)
-{
-	if (command->help) {
-		shell_print(shell_zephyr, "%s", command->help);
-	}
-	if (command->argdesc) {
-		shell_print(shell_zephyr, "Usage: %s %s", name,
-			    command->argdesc);
-	}
-}
-#endif
-
-int zshim_run_ec_console_command(const struct zephyr_console_command *command,
-				 size_t argc, const char **argv)
-{
-	int ret;
-
-	/*
-	 * The Zephyr shell only displays the help string and not
-	 * the argument descriptor when passing "-h" or "--help".  Mimic the
-	 * cros-ec behavior by displaying both the user types "<command> help",
-	 */
-#ifdef CONFIG_SHELL_HELP
-	for (int i = 1; i < argc; i++) {
-		if (!command->help && !command->argdesc)
-			break;
-		if (!strcmp(argv[i], "help")) {
-			print_console_help(argv[0], command);
-			return 0;
-		}
-	}
-#endif
-
-	ret = command->handler(argc, argv);
-	if (ret == EC_SUCCESS)
-		return ret;
-
-	/* Print common parameter error conditions and help on error */
-	if (ret >= EC_ERROR_PARAM1 && ret < EC_ERROR_PARAM_COUNT) {
-		shell_print(shell_zephyr, "Parameter %d invalid",
-			    ret - EC_ERROR_PARAM1 + 1);
-	} else if (ret == EC_ERROR_PARAM_COUNT) {
-		shell_print(shell_zephyr, "Wrong number of parameters");
-	} else {
-		shell_print(shell_zephyr, "Command returned error: %d", ret);
-	}
-
-#ifdef CONFIG_SHELL_HELP
-	print_console_help(argv[0], command);
-#endif
-	return ret;
-}
-
-BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(ec_console) <= 1,
-	     "at most one ec-console compatible node may be present");
-
-#define EC_CONSOLE_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(ec_console)
-#if DT_NODE_EXISTS(EC_CONSOLE_NODE)
-
-static const char *const disabled_channels[] =
-	DT_PROP(EC_CONSOLE_NODE, disabled);
-static const size_t disabled_channel_count =
-	DT_PROP_LEN(EC_CONSOLE_NODE, disabled);
-static int init_ec_console(void)
-{
-	for (size_t i = 0; i < disabled_channel_count; i++)
-		console_channel_disable(disabled_channels[i]);
-
-	return 0;
-}
-SYS_INIT(init_ec_console, PRE_KERNEL_1,
-	 CONFIG_PLATFORM_EC_CONSOLE_INIT_PRIORITY);
-#endif /* DT_NODE_EXISTS(EC_CONSOLE_NODE) */
 
 #if defined(CONFIG_LOG_MODE_MINIMAL) && \
 	!defined(CONFIG_PIGWEED_LOG_TOKENIZED_LIB)
@@ -440,11 +376,8 @@ void uart_flush_output(void)
 void uart_tx_flush(void)
 {
 #if defined(CONFIG_UART_INTERRUPT_DRIVEN)
-	while (!uart_irq_tx_complete(uart_shell_dev)) {
-		if (k_can_yield()) {
-			k_msleep(1);
-		}
-	}
+	while (!uart_irq_tx_complete(uart_shell_dev))
+		;
 #endif
 }
 

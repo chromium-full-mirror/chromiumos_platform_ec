@@ -330,16 +330,14 @@ struct pdc_data_t {
 	struct k_event pdc_event;
 	/* Events to be processed */
 	uint32_t events;
-	/* Deferred handler to trigger event to check if data is ready */
-	struct k_work_delayable data_ready;
+	/* Timer to trigger event to check if data is ready */
+	struct k_timer data_ready;
 	/* Deferred handler to trigger event when new contract has been stable
 	 * long enough that PDC should accept SRDY.
 	 */
 	struct k_work_delayable new_power_contract;
-	/* Deferred handler to trigger internal event. Used by
-	 * set_state_delayed_post.
-	 * */
-	struct k_work_delayable delayed_post;
+	/* Timer to trigger internal event after a delay */
+	struct k_timer delayed_post;
 	/* Set when aNEG may be used. */
 	atomic_t set_rdo_possible;
 	/* Set when SRDY may be used. */
@@ -438,6 +436,8 @@ static enum state_t get_state(struct pdc_data_t *data)
 
 static void set_state(struct pdc_data_t *data, const enum state_t next_state)
 {
+	k_timer_stop(&data->delayed_post);
+
 	/* Make sure the run functions are executed for these states
 	 * on transitions.
 	 */
@@ -460,8 +460,9 @@ static void set_state_delayed_post(struct pdc_data_t *data,
 				   const enum state_t next_state,
 				   const int delay_ms)
 {
+	k_timer_stop(&data->delayed_post);
 	smf_set_state(SMF_CTX(data), &states[next_state]);
-	k_work_reschedule(&data->delayed_post, K_MSEC(delay_ms));
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
 }
 
 /* Run the current state again after a given delay.
@@ -469,14 +470,13 @@ static void set_state_delayed_post(struct pdc_data_t *data,
 static void rerun_state_delayed_post(struct pdc_data_t *data,
 				     const int delay_ms)
 {
-	k_work_reschedule(&data->delayed_post, K_MSEC(delay_ms));
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
 }
 
-static void tps_delayed_post(struct k_work *work)
+static void tps_delayed_post(struct k_timer *timer)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, delayed_post);
+		CONTAINER_OF(timer, struct pdc_data_t, delayed_post);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -1842,6 +1842,24 @@ static int cmd_get_ic_status_sync_internal(const struct pdc_config_t *cfg,
 	/* TI FW main version */
 	info->fw_version = version.version;
 
+	switch (PDC_FWVER_GET_SERIES(info->fw_version)) {
+	case 0x00:
+	case 0xF2:
+		info->fw_series = PDC_FW_SERIES_TI_PROD;
+		break;
+	case 0xC0:
+	case 0xC2:
+		info->fw_series = PDC_FW_SERIES_TI_RC;
+		break;
+	case 0xE0:
+	case 0xE2:
+		info->fw_series = PDC_FW_SERIES_TI_ENG;
+		break;
+	default:
+		info->fw_series = PDC_FW_SERIES_INVALID;
+		break;
+	}
+
 	/* TI VID (little-endian) */
 	info->vid = *(uint16_t *)tx_identity.vendor_id;
 
@@ -2525,11 +2543,17 @@ static void st_task_wait_entry(void *o)
 	print_current_state(data);
 }
 
-static void tps_check_data_ready(struct k_work *work)
+static void st_task_wait_exit(void *o)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct pdc_data_t *data = (struct pdc_data_t *)o;
+
+	k_timer_stop(&data->data_ready);
+}
+
+static void tps_check_data_ready(struct k_timer *timer)
+{
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, data_ready);
+		CONTAINER_OF(timer, struct pdc_data_t, data_ready);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -2562,8 +2586,8 @@ static enum smf_state_result st_task_wait_run(void *o)
 		LOG_INF("TI%d: Data not ready, check again in %d ms (0x%08x)",
 			cfg->connector_number, PDC_TI_DATA_READY_TIME_MS,
 			cmd.command);
-		k_work_reschedule(&data->data_ready,
-				  K_MSEC(PDC_TI_DATA_READY_TIME_MS));
+		k_timer_start(&data->data_ready,
+			      K_MSEC(PDC_TI_DATA_READY_TIME_MS), K_NO_WAIT);
 		return SMF_EVENT_HANDLED;
 	}
 
@@ -2751,7 +2775,7 @@ static const struct smf_state states[] = {
 					       st_error_recovery_run, NULL,
 					       NULL, NULL),
 	[ST_TASK_WAIT] = SMF_CREATE_STATE(st_task_wait_entry, st_task_wait_run,
-					  NULL, NULL, NULL),
+					  st_task_wait_exit, NULL, NULL),
 	[ST_SUSPENDED] = SMF_CREATE_STATE(st_suspended_entry, st_suspended_run,
 					  NULL, NULL, NULL),
 	[ST_DISABLE] = SMF_CREATE_STATE(st_disable_entry, st_disable_run, NULL,
@@ -3564,10 +3588,10 @@ static int pdc_init(const struct device *dev)
 
 	k_event_init(&data->pdc_event);
 	k_mutex_init(&data->mtx);
-	k_work_init_delayable(&data->data_ready, tps_check_data_ready);
+	k_timer_init(&data->data_ready, tps_check_data_ready, NULL);
 	k_work_init_delayable(&data->new_power_contract,
 			      tps_notify_new_power_contract);
-	k_work_init_delayable(&data->delayed_post, tps_delayed_post);
+	k_timer_init(&data->delayed_post, tps_delayed_post, NULL);
 
 	data->cmd = CMD_NONE;
 	data->init_done = false;
@@ -3655,6 +3679,22 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 	while (1) {
 		smf_run_state(SMF_CTX(data));
 
+		/* We only handle IRQs on idle. */
+		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
+			if (check_comms_suspended()) {
+				k_timer_stop(&data->delayed_post);
+				irq_pending_for_idle = false;
+			} else if (handle_irqs(data) < 0) {
+				k_timer_start(
+					&data->delayed_post,
+					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY),
+					K_NO_WAIT);
+			} else {
+				k_timer_stop(&data->delayed_post);
+				irq_pending_for_idle = false;
+			}
+		}
+
 		/* Wait for event to handle */
 		data->events = k_event_wait(&data->pdc_event,
 					    PDC_ALL_THREAD_WAKE_EVENTS, false,
@@ -3669,17 +3709,6 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 
 			if (!check_comms_suspended()) {
 				irq_pending_for_idle = true;
-			}
-		}
-
-		/* We only handle IRQs on idle. */
-		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
-			if (handle_irqs(data) < 0) {
-				k_work_reschedule(
-					&data->delayed_post,
-					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY));
-			} else {
-				irq_pending_for_idle = false;
 			}
 		}
 	}

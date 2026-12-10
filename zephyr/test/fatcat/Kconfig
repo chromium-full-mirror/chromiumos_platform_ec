@@ -17,12 +17,18 @@ choice TEST_PROJECT_TYPE
 		help
 		  Enable ruby-specific tests.
 
+	config TEST_PROJECT_MOONSTONE
+		bool "Enable moonstone-specific tests"
+		help
+		  Enable tests for moonstone variant.
+
 endchoice # TEST_PROJECT_TYPE
 
 config TEST_PROJECT_NAME
 	string "Board name"
 	default "lapis" if TEST_PROJECT_LAPIS
 	default "ruby" if TEST_PROJECT_RUBY
+	default "moonstone" if TEST_PROJECT_MOONSTONE
 
 config TEST_PROJECT_BATTERY
 	bool "Run the tests intended for battery.c"
@@ -30,6 +36,12 @@ config TEST_PROJECT_BATTERY
 	help
 	  Include project specific battery.c into the binary and test
 	  their functions.
+
+config TEST_PROJECT_TOUCH_PANEL
+	bool "Run the tests intended for touch_panel.c"
+	help
+	  Include project specific touch_panel.c into the binary and test
+	  its functions.
 
 module = FATCAT
 module-str = Fatcat board-specific code

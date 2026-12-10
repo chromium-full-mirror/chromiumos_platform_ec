@@ -97,10 +97,9 @@ configdefault DEVICE_API_ASSERT
 configdefault ASSERT
 	default y
 
-# Temporarily use deprecated ASSERT_NO_COND_INFO to default the unnamed DEFAULT
-# zassert choice to TERSE on non-test builds until upstream names the choice.
-configdefault ASSERT_NO_COND_INFO
-	default y if !TEST
+choice ASSERT_MODULE_DEFAULT_LEVEL_CHOICE
+	default ASSERT_MODULE_DEFAULT_LEVEL_NORMAL if !TEST
+endchoice
 
 config EC_HOST_CMD
 	default n if ARCH_POSIX
@@ -108,6 +107,9 @@ config EC_HOST_CMD
 	select EC_HOST_CMD_DEDICATED_THREAD if ZTEST
 
 config TACH_RTS5912_ASYNC_FETCH
+	default y
+
+config TACH_RTS5912_DISCARD_SAMPLES
 	default y
 
 orsource "Kconfig.defaults-$(ARCH)"

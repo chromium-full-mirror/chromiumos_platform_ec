@@ -39,10 +39,6 @@
 	named-gpios {
 		compatible = "named-gpios";
 
-		gpio_ap_ec_sysrst_l: ap_ec_sysrst_l {
-			gpios = <&gpioh 3 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-			enum-name = "GPIO_AP_RST_L";
-		};
 		gpio_ccd_mode_l: ccd_mode_l {
 			gpios = <&gpioc 4 (GPIO_INPUT)>;
 			enum-name = "GPIO_CCD_MODE_ODL";
@@ -68,24 +64,8 @@
 		gpio_ec_l18b_pwr_detect: ec_l18b_pwr_detect {
 			gpios = <&gpiof 0 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
 		};
-		gpio_ec_pmf1010h_en_r: gpio_ec_en_vph_pwr_1a: ec_pmf1010h_en_r {
-			gpios = <&gpiob 6 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
-			enum-name = "GPIO_EC_PMIC_EN_ODL";
-		};
 		gpio_ec_pmic_fault_l: ec_pmic_fault_l {
 			gpios = <&gpioj 3 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-		};
-		gpio_ec_pmic_kpd_pwr: ec_pmic_kpd_pwr {
-			gpios = <&gpioj 0 (GPIO_OUTPUT | GPIO_ACTIVE_LOW | GPIO_OUTPUT_INIT_LOW)>;
-			enum-name = "GPIO_PMIC_KPD_PWR";
-		};
-		gpio_ec_pmic_resin: ec_pmic_resin {
-			gpios = <&gpioj 1 (GPIO_OUTPUT | GPIO_ACTIVE_LOW | GPIO_OUTPUT_INIT_LOW)>;
-			enum-name = "GPIO_PMIC_RESIN";
-		};
-		gpio_ec_s1b_pwr_detect: ec_s1b_pwr_detect {
-			gpios = <&gpiof 2 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-			enum-name = "GPIO_POWER_GOOD";
 		};
 		gpio_ec_wp_od: ec_wp_od {
 			gpios = <&gpiob 5 (GPIO_INPUT)>;
@@ -99,9 +79,6 @@
 		gpio_en_pp5000_z1: en_pp5000_z1 {
 			gpios = <&gpiog 3 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
 			enum-name = "GPIO_EN_PP5000_A";
-		};
-		gpio_en_slp_z: en_slp_z {
-			gpios = <&gpiod 4 (GPIO_OUTPUT | GPIO_ACTIVE_HIGH | GPIO_OUTPUT_INIT_LOW)>;
 		};
 		gpio_gsc_acok_od: gsc_acok_od {
 			gpios = <&gpioc 0 (GPIO_INPUT)>;
@@ -128,10 +105,6 @@
 		gpio_sm_ps_hold: sm_ps_hold {
 			gpios = <&gpioh 4 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
 			enum-name = "GPIO_PS_HOLD";
-		};
-		gpio_sys_in_suspend: sys_in_suspend {
-			gpios = <&gpiof 1 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
-			enum-name = "GPIO_AP_SUSPEND";
 		};
 		gpio_sys_rst_odl: sys_rst_odl {
 			gpios = <&gpioj 5 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;

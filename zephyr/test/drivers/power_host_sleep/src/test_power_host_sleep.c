@@ -459,6 +459,11 @@ ZTEST(power_host_sleep, test_sleep_signal_transitions)
 		   "Failed to get sleep transitions counter");
 	zassert_equal(args.response_size, sizeof(rsp));
 	zassert_equal(prev_sst_cnt + 1, rsp.sleep_signal_transitions);
+
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_EMULATED_SYSRQ)) {
+		zassert_ok(shell_execute_cmd(get_ec_shell(), "sysrq"));
+		zassert_ok(shell_execute_cmd(get_ec_shell(), "sysrq a"));
+	}
 }
 
 ZTEST_SUITE(power_host_sleep, drivers_predicate_post_main, NULL,

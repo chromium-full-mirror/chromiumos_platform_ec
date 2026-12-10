@@ -8,6 +8,7 @@
 #include "emul/emul_common_i2c.h"
 #include "emul/emul_tcs3400.h"
 #include "i2c.h"
+#include "math_util.h"
 #include "motion_sense.h"
 #include "motion_sense_fifo.h"
 #include "test/drivers/test_state.h"
@@ -279,6 +280,97 @@ static void check_fifo_f(struct motion_sensor_t *ms,
 #define check_fifo(ms, ms_rgb, exp_v, eps) \
 	check_fifo_f(ms, ms_rgb, exp_v, eps, __LINE__)
 
+static void read_tcs_fifo(struct motion_sensor_t *ms,
+			  struct motion_sensor_t *ms_rgb, uint16_t clr_data[3],
+			  uint16_t rgb_data[3], int *clr_count, int *rgb_count)
+{
+	struct ec_response_motion_sensor_data vector;
+	uint16_t size;
+
+	*clr_count = 0;
+	*rgb_count = 0;
+
+	while (motion_sense_fifo_read(sizeof(vector), 1, &vector, &size)) {
+		if (vector.flags == MOTIONSENSE_SENSOR_FLAG_TIMESTAMP) {
+			continue;
+		}
+
+		if (ms - motion_sensors == vector.sensor_num) {
+			(*clr_count)++;
+			for (size_t i = 0; i < ARRAY_SIZE(vector.udata); i++) {
+				clr_data[i] = vector.udata[i];
+			}
+		} else if (ms_rgb - motion_sensors == vector.sensor_num) {
+			(*rgb_count)++;
+			for (size_t i = 0; i < ARRAY_SIZE(vector.udata); i++) {
+				rgb_data[i] = vector.udata[i];
+			}
+		}
+	}
+}
+
+static void check_fifo_clear_only_f(struct motion_sensor_t *ms,
+				    struct motion_sensor_t *ms_rgb,
+				    uint16_t exp_lux, int line)
+{
+	uint16_t clr_data[3] = { 0 };
+	uint16_t rgb_data[3] = { 0 };
+	int clr_count;
+	int rgb_count;
+
+	read_tcs_fifo(ms, ms_rgb, clr_data, rgb_data, &clr_count, &rgb_count);
+
+	zassert_equal(1, clr_count, "Expected 1 clear frame, got %d; line: %d",
+		      clr_count, line);
+	zassert_equal(exp_lux, clr_data[X], "Expected lux %u, got %u; line: %d",
+		      exp_lux, clr_data[X], line);
+	zassert_equal(0, clr_data[Y], "Expected clear Y 0, got %u; line: %d",
+		      clr_data[Y], line);
+	zassert_equal(0, clr_data[Z], "Expected clear Z 0, got %u; line: %d",
+		      clr_data[Z], line);
+	zassert_equal(0, rgb_count, "Expected 0 rgb frames, got %d; line: %d",
+		      rgb_count, line);
+}
+#define check_fifo_clear_only(ms, ms_rgb, exp_lux) \
+	check_fifo_clear_only_f(ms, ms_rgb, exp_lux, __LINE__)
+
+static void check_fifo_single_sample_f(struct motion_sensor_t *ms,
+				       struct motion_sensor_t *ms_rgb,
+				       uint16_t exp_lux,
+				       const uint16_t exp_xyz[3], int line)
+{
+	uint16_t clr_data[3] = { 0 };
+	uint16_t rgb_data[3] = { 0 };
+	int clr_count;
+	int rgb_count;
+
+	read_tcs_fifo(ms, ms_rgb, clr_data, rgb_data, &clr_count, &rgb_count);
+
+	zassert_equal(1, clr_count, "Expected 1 clear frame, got %d; line: %d",
+		      clr_count, line);
+	zassert_within(exp_lux, clr_data[X], 1,
+		       "Expected lux %u, got %u; line: %d", exp_lux,
+		       clr_data[X], line);
+	zassert_equal(0, clr_data[Y], "Expected clear Y 0, got %u; line: %d",
+		      clr_data[Y], line);
+	zassert_equal(0, clr_data[Z], "Expected clear Z 0, got %u; line: %d",
+		      clr_data[Z], line);
+
+	zassert_equal(1, rgb_count, "Expected 1 rgb frame, got %d; line: %d",
+		      rgb_count, line);
+	zassert_equal(exp_xyz[X], rgb_data[X],
+		      "Expected RGB X %u, got %u; line: %d", exp_xyz[X],
+		      rgb_data[X], line);
+	zassert_within(exp_xyz[Y], rgb_data[Y], 1,
+		       "Expected RGB Y %u, got %u; line: %d", exp_xyz[Y],
+		       rgb_data[Y], line);
+	zassert_equal(exp_xyz[Z], rgb_data[Z],
+		      "Expected RGB Z %u, got %u; line: %d", exp_xyz[Z],
+		      rgb_data[Z], line);
+}
+#define check_fifo_single_sample(ms, ms_rgb, exp_lux, exp_xyz) \
+	check_fifo_single_sample_f(ms, ms_rgb, exp_lux, exp_xyz, __LINE__)
+
 /** Test calibration mode reading of light sensor values */
 ZTEST_USER(tcs3400, test_tcs_read_calibration)
 {
@@ -452,10 +544,218 @@ ZTEST_USER(tcs3400, test_tcs_read_xyz)
 			      NULL);
 	}
 	/*
-	 * If saturation value is exceeded on any rgb sensor, than data
-	 * shouldn't be committed to FIFO.
+	 * Once at minimum sensitivity with a saturated clear channel, a single
+	 * UINT16_MAX lux frame should be committed while saturated RGB frames
+	 * remain suppressed.
 	 */
+	check_fifo_clear_only(ms, ms_rgb, UINT16_MAX);
+}
+
+static void verify_single_sample_f(struct motion_sensor_t *ms,
+				   struct motion_sensor_t *ms_rgb,
+				   const struct emul *emul, int c, int r, int g,
+				   int b, uint16_t exp_lux,
+				   const uint16_t exp_xyz[3], int line)
+{
+	struct tcs3400_rgb_drv_data_t *rgb_drv_data =
+		TCS3400_RGB_DRV_DATA(ms_rgb);
+	uint32_t event = TCS_INT_EVENT;
+	intv3_t v;
+
+	const int norm_to_emul =
+		TCS_EMUL_MAX_GAIN / (1 << (2 * TCS_CALIBRATION_AGAIN));
+
+	rgb_drv_data->saturation.again = TCS_MIN_AGAIN;
+	rgb_drv_data->saturation.atime = TCS_MIN_ATIME;
+	zassert_equal(EC_RES_IN_PROGRESS, ms->drv->read(ms, v));
+
+	motion_sense_fifo_reset();
+	ms->raw_xyz[X] = -1;
+	ms_rgb->raw_xyz[X] = -1;
+	tcs_emul_set_val(emul, TCS_EMUL_C, c * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_R, r * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_G, g * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_B, b * norm_to_emul);
+	tcs_emul_set_reg(emul, TCS_I2C_STATUS, TCS_I2C_STATUS_RGBC_VALID);
+	zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+
+	check_fifo_single_sample_f(ms, ms_rgb, exp_lux, exp_xyz, line);
+}
+#define verify_single_sample(ms, ms_rgb, emul, c, r, g, b, exp_lux, exp_xyz)   \
+	verify_single_sample_f(ms, ms_rgb, emul, c, r, g, b, exp_lux, exp_xyz, \
+			       __LINE__)
+
+/**
+ * Verify IR removal does not overflow 32-bit fixed-point (Q16.16) arithmetic
+ * when |R + G + B - C| >= 32768 (i.e. |IR| >= 16384 with irt == 1).
+ */
+ZTEST_USER(tcs3400, test_tcs_read_xyz_high_ir)
+{
+	struct motion_sensor_t *ms = &motion_sensors[TCS_CLR_SENSOR_ID];
+	struct motion_sensor_t *ms_rgb = &motion_sensors[TCS_RGB_SENSOR_ID];
+	struct tcs3400_rgb_drv_data_t *rgb_drv_data =
+		TCS3400_RGB_DRV_DATA(ms_rgb);
+	const struct emul *emul = EMUL_DT_GET(TCS_NODE);
+	uint32_t event = TCS_INT_EVENT;
+	/* High-IR cases crossing +32768 and +65536 boundaries: IR, R, G, B */
+	int exp_v[][4] = {
+		{ 20000, 50000, 40000, 30000 },
+		{ 40000, 30000, 25000, 20000 },
+		{ 50000, 30000, 25000, 20000 },
+	};
+	uint16_t scale[4] = { MOTION_SENSE_DEFAULT_SCALE,
+			      MOTION_SENSE_DEFAULT_SCALE,
+			      MOTION_SENSE_DEFAULT_SCALE,
+			      MOTION_SENSE_DEFAULT_SCALE };
+	const uint16_t exp_frac_xyz[3] = { 36000, 36000, 28000 };
+	const uint16_t exp_pos_xyz[3] = { 26000, 10173, 18000 };
+	const uint16_t exp_neg_xyz[3] = { 40000, 15061, 40000 };
+	intv3_t v;
+
+	ms->oversampling_ratio = 1;
+	ms_rgb->oversampling_ratio = 1;
+	zassert_equal(EC_SUCCESS, ms->drv->perform_calib(ms, 0));
+	zassert_equal(EC_RES_IN_PROGRESS, ms->drv->read(ms, v));
+
+	for (size_t test = 0; test < ARRAY_SIZE(exp_v); test++) {
+		motion_sense_fifo_reset();
+		ms->raw_xyz[X] = -1;
+		ms_rgb->raw_xyz[X] = -1;
+		set_emul_val_from_exp(exp_v[test], scale, emul);
+
+		for (int i = 0; i < 5; i++) {
+			tcs_emul_set_reg(emul, TCS_I2C_STATUS,
+					 TCS_I2C_STATUS_RGBC_VALID);
+			zassert_equal(EC_SUCCESS,
+				      ms->drv->irq_handler(ms, &event));
+		}
+		check_fifo(ms, ms_rgb, exp_v[test], V_EPS);
+	}
+
+	/*
+	 * Verify fractional irt scaling with R + G + B - C = +40000:
+	 * irt = 0.5 -> IR = 10000, R' = 36000, G' = 36000, B' = 28000.
+	 */
+	rgb_drv_data->calibration.irt = FLOAT_TO_FP(0.5f);
+	verify_single_sample(ms, ms_rgb, emul, 90000, 46000, 46000, 38000,
+			     36000, exp_frac_xyz);
+
+	/*
+	 * Verify negative-sum Y calibration matrix (as used on dark-glass
+	 * boards where a 32-bit IR sign flip drives Y negative and clamps lux
+	 * to 0).
+	 */
+	rgb_drv_data->calibration.irt = INT_TO_FP(1);
+	rgb_drv_data->calibration.rgb_cal[Y].coeff[CLEAR_CRGB_IDX] =
+		FLOAT_TO_FP(0.462807275f);
+	rgb_drv_data->calibration.rgb_cal[Y].coeff[RED_CRGB_IDX] =
+		FLOAT_TO_FP(-0.400565821f);
+	rgb_drv_data->calibration.rgb_cal[Y].coeff[GREEN_CRGB_IDX] =
+		FLOAT_TO_FP(-0.100519369f);
+	rgb_drv_data->calibration.rgb_cal[Y].coeff[BLUE_CRGB_IDX] =
+		FLOAT_TO_FP(-0.510790024f);
+
+	/* Positive overflow boundary: R + G + B - C = +40000 -> IR = +20000 */
+	verify_single_sample(ms, ms_rgb, emul, 90000, 46000, 46000, 38000,
+			     10173, exp_pos_xyz);
+
+	/* Negative overflow boundary: R + G + B - C = -40000 -> IR = -20000 */
+	verify_single_sample(ms, ms_rgb, emul, 100000, 20000, 20000, 20000,
+			     15061, exp_neg_xyz);
+}
+
+/**
+ * Verify clear-channel saturation handling across sensitivity step-down,
+ * minimum-sensitivity floor reporting (UINT16_MAX), deduplication, and
+ * recovery back into measurable range.
+ */
+ZTEST_USER(tcs3400, test_tcs_saturation_floor)
+{
+	struct motion_sensor_t *ms = &motion_sensors[TCS_CLR_SENSOR_ID];
+	struct motion_sensor_t *ms_rgb = &motion_sensors[TCS_RGB_SENSOR_ID];
+	struct tcs3400_rgb_drv_data_t *rgb_drv_data =
+		TCS3400_RGB_DRV_DATA(ms_rgb);
+	const struct emul *emul = EMUL_DT_GET(TCS_NODE);
+	const int norm_to_emul =
+		TCS_EMUL_MAX_GAIN / (1 << (2 * TCS_CALIBRATION_AGAIN));
+	const uint16_t exp_dim_xyz[3] = { 400, 300, 200 };
+	const uint16_t exp_recov_xyz[3] = { 1024, 2048, 512 };
+	uint32_t event = TCS_INT_EVENT;
+	int steps = 0;
+	intv3_t v;
+
+	ms->oversampling_ratio = 1;
+	ms_rgb->oversampling_ratio = 1;
+	zassert_equal(EC_SUCCESS, ms->drv->perform_calib(ms, 0));
+
+	/* Baseline dim reading at max sensitivity (AGAIN=64x, ATIME=0x00) */
+	rgb_drv_data->saturation.again = TCS_MAX_AGAIN;
+	rgb_drv_data->saturation.atime = TCS_MIN_ATIME;
+	zassert_equal(EC_RES_IN_PROGRESS, ms->drv->read(ms, v));
+	motion_sense_fifo_reset();
+	ms->raw_xyz[X] = -1;
+	ms_rgb->raw_xyz[X] = -1;
+	tcs_emul_set_val(emul, TCS_EMUL_C, 950 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_R, 450 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_G, 350 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_B, 250 * norm_to_emul);
+	tcs_emul_set_reg(emul, TCS_I2C_STATUS, TCS_I2C_STATUS_RGBC_VALID);
+	zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+	check_fifo_single_sample(ms, ms_rgb, 300, exp_dim_xyz);
+	zassert_equal(TCS_MAX_AGAIN, rgb_drv_data->saturation.again);
+	zassert_equal(TCS_MIN_ATIME, rgb_drv_data->saturation.atime);
+
+	/*
+	 * Sudden transition to blinding light: suppress events while stepping
+	 * down gain (64x -> 16x -> 4x -> 1x) and integration time (0x00 ->
+	 * 0x70).
+	 */
+	tcs_emul_set_val(emul, TCS_EMUL_C, TCS_EMUL_MAX_VALUE);
+	tcs_emul_set_val(emul, TCS_EMUL_R, TCS_EMUL_MAX_VALUE);
+	tcs_emul_set_val(emul, TCS_EMUL_G, TCS_EMUL_MAX_VALUE);
+	tcs_emul_set_val(emul, TCS_EMUL_B, TCS_EMUL_MAX_VALUE);
+	while (rgb_drv_data->saturation.again > TCS_MIN_AGAIN ||
+	       rgb_drv_data->saturation.atime < TCS_MAX_ATIME) {
+		tcs_emul_set_reg(emul, TCS_I2C_STATUS,
+				 TCS_I2C_STATUS_RGBC_VALID);
+		zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+		check_fifo_empty(ms, ms_rgb);
+		steps++;
+		zassert_true(steps <= 4, "Too many step-down iterations: %d",
+			     steps);
+	}
+	zassert_equal(4, steps);
+	zassert_equal(TCS_MIN_AGAIN, rgb_drv_data->saturation.again);
+	zassert_equal(TCS_MAX_ATIME, rgb_drv_data->saturation.atime);
+
+	/*
+	 * At minimum sensitivity, report UINT16_MAX once for clear channel
+	 * while keeping saturated RGB frames suppressed.
+	 */
+	tcs_emul_set_reg(emul, TCS_I2C_STATUS, TCS_I2C_STATUS_RGBC_VALID);
+	zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+	check_fifo_clear_only(ms, ms_rgb, UINT16_MAX);
+	zassert_equal(UINT16_MAX, ms->raw_xyz[X]);
+
+	/* Subsequent saturated interrupts at the floor must not duplicate */
+	for (int i = 0; i < 3; i++) {
+		tcs_emul_set_reg(emul, TCS_I2C_STATUS,
+				 TCS_I2C_STATUS_RGBC_VALID);
+		zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+	}
 	check_fifo_empty(ms, ms_rgb);
+
+	/*
+	 * Dropping back into measurable range recovers immediately with
+	 * accurate clear and RGB frames.
+	 */
+	tcs_emul_set_val(emul, TCS_EMUL_C, 3840 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_R, 1280 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_G, 2304 * norm_to_emul);
+	tcs_emul_set_val(emul, TCS_EMUL_B, 768 * norm_to_emul);
+	tcs_emul_set_reg(emul, TCS_I2C_STATUS, TCS_I2C_STATUS_RGBC_VALID);
+	zassert_equal(EC_SUCCESS, ms->drv->irq_handler(ms, &event));
+	check_fifo_single_sample(ms, ms_rgb, 2048, exp_recov_xyz);
 }
 
 /**

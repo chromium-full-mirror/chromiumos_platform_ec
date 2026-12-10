@@ -137,6 +137,25 @@ void chipset_pre_init_callback(void);
  */
 int chipset_is_offmode_charging_wake(void);
 
+/**
+ * Diagnostic snapshot of the current AP power state and input signals.
+ * Intended only for human-readable status reporting; behavioral logic must
+ * continue using chipset_in_state().
+ */
+struct chipset_power_info {
+	int state;
+	const char *state_name;
+	uint32_t in_signals;
+};
+
+/**
+ * Retrieve the current AP power state, name, and input signal bitmask.
+ *
+ * @param info	Output structure populated with current diagnostic state info.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int chipset_get_power_info(struct chipset_power_info *info);
+
 #else /* !CONFIG_AP_POWER_CONTROL */
 
 #if defined(CONFIG_TEST_DISABLE_INLINE_CHIPSET_IN_STATE) || \
