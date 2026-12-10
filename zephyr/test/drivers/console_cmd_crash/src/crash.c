@@ -44,8 +44,7 @@ ZTEST_USER(console_cmd_crash, test_no_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "crash");
 
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 	zassert_equal(0, command_crash_nested_enable_fake.call_count);
 	zassert_equal(0, command_crash_nested_disable_fake.call_count);
 }
@@ -56,7 +55,7 @@ ZTEST_USER(console_cmd_crash, test_bad_arg)
 
 	rv = shell_execute_cmd(get_ec_shell(), "crash foo");
 
-	zassert_equal(EC_ERROR_PARAM1, rv, NULL);
+	zassert_equal(-EINVAL, rv, NULL);
 	zassert_equal(0, command_crash_nested_enable_fake.call_count);
 	zassert_equal(1, command_crash_nested_disable_fake.call_count);
 }

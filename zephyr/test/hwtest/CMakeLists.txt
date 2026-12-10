@@ -5,7 +5,7 @@
 zephyr_include_directories("${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 zephyr_library_sources("src/main.c")
-zephyr_library_sources(${PLATFORM_EC}/zephyr/test/test_utils/fff.c)
+add_subdirectory(${PLATFORM_EC}/zephyr/test/test_utils test_utils)
 # go/keep-sorted start
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_ABORT src/abort.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_AES src/aes.cc)
@@ -48,9 +48,11 @@ zephyr_library_sources_ifdef(CONFIG_HW_TEST_RESTRICTED_CONSOLE ${PLATFORM_EC}/ze
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_RNG_BENCHMARK src/rng_benchmark.cc)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_ROLLBACK src/rollback.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_ROLLBACK_ENTROPY src/rollback_entropy.c)
+zephyr_library_sources_ifdef(CONFIG_HW_TEST_ROLLBACK_LOCK src/rollback_lock.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_ROLLBACK_LOCK_PANIC src/rollback_lock_panic.cc)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_ROLLBACK_MINIMAL_VERSION src/rollback_minimal_version.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_RTC_NPCX9 src/rtc_npcx9.c)
+zephyr_library_sources_ifdef(CONFIG_HW_TEST_RWSIG_INFO src/rwsig_info.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_SBRK ${PLATFORM_EC}/zephyr/test/lib/src/sbrk.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_SHA256 ${PLATFORM_EC}/zephyr/test/crypto/src/sha256.c)
 zephyr_library_sources_ifdef(CONFIG_HW_TEST_SHA256_UNROLLED ${PLATFORM_EC}/zephyr/test/crypto/src/sha256.c)

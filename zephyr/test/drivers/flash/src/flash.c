@@ -7,6 +7,7 @@
 #include "emul/emul_flash.h"
 #include "flash.h"
 #include "host_command.h"
+#include "shared_mem.h"
 #include "system.h"
 #include "test/drivers/test_state.h"
 #include "test/drivers/utils.h"
@@ -69,6 +70,9 @@ ZTEST_USER(flash, test_hostcmd_flash_protect_wp_asserted)
 	expected_flags |= EC_FLASH_PROTECT_ALL_NOW;
 #ifdef CONFIG_ROLLBACK
 	expected_flags |= EC_FLASH_PROTECT_ROLLBACK_NOW;
+#endif
+#ifdef CONFIG_FLASH_PROTECT_RW
+	expected_flags |= EC_FLASH_PROTECT_RW_NOW;
 #endif
 	zassert_ok(ec_cmd_flash_protect_v1(NULL, &params, &response), NULL);
 	zassert_equal(response.flags, expected_flags, "response.flags = %d",
@@ -457,16 +461,30 @@ ZTEST_USER(flash, test_console_cmd_flashwp__now)
 	zassert_true(EC_FLASH_PROTECT_RO_AT_BOOT & current, "current = %08x",
 		     current);
 
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashinfo"), NULL);
+
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp now"), NULL);
 
 	current = crec_flash_get_protect();
 	zassert_true(current & EC_FLASH_PROTECT_ALL_NOW, "current = %08x",
 		     current);
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashinfo"), NULL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flashwp__all)
 {
 	uint32_t current;
+	char *buf;
+
+	zassert_ok(shared_mem_acquire(shared_mem_size(), &buf));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(),
+					 "flashwrite 0x10000 16"),
+		       NULL);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(),
+					 "flashread 0x10000 16"),
+		       NULL);
+	shared_mem_release(buf);
 
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp true"), NULL);
 
@@ -475,6 +493,16 @@ ZTEST_USER(flash, test_console_cmd_flashwp__all)
 	current = crec_flash_get_protect();
 	zassert_true(EC_FLASH_PROTECT_ALL_NOW & current, "current = %08x",
 		     current);
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp noall"), NULL);
+#ifdef CONFIG_FLASH_PROTECT_RW
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp rw"), NULL);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp norw"), NULL);
+#endif
+#ifdef CONFIG_ROLLBACK
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp rb"), NULL);
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "flashwp norb"), NULL);
+#endif
 }
 
 ZTEST_USER(flash, test_console_cmd_flashwp__bool_false)
@@ -518,24 +546,33 @@ ZTEST_USER(flash, test_console_cmd_flashwp__bad_param)
 
 ZTEST_USER(flash, test_console_cmd_flash_erase__flash_locked)
 {
+	zassert_equal(ec_error_to_errno(EC_SUCCESS), 0);
+	zassert_equal(ec_error_to_errno(EC_ERROR_UNIMPLEMENTED), -ENOTSUP);
+	zassert_equal(ec_error_to_errno(EC_ERROR_OVERFLOW), -EOVERFLOW);
+	zassert_equal(ec_error_to_errno(EC_ERROR_TIMEOUT), -ETIMEDOUT);
+	zassert_equal(ec_error_to_errno(EC_ERROR_INVAL), -EINVAL);
+	zassert_equal(ec_error_to_errno(EC_ERROR_BUSY), -EBUSY);
+	zassert_equal(ec_error_to_errno(EC_ERROR_ACCESS_DENIED), -EACCES);
+	zassert_equal(ec_error_to_errno(EC_ERROR_TRY_AGAIN), -EAGAIN);
+	zassert_equal(ec_error_to_errno(EC_ERROR_UNKNOWN), -EIO);
+
 	/* Force write protection on */
 	zassert_ok(crec_flash_physical_protect_now(true));
 
-	CHECK_CONSOLE_CMD("flasherase 0x1000 0x1000", NULL,
-			  EC_ERROR_ACCESS_DENIED);
+	CHECK_CONSOLE_CMD("flasherase 0x1000 0x1000", NULL, -EACCES);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_erase__bad_args)
 {
 	/* No args*/
-	CHECK_CONSOLE_CMD("flasherase", NULL, EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("flasherase", NULL, -EINVAL);
 
 	/* Check for 1 of 2 required args */
-	CHECK_CONSOLE_CMD("flasherase 0x1000", NULL, EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("flasherase 0x1000", NULL, -EINVAL);
 
 	/* Check for alpha arg instead of number*/
-	CHECK_CONSOLE_CMD("flasherase xyz 100", NULL, EC_ERROR_PARAM1);
-	CHECK_CONSOLE_CMD("flasherase 100 xyz", NULL, EC_ERROR_PARAM2);
+	CHECK_CONSOLE_CMD("flasherase xyz 100", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("flasherase 100 xyz", NULL, -EINVAL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_erase__overflow)
@@ -552,12 +589,12 @@ ZTEST_USER(flash, test_console_cmd_flash_erase__overflow)
 	CHECK_CONSOLE_CMD(
 		"flasherase " STRINGIFY(INT_MAX) " 0", NULL,
 		IS_ENABLED(CONFIG_PLATFORM_EC_USE_ZEPHYR_FLASH_PAGE_LAYOUT) ?
-			EC_ERROR_ACCESS_DENIED :
-			EC_ERROR_INVAL);
+			-EACCES :
+			-EINVAL);
 
 	/* Exact INT_MAX + 1 signed integer overflow boundary. */
 	CHECK_CONSOLE_CMD("flasherase " STRINGIFY(INT_MAX) " 1", NULL,
-			  EC_ERROR_OVERFLOW);
+			  -EOVERFLOW);
 }
 
 /**
@@ -959,32 +996,31 @@ ZTEST_USER(flash, test_console_cmd_flash_write__flash_locked)
 	/* Force write protection on */
 	zassert_ok(crec_flash_physical_protect_now(true));
 
-	CHECK_CONSOLE_CMD("flashwrite 0x1000 0x1000", NULL,
-			  EC_ERROR_ACCESS_DENIED);
+	CHECK_CONSOLE_CMD("flashwrite 0x1000 0x1000", NULL, -EACCES);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_write__bad_args)
 {
 	/* No args*/
-	CHECK_CONSOLE_CMD("flashwrite", NULL, EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("flashwrite", NULL, -EINVAL);
 
 	/* Check for 1 of 2 required args */
-	CHECK_CONSOLE_CMD("flashwrite 0x1000", NULL, EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("flashwrite 0x1000", NULL, -EINVAL);
 
 	/* Check for alpha arg instead of number*/
-	CHECK_CONSOLE_CMD("flashwrite xyz 100", NULL, EC_ERROR_PARAM1);
-	CHECK_CONSOLE_CMD("flashwrite 100 xyz", NULL, EC_ERROR_PARAM2);
+	CHECK_CONSOLE_CMD("flashwrite xyz 100", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("flashwrite 100 xyz", NULL, -EINVAL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_write__too_big)
 {
-	CHECK_CONSOLE_CMD("flashwrite 0x72000 0x1000000", NULL, EC_ERROR_INVAL);
+	CHECK_CONSOLE_CMD("flashwrite 0x72000 0x1000000", NULL, -EINVAL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_write__overflow)
 {
 	CHECK_CONSOLE_CMD("flashwrite 0x72000 " STRINGIFY(INT_MAX), NULL,
-			  EC_ERROR_OVERFLOW);
+			  -EOVERFLOW);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_write__happy)
@@ -1009,22 +1045,22 @@ ZTEST_USER(flash, test_console_cmd_flash_write__happy)
 ZTEST_USER(flash, test_console_cmd_flash_read__bad_args)
 {
 	/* No args*/
-	CHECK_CONSOLE_CMD("flashread", NULL, EC_ERROR_PARAM_COUNT);
+	CHECK_CONSOLE_CMD("flashread", NULL, -EINVAL);
 
 	/* Check for alpha arg instead of number*/
-	CHECK_CONSOLE_CMD("flashread xyz 100", NULL, EC_ERROR_PARAM1);
-	CHECK_CONSOLE_CMD("flashread 100 xyz", NULL, EC_ERROR_PARAM2);
+	CHECK_CONSOLE_CMD("flashread xyz 100", NULL, -EINVAL);
+	CHECK_CONSOLE_CMD("flashread 100 xyz", NULL, -EINVAL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_read__too_big)
 {
-	CHECK_CONSOLE_CMD("flashread 0x72000 0x1000000", NULL, EC_ERROR_INVAL);
+	CHECK_CONSOLE_CMD("flashread 0x72000 0x1000000", NULL, -EINVAL);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_read__overflow)
 {
 	CHECK_CONSOLE_CMD("flashread 0x72000 " STRINGIFY(INT_MAX), NULL,
-			  EC_ERROR_OVERFLOW);
+			  -EOVERFLOW);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_read__happy_4_bytes)
@@ -1117,22 +1153,20 @@ ZTEST_USER(flash, test_crec_flash_is_erased__not_erased)
 #ifdef CONFIG_ROLLBACK
 ZTEST_USER(flash, test_console_cmd_flash_erase__rollback)
 {
-	CHECK_CONSOLE_CMD("flasherase 0x70000 0x1000", NULL,
-			  EC_ERROR_ACCESS_DENIED);
-	CHECK_CONSOLE_CMD("flasherase 0x71000 0x1000", NULL,
-			  EC_ERROR_ACCESS_DENIED);
+	CHECK_CONSOLE_CMD("flasherase 0x70000 0x1000", NULL, -EACCES);
+	CHECK_CONSOLE_CMD("flasherase 0x71000 0x1000", NULL, -EACCES);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_write__rollback)
 {
-	CHECK_CONSOLE_CMD("flashwrite 0x70000 4", NULL, EC_ERROR_ACCESS_DENIED);
-	CHECK_CONSOLE_CMD("flashwrite 0x71000 4", NULL, EC_ERROR_ACCESS_DENIED);
+	CHECK_CONSOLE_CMD("flashwrite 0x70000 4", NULL, -EACCES);
+	CHECK_CONSOLE_CMD("flashwrite 0x71000 4", NULL, -EACCES);
 }
 
 ZTEST_USER(flash, test_console_cmd_flash_read__rollback)
 {
-	CHECK_CONSOLE_CMD("flashread 0x70000 4", NULL, EC_ERROR_ACCESS_DENIED);
-	CHECK_CONSOLE_CMD("flashread 0x71000 4", NULL, EC_ERROR_ACCESS_DENIED);
+	CHECK_CONSOLE_CMD("flashread 0x70000 4", NULL, -EACCES);
+	CHECK_CONSOLE_CMD("flashread 0x71000 4", NULL, -EACCES);
 }
 
 ZTEST_USER(flash, test_hostcmd_flash_erase__rollback)
@@ -1210,9 +1244,40 @@ ZTEST_USER(flash, test_hostcmd_flash_read__rollback)
 }
 #endif
 
+static int write_hook_calls;
+
+static void count_write_hook(void)
+{
+	write_hook_calls++;
+}
+
+ZTEST_USER(flash, test_emul_write_hook)
+{
+	const uint32_t offset = 0x10000;
+	const uint32_t first_word = 0x5A5A5A5A;
+	const uint32_t second_word = 0xA5A5A5A5;
+	uint32_t output = 0;
+
+	write_hook_calls = 0;
+	cros_flash_emul_set_write_hook(count_write_hook);
+
+	zassert_ok(write_flash_helper32(offset, first_word));
+	zassert_equal(write_hook_calls, 1);
+	zassert_ok(read_flash_helper32(offset, &output));
+	zassert_equal(output, first_word);
+
+	/* Removing the hook stops further calls. */
+	cros_flash_emul_set_write_hook(NULL);
+	zassert_ok(
+		write_flash_helper32(offset + sizeof(first_word), second_word));
+	zassert_equal(write_hook_calls, 1);
+}
+
 static void flash_reset(void *data)
 {
 	ARG_UNUSED(data);
+
+	cros_flash_emul_set_write_hook(NULL);
 
 	/* Set the GPIO WP_L to default */
 	zassert_ok(gpio_wp_l_set(0));

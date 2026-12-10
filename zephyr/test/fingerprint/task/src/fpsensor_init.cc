@@ -11,6 +11,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
+#include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 #include <zephyr/ztest_assert.h>
@@ -32,6 +33,16 @@ static const size_t test_info_buffer_size =
 static uint8_t buffer[test_info_buffer_size];
 static struct ec_response_fp_info_v3 *test_info_buffer =
 	(struct ec_response_fp_info_v3 *)buffer;
+
+ZTEST_USER(fpsensor_init, test_get_fpsensor_thread)
+{
+	k_tid_t thread = get_fpsensor_thread();
+
+	zassert_not_null(thread);
+	zassert_str_equal(k_thread_name_get(thread), "FPSENSOR");
+	zassert_equal(k_thread_priority_get(thread),
+		      EC_TASK_PRIORITY(EC_TASK_FPSENSOR_PRIO));
+}
 
 ZTEST_USER(fpsensor_init, test_tpm_seed_init)
 {

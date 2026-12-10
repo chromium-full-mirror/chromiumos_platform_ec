@@ -25,8 +25,7 @@ ZTEST_USER(console_cmd_accelinfo, test_too_many_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelinfo arg1 arg2");
 
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelinfo, test_print_once)
@@ -38,8 +37,7 @@ ZTEST_USER(console_cmd_accelinfo, test_invalid_arg)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelinfo bar");
 
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelinfo, test_enable_disable)

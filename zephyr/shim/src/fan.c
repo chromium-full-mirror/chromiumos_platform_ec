@@ -39,6 +39,7 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
 			(GPIO_SIGNAL(DT_PHANDLE(node_id, enable_gpio))),       \
 			(GPIO_UNIMPLEMENTED)),                                 \
 		.fan_force_off = DT_PROP(node_id, fan_force_off),              \
+		.init_speed = DT_PROP(node_id, init_speed),                    \
 	};                                                                     \
 	const struct fan_rpm node_id##_rpm = {                                 \
 		.rpm_min = DT_PROP(node_id, rpm_min),                          \
@@ -132,7 +133,7 @@ static int fan_all_disabled(void)
 	int ch;
 
 	for (ch = 0; ch < fan_get_count(); ch++) {
-		if (fan_data[ch].auto_status != FAN_STATUS_STOPPED) {
+		if (fan_data[ch].pwm_percent != 0) {
 			return 0;
 		}
 	}
@@ -347,6 +348,8 @@ void fan_channel_setup(int ch, unsigned int flags)
 
 void fan_set_duty(int ch, int percent)
 {
+	fan_data[ch].pwm_percent = percent;
+
 	/* duty is zero */
 	if (!percent) {
 		fan_data[ch].auto_status = FAN_STATUS_STOPPED;
@@ -356,8 +359,6 @@ void fan_set_duty(int ch, int percent)
 	} else {
 		disable_sleep(SLEEP_MASK_FAN);
 	}
-
-	fan_data[ch].pwm_percent = percent;
 
 	fan_pwm_update(ch);
 }

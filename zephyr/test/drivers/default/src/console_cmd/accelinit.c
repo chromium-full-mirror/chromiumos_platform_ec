@@ -55,16 +55,13 @@ ZTEST_USER(console_cmd_accelinit, test_invalid_sensor_num)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelinit f");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelinit -1");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelinit 100");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelinit, test_state_was_set)

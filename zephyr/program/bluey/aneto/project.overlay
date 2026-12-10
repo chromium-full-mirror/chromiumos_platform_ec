@@ -11,7 +11,6 @@
 #include "../interrupts.dtsi"
 #include "../adc.dtsi"
 #include "../common.dtsi"
-#include "../psl.dtsi"
 
 /* aneto project DTS includes */
 
@@ -23,7 +22,8 @@
 #include "battery.dtsi"
 #include "led_pins.dtsi"
 #include "led_policy.dtsi"
-#include <aneto/overlay.dtsi>
+#include "lightbar.dtsi"
+#include "psl.dtsi"
 #include <cros/cbi_ufsc_std_schema.dtsi>
 #include <cros/cbi_ufsc_oem_schema.dtsi>
 #include "aneto_ec_ufsc.dtsi"

@@ -16,7 +16,6 @@
 #include "host_command.h"
 #include "hwtimer.h"
 #include "lid_angle.h"
-#include "lightbar.h"
 #include "math_util.h"
 #include "mkbp_event.h"
 #include "motion_lid.h"
@@ -33,6 +32,7 @@
 #include "util.h"
 
 #include <zephyr/kernel.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/sys/atomic.h>
 
 /* Console output macros */
@@ -96,7 +96,7 @@ STATIC_IF(CONFIG_MOTION_FILL_LPC_SENSE_DATA)
 void update_sense_data(uint8_t *lpc_status, int *psample_id);
 
 /* Flags to control whether to send an ODR change event for a sensor */
-static atomic_t odr_event_required;
+test_export_static atomic_t odr_event_required;
 
 /* Whether or not the FIFO interrupt should be enabled (set from the AP). */
 __maybe_unused static int fifo_int_enabled;
@@ -315,10 +315,10 @@ static inline int motion_sense_init(struct motion_sensor_t *sensor)
 
 	BUILD_ASSERT(SENSOR_COUNT < 32);
 #if defined(HAS_TASK_CONSOLE)
-	ASSERT((k_current_get() == k_sys_work_q.thread_id) ||
+	ASSERT((k_current_get() == k_work_queue_thread_get(&k_sys_work_q)) ||
 	       (task_get_current() == TASK_ID_CONSOLE));
 #elif !defined(CONFIG_ZTEST)
-	ASSERT(k_current_get() == k_sys_work_q.thread_id);
+	ASSERT(k_current_get() == k_work_queue_thread_get(&k_sys_work_q));
 #endif /* HAS_TASK_CONSOLE */
 
 	/* Initialize accelerometers. */
@@ -359,6 +359,40 @@ int sensor_init_done(struct motion_sensor_t *s)
 	}
 	return ret;
 }
+
+/*
+ * Stop a sensor that is not active in the current power state. It may lose
+ * power and will be initialized again when it becomes active.
+ */
+static void motion_sense_stop_sensor(struct motion_sensor_t *sensor)
+{
+	/*
+	 * Use mutex to be sure we are not changing the ODR in MOTIONSENSE, in
+	 * case it is running.
+	 */
+	k_mutex_lock(&g_sensor_mutex, K_FOREVER);
+	sensor->collection_rate = 0;
+	k_mutex_unlock(&g_sensor_mutex);
+	sensor->state = SENSOR_NOT_INITIALIZED;
+	/*
+	 * Drop any pending ODR change request. A new one is queued when the
+	 * sensor is initialized again.
+	 */
+	atomic_and(&odr_event_required, ~BIT(sensor - motion_sensors));
+}
+
+/* Stop all the sensors that are not active in the current power state. */
+static void motion_sense_stop_inactive_sensors(void)
+{
+	int i;
+
+	for (i = 0; i < motion_sensor_count; ++i) {
+		if (!SENSOR_ACTIVE(&motion_sensors[i])) {
+			motion_sense_stop_sensor(&motion_sensors[i]);
+		}
+	}
+}
+
 /*
  * motion_sense_switch_sensor_rate
  *
@@ -372,7 +406,7 @@ static void motion_sense_switch_sensor_rate(void)
 	struct motion_sensor_t *sensor;
 	unsigned int sensor_setup_mask = 0;
 
-	ASSERT(k_current_get() == k_sys_work_q.thread_id);
+	ASSERT(k_current_get() == k_work_queue_thread_get(&k_sys_work_q));
 
 	for (i = 0; i < motion_sensor_count; ++i) {
 		sensor = &motion_sensors[i];
@@ -405,14 +439,7 @@ static void motion_sense_switch_sensor_rate(void)
 					tablet_set_mode(0, TABLET_TRIGGER_LID);
 			}
 		} else {
-			/*
-			 * Use mutex to be sure we are not changing the
-			 * ODR in MOTIONSENSE, in case it is running.
-			 */
-			k_mutex_lock(&g_sensor_mutex, K_FOREVER);
-			sensor->collection_rate = 0;
-			k_mutex_unlock(&g_sensor_mutex);
-			sensor->state = SENSOR_NOT_INITIALIZED;
+			motion_sense_stop_sensor(sensor);
 		}
 	}
 	if (sensor_setup_mask) {
@@ -507,7 +534,7 @@ static void motion_sense_shutdown(void)
 	for (i = 0; i < motion_sensor_count; i++) {
 		sensor = &motion_sensors[i];
 		if (!SENSOR_ACTIVE(sensor)) {
-			sensor->state = SENSOR_NOT_INITIALIZED;
+			motion_sense_stop_sensor(sensor);
 		}
 		/* Forget about changes made by the AP */
 		sensor->config[SENSOR_CONFIG_AP].odr = 0;
@@ -518,17 +545,44 @@ static void motion_sense_shutdown(void)
 	/*
 	 * Run motion_sense_switch_sensor_rate_data in the HOOK task,
 	 * To be sure no 2 rate changes happens in parrallel.
+	 *
+	 * If the EC owns the sensor bus only while the AP is off, the bus is
+	 * still the AP's until the power-down sequence is done. Wait for
+	 * HOOK_CHIPSET_SHUTDOWN_COMPLETE.
 	 */
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+	if (!IS_ENABLED(CONFIG_SENSOR_BUS_AP_OFF_ONLY)) {
+		hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+	}
 }
 DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, motion_sense_shutdown,
 	     MOTION_SENSE_HOOK_PRIO);
 
+#ifdef CONFIG_SENSOR_BUS_AP_OFF_ONLY
+static void motion_sense_shutdown_complete(void)
+{
+	/* Set up the sensors active in S5 after the EC regains the bus. */
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN_COMPLETE, motion_sense_shutdown_complete,
+	     HOOK_PRIO_LAST);
+
+static void motion_sense_chipset_startup(void)
+{
+	/*
+	 * The bus goes to the AP during the power-on sequence. Stop the
+	 * sensors that are only active with the AP off now instead of at
+	 * resume.
+	 */
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, -1);
+	sensor_active = SENSOR_ACTIVE_S3;
+	motion_sense_stop_inactive_sensors();
+}
+DECLARE_HOOK(HOOK_CHIPSET_STARTUP, motion_sense_chipset_startup,
+	     HOOK_PRIO_FIRST);
+#endif /* CONFIG_SENSOR_BUS_AP_OFF_ONLY */
+
 static void motion_sense_suspend(void)
 {
-	struct motion_sensor_t *sensor;
-	int i;
-
 	motion_sense_print_stats("suspend");
 
 	/*
@@ -544,11 +598,7 @@ static void motion_sense_suspend(void)
 	 *  It does not prevent current sensor task to run, but next iteration
 	 *  will ignore work to do.
 	 */
-	for (i = 0; i < motion_sensor_count; ++i) {
-		sensor = &motion_sensors[i];
-		if (!SENSOR_ACTIVE(sensor))
-			sensor->state = SENSOR_NOT_INITIALIZED;
-	}
+	motion_sense_stop_inactive_sensors();
 	/*
 	 * During shutdown sequence sensor rails can be powered down
 	 * asynchronously to the EC hence EC cannot interlock the sensor
@@ -577,15 +627,22 @@ static void motion_sense_resume(void)
 }
 DECLARE_HOOK(HOOK_CHIPSET_RESUME, motion_sense_resume, MOTION_SENSE_HOOK_PRIO);
 
-static void motion_sense_startup(void)
+test_export_static void motion_sense_startup(void)
 {
 	/*
 	 * If the AP is already in S0, call the resume hook now.
 	 * We may initialize the sensor 2 times (once in RO, another time in
 	 * RW), but it may be necessary if the init sequence has changed.
 	 */
-	if (chipset_in_state(SENSOR_ACTIVE_S0_S3_S5))
+	if (chipset_in_state(SENSOR_ACTIVE_S0_S3_S5)) {
 		motion_sense_shutdown();
+		/* If booting with the AP off, the EC already owns the bus. */
+		if (IS_ENABLED(CONFIG_SENSOR_BUS_AP_OFF_ONLY) &&
+		    !chipset_in_state(SENSOR_ACTIVE_S0_S3)) {
+			hook_call_deferred(
+				&motion_sense_switch_sensor_rate_data, 0);
+		}
+	}
 	if (chipset_in_state(SENSOR_ACTIVE_S0_S3))
 		motion_sense_suspend();
 	if (chipset_in_state(SENSOR_ACTIVE_S0))
@@ -1864,19 +1921,20 @@ EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_MOTION_SENSE_CMD, host_cmd_motion_sense,
 /*****************************************************************************/
 /* Console commands */
 #ifdef CONFIG_CMD_ACCELS
-static int command_accelrange(int argc, const char **argv)
+static int command_accelrange(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	char *e;
 	int id, data, round = 1;
 	struct motion_sensor_t *sensor;
 
 	if (argc < 2 || argc > 4)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 	if (*e || id < 0 || id >= motion_sensor_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	sensor = &motion_sensors[id];
 
@@ -1884,13 +1942,13 @@ static int command_accelrange(int argc, const char **argv)
 		/* Second argument is data to write. */
 		data = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (argc == 4) {
 			/* Third argument is rounding flag. */
 			round = strtoi(argv[3], &e, 0);
 			if (*e)
-				return EC_ERROR_PARAM3;
+				return -EINVAL;
 		}
 
 		/*
@@ -1899,29 +1957,33 @@ static int command_accelrange(int argc, const char **argv)
 		 */
 		if (sensor->drv->set_range(sensor, data, round) ==
 		    EC_ERROR_INVAL)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 	} else {
-		ccprintf("Sensor %d range: %d\n", id, sensor->current_range);
+		shell_print(sh, "Sensor %d range: %d", id,
+			    sensor->current_range);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelrange, command_accelrange, "id [data [roundup]]",
-			"Read or write accelerometer range");
+SHELL_CMD_ARG_REGISTER(accelrange, NULL,
+		       "Read or write accelerometer range\n"
+		       "Usage: accelrange id [data [roundup]]",
+		       command_accelrange, 2, 2);
 
-static int command_accelresolution(int argc, const char **argv)
+static int command_accelresolution(const struct shell *sh, size_t argc,
+				   const char **argv)
 {
 	char *e;
 	int id, data, round = 1;
 	struct motion_sensor_t *sensor;
 
 	if (argc < 2 || argc > 4)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 	if (*e || id < 0 || id >= motion_sensor_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	sensor = &motion_sensors[id];
 
@@ -1929,13 +1991,13 @@ static int command_accelresolution(int argc, const char **argv)
 		/* Second argument is data to write. */
 		data = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (argc == 4) {
 			/* Third argument is rounding flag. */
 			round = strtoi(argv[3], &e, 0);
 			if (*e)
-				return EC_ERROR_PARAM3;
+				return -EINVAL;
 		}
 
 		/*
@@ -1945,19 +2007,21 @@ static int command_accelresolution(int argc, const char **argv)
 		if (sensor->drv->set_resolution &&
 		    sensor->drv->set_resolution(sensor, data, round) ==
 			    EC_ERROR_INVAL)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 	} else {
-		ccprintf("Resolution for sensor %d: %d\n", id,
-			 sensor->drv->get_resolution(sensor));
+		shell_print(sh, "Resolution for sensor %d: %d", id,
+			    sensor->drv->get_resolution(sensor));
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelres, command_accelresolution,
-			"id [data [roundup]]",
-			"Read or write accelerometer resolution");
+SHELL_CMD_ARG_REGISTER(accelres, NULL,
+		       "Read or write accelerometer resolution\n"
+		       "Usage: accelres id [data [roundup]]",
+		       command_accelresolution, 2, 2);
 
-static int command_accel_data_rate(int argc, const char **argv)
+static int command_accel_data_rate(const struct shell *sh, size_t argc,
+				   const char **argv)
 {
 	char *e;
 	int id, data, round = 1;
@@ -1965,12 +2029,12 @@ static int command_accel_data_rate(int argc, const char **argv)
 	enum sensor_config config_id;
 
 	if (argc < 2 || argc > 4)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 	if (*e || id < 0 || id >= motion_sensor_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	sensor = &motion_sensors[id];
 
@@ -1978,13 +2042,13 @@ static int command_accel_data_rate(int argc, const char **argv)
 		/* Second argument is data to write. */
 		data = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (argc == 4) {
 			/* Third argument is rounding flag. */
 			round = strtoi(argv[3], &e, 0);
 			if (*e)
-				return EC_ERROR_PARAM3;
+				return -EINVAL;
 		}
 
 		/*
@@ -2001,19 +2065,21 @@ static int command_accel_data_rate(int argc, const char **argv)
 		task_set_event(TASK_ID_MOTIONSENSE,
 			       TASK_EVENT_MOTION_ODR_CHANGE);
 	} else {
-		ccprintf("Data rate for sensor %d: %d\n", id,
-			 sensor->drv->get_data_rate(sensor));
-		ccprintf("EC rate for sensor %d: %d\n", id,
-			 sensor->config[SENSOR_CONFIG_AP].ec_rate);
+		shell_print(sh, "Data rate for sensor %d: %d", id,
+			    sensor->drv->get_data_rate(sensor));
+		shell_print(sh, "EC rate for sensor %d: %d", id,
+			    sensor->config[SENSOR_CONFIG_AP].ec_rate);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelrate, command_accel_data_rate,
-			"id [data [roundup]]",
-			"Read or write accelerometer ODR");
+SHELL_CMD_ARG_REGISTER(accelrate, NULL,
+		       "Read or write accelerometer ODR\n"
+		       "Usage: accelrate id [data [roundup]]",
+		       command_accel_data_rate, 2, 2);
 
-static int command_accel_read_xyz(int argc, const char **argv)
+static int command_accel_read_xyz(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	char *e;
 	int id, n = 1, ret;
@@ -2021,13 +2087,13 @@ static int command_accel_read_xyz(int argc, const char **argv)
 	intv3_t v;
 
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 
 	if (*e || id < 0 || id >= motion_sensor_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (argc >= 3)
 		n = strtoi(argv[2], &e, 0);
@@ -2037,34 +2103,36 @@ static int command_accel_read_xyz(int argc, const char **argv)
 	while ((n-- > 0)) {
 		ret = sensor->drv->read(sensor, v);
 		if (ret == 0)
-			ccprintf("Current data %d: %-5d %-5d %-5d\n", id, v[X],
-				 v[Y], v[Z]);
+			shell_print(sh, "Current data %d: %-5d %-5d %-5d", id,
+				    v[X], v[Y], v[Z]);
 		else
-			ccprintf("vector not ready\n");
-		ccprintf("Last calib. data %d: %-5d %-5d %-5d\n", id,
-			 sensor->xyz[X], sensor->xyz[Y], sensor->xyz[Z]);
+			shell_print(sh, "vector not ready");
+		shell_print(sh, "Last calib. data %d: %-5d %-5d %-5d", id,
+			    sensor->xyz[X], sensor->xyz[Y], sensor->xyz[Z]);
 		task_wait_event(motion_min_interval);
 	}
-	return EC_SUCCESS;
+	return 0;
 }
+SHELL_CMD_ARG_REGISTER(accelread, NULL,
+		       "Read sensor x/y/z\n"
+		       "Usage: accelread id [n]",
+		       command_accel_read_xyz, 2, 1);
 
-DECLARE_CONSOLE_COMMAND(accelread, command_accel_read_xyz, "id [n]",
-			"Read sensor x/y/z");
-
-static int command_accel_init(int argc, const char **argv)
+static int command_accel_init(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	char *e;
 	int id, ret;
 	struct motion_sensor_t *sensor;
 
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 
 	if (*e || id < 0 || id >= motion_sensor_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	sensor = &motion_sensors[id];
 	ret = motion_sense_init(sensor);
@@ -2079,55 +2147,66 @@ static int command_accel_init(int argc, const char **argv)
 			       TASK_EVENT_MOTION_ODR_CHANGE);
 	}
 
-	ccprintf("%s: state %d - %d\n", sensor->name, sensor->state, ret);
-	return EC_SUCCESS;
+	shell_print(sh, "%s: state %d - %d", sensor->name, sensor->state, ret);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelinit, command_accel_init, "id", "Init sensor");
+SHELL_CMD_ARG_REGISTER(accelinit, NULL,
+		       "Init sensor\n"
+		       "Usage: accelinit id",
+		       command_accel_init, 2, 0);
 
 #ifdef CONFIG_CMD_ACCEL_INFO
-static int command_display_accel_info(int argc, const char **argv)
+static int command_display_accel_info(const struct shell *sh, size_t argc,
+				      const char **argv)
 {
 	int val, i, j;
 
 	if (argc >= 3)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
-	ccprintf("Motion sensors count = %d\n", motion_sensor_count);
+	shell_print(sh, "Motion sensors count = %d", motion_sensor_count);
 
 	/* Print motion sensor info. */
 	for (i = 0; i < motion_sensor_count; i++) {
-		ccprintf("\nsensor %d name: %s\n", i, motion_sensors[i].name);
-		ccprintf("active mask: %d\n", motion_sensors[i].active_mask);
-		ccprintf("chip: %d\n", motion_sensors[i].chip);
-		ccprintf("type: %d\n", motion_sensors[i].type);
-		ccprintf("location: %d\n", motion_sensors[i].location);
-		ccprintf("port: %d\n", motion_sensors[i].port);
-		ccprintf("addr: %d\n",
-			 I2C_STRIP_FLAGS(motion_sensors[i].i2c_spi_addr_flags));
-		ccprintf("range: %d\n", motion_sensors[i].current_range);
-		ccprintf("min_freq: %d\n", motion_sensors[i].min_frequency);
-		ccprintf("max_freq: %d\n", motion_sensors[i].max_frequency);
-		ccprintf("config:\n");
+		shell_print(sh, "\nsensor %d name: %s", i,
+			    motion_sensors[i].name);
+		shell_print(sh, "active mask: %d",
+			    motion_sensors[i].active_mask);
+		shell_print(sh, "chip: %d", motion_sensors[i].chip);
+		shell_print(sh, "type: %d", motion_sensors[i].type);
+		shell_print(sh, "location: %d", motion_sensors[i].location);
+		shell_print(sh, "port: %d", motion_sensors[i].port);
+		shell_print(
+			sh, "addr: %d",
+			I2C_STRIP_FLAGS(motion_sensors[i].i2c_spi_addr_flags));
+		shell_print(sh, "range: %d", motion_sensors[i].current_range);
+		shell_print(sh, "min_freq: %d",
+			    motion_sensors[i].min_frequency);
+		shell_print(sh, "max_freq: %d",
+			    motion_sensors[i].max_frequency);
+		shell_print(sh, "config:");
 		for (j = 0; j < SENSOR_CONFIG_MAX; j++) {
-			ccprintf("%d - odr: %umHz, ec_rate: %uus\n", j,
-				 motion_sensors[i].config[j].odr &
-					 ~ROUND_UP_FLAG,
-				 motion_sensors[i].config[j].ec_rate);
+			shell_print(sh, "%d - odr: %umHz, ec_rate: %uus", j,
+				    motion_sensors[i].config[j].odr &
+					    ~ROUND_UP_FLAG,
+				    motion_sensors[i].config[j].ec_rate);
 		}
 	}
 
 	/* First argument is on/off whether to display accel data. */
 	if (argc > 1) {
 		if (!parse_bool(argv[1], &val))
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		accel_disp = val;
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelinfo, command_display_accel_info, "on/off",
-			"Print motion sensor info, lid angle calculations.");
+SHELL_CMD_ARG_REGISTER(accelinfo, NULL,
+		       "Print motion sensor info, lid angle calculations.\n"
+		       "Usage: accelinfo on/off",
+		       command_display_accel_info, 1, 1);
 #endif /* CONFIG_CMD_ACCEL_INFO */
 
 #endif /* CONFIG_CMD_ACCELS */
@@ -2145,7 +2224,8 @@ static void print_spoof_mode_status(int id)
 }
 
 #ifdef CONFIG_CMD_ACCELSPOOF
-static int command_accelspoof(int argc, const char **argv)
+static int command_accelspoof(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
 	char *e;
 	int id, enable, i;
@@ -2153,12 +2233,12 @@ static int command_accelspoof(int argc, const char **argv)
 
 	/* There must be at least 1 parameter, the sensor id. */
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* First argument is sensor id. */
 	id = strtoi(argv[1], &e, 0);
 	if (id >= motion_sensor_count || id < 0)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	s = &motion_sensors[id];
 
@@ -2169,7 +2249,7 @@ static int command_accelspoof(int argc, const char **argv)
 	/* Enable/Disable spoof mode. */
 	if (argc >= 3) {
 		if (!parse_bool(argv[2], &enable))
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (enable) {
 			/*
@@ -2187,7 +2267,7 @@ static int command_accelspoof(int argc, const char **argv)
 					s->spoof_xyz[i] = s->raw_xyz[i];
 			} else {
 				/* It's either all or nothing. */
-				return EC_ERROR_PARAM_COUNT;
+				return -EINVAL;
 			}
 		}
 		if (enable)
@@ -2197,10 +2277,11 @@ static int command_accelspoof(int argc, const char **argv)
 		print_spoof_mode_status(id);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(accelspoof, command_accelspoof,
-			"id [on/off] [X] [Y] [Z]",
-			"Enable/Disable spoofing of sensor readings.");
+SHELL_CMD_ARG_REGISTER(accelspoof, NULL,
+		       "Enable/Disable spoofing of sensor readings.\n"
+		       "Usage: accelspoof id [on/off] [X] [Y] [Z]",
+		       command_accelspoof, 2, 4);
 #endif /* defined(CONFIG_CMD_ACCELSPOOF) */
 #endif /* defined(CONFIG_ACCEL_SPOOF_MODE) */

@@ -5,17 +5,23 @@
 
 #include "ap_power/ap_power_interface.h"
 #include "chipset.h"
+#include "console.h"
 #include "hooks.h"
 #include "mock_chipset.h"
 #include "mock_input.h"
 #include "mock_switchcap.h"
 #include "system.h"
 
+#include <errno.h>
+#include <string.h>
+
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/kernel.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
 
 #define AP_PWRSEQ_NODE DT_NODELABEL(qcom_ap_pwrseq)
@@ -39,6 +45,14 @@ static void check_gpio_flags(const struct gpio_dt_spec *gpio,
 
 	zassert_ok(gpio_emul_flags_get(gpio->port, gpio->pin, &flags));
 	zassert_true((flags & expected_flags) == expected_flags);
+}
+
+static void *test_setup(void)
+{
+	k_sleep(K_MSEC(1));
+	zassert_true(shell_ready(get_ec_shell()));
+
+	return NULL;
 }
 
 static void test_before(void *f)
@@ -75,6 +89,7 @@ static void test_before(void *f)
 	mock_switchcap_reset_state();
 	mock_input_reset_state();
 	mock_chipset_reset_state();
+	shell_backend_dummy_clear_output(get_ec_shell());
 }
 
 static void power_on_to_s0(void)
@@ -824,4 +839,64 @@ ZTEST(qcom_ap_pwrseq, test_ap_rst_in_s3_wakes_to_s0)
 	zassert_equal(mock_get_hook_notify_count(HOOK_CHIPSET_RESUME), 1);
 }
 
-ZTEST_SUITE(qcom_ap_pwrseq, NULL, NULL, test_before, NULL, NULL);
+static void assert_powerinfo_output(const char *expected)
+{
+	const char *outbuffer;
+	size_t buffer_size;
+
+	shell_backend_dummy_clear_output(get_ec_shell());
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "powerinfo"));
+	outbuffer =
+		shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_not_null(strstr(outbuffer, expected), "Expected '%s' in '%s'",
+			 expected, outbuffer);
+}
+
+/*
+ * Verify chipset_get_power_info() and the 'powerinfo' console command report
+ * qcom_ap_pwrseq states and input signal bits across G3, S0, and S3.
+ */
+ZTEST(qcom_ap_pwrseq, test_powerinfo_states_and_signals)
+{
+	struct chipset_power_info info;
+
+	zassert_equal(chipset_get_power_info(NULL), -EINVAL);
+
+	/* G3: AP_RST asserted (active-low = 0), others deasserted -> BIT(0). */
+	zassert_ok(gpio_emul_input_set(ap_rst_gpio.port, ap_rst_gpio.pin, 0));
+	zassert_ok(gpio_emul_input_set(power_good_gpio.port,
+				       power_good_gpio.pin, 0));
+	zassert_ok(gpio_emul_input_set(ap_suspend_gpio.port,
+				       ap_suspend_gpio.pin, 0));
+	cros_switchcap_is_power_good_fake.return_val = false;
+
+	zassert_ok(chipset_get_power_info(&info));
+	zassert_equal(info.state, 0);
+	zassert_equal(strcmp(info.state_name, "G3"), 0);
+	zassert_equal(info.in_signals, BIT(0));
+	assert_powerinfo_output("power state 0 = G3, in 0x0001");
+
+	/* Restore idle G3 inputs before powering on to S0. */
+	zassert_ok(gpio_emul_input_set(ap_rst_gpio.port, ap_rst_gpio.pin, 1));
+	zassert_ok(gpio_emul_input_set(power_good_gpio.port,
+				       power_good_gpio.pin, 1));
+	cros_switchcap_is_power_good_fake.return_val = true;
+	power_on_to_s0();
+
+	/* S0: POWER_GOOD (BIT(1)) + switchcap PG (BIT(3)) -> 0x000a. */
+	assert_powerinfo_output("power state 2 = S0, in 0x000a");
+
+	/* S0 without switchcap PG -> BIT(1) only (0x0002). */
+	cros_switchcap_is_power_good_fake.return_val = false;
+	assert_powerinfo_output("power state 2 = S0, in 0x0002");
+
+	/* S3: POWER_GOOD + AP_SUSPEND (BIT(2)) + switchcap -> 0x000e. */
+	cros_switchcap_is_power_good_fake.return_val = true;
+	zassert_ok(gpio_emul_input_set(ap_suspend_gpio.port,
+				       ap_suspend_gpio.pin, 1));
+	k_msleep(50);
+	zassert_true(chipset_in_state(CHIPSET_STATE_SUSPEND));
+	assert_powerinfo_output("power state 4 = S3, in 0x000e");
+}
+
+ZTEST_SUITE(qcom_ap_pwrseq, NULL, test_setup, test_before, NULL, NULL);

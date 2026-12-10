@@ -24,8 +24,7 @@ ZTEST_USER(console_cmd_panic_output, test_panicinfo_bad_arg)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "panicinfo fish");
 
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 /* Test panicinfo with two arguments */
@@ -33,8 +32,7 @@ ZTEST_USER(console_cmd_panic_output, test_panicinfo_two_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "panicinfo go fish");
 
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 /* Fixture needed to save panic data state */

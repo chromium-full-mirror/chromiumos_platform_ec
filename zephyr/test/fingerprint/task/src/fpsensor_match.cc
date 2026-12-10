@@ -15,6 +15,10 @@
 #include <zephyr/ztest.h>
 #include <zephyr/ztest_assert.h>
 
+#include <array>
+#include <cerrno>
+#include <cinttypes>
+#include <cstdint>
 #include <drivers/fingerprint.h>
 #include <drivers/fingerprint_sim.h>
 #include <ec_commands.h>
@@ -23,6 +27,7 @@
 #include <flash.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <limits>
 #include <rollback.h>
 #include <rollback_private.h>
 
@@ -165,7 +170,10 @@ ZTEST_USER(fpsensor_match, test_match_no_templates_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_NO_TEMPLATES);
@@ -260,7 +268,10 @@ ZTEST_USER(fpsensor_match, test_match_no_match_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), EC_MKBP_FP_ERR_MATCH_NO);
 	zassert_equal(EC_MKBP_FP_MATCH_IDX(fp_events),
@@ -345,7 +356,10 @@ ZTEST_USER(fpsensor_match, test_match_success_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events), EC_MKBP_FP_ERR_MATCH_YES);
 	zassert_equal(EC_MKBP_FP_MATCH_IDX(fp_events), 0);
@@ -386,7 +400,10 @@ ZTEST_USER(fpsensor_match, test_match_success_template_updated_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_YES_UPDATED);
@@ -428,7 +445,10 @@ ZTEST_USER(fpsensor_match, test_match_success_template_update_failed_mkbp_event)
 	 * - Finger ID is 0
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_YES_UPDATE_FAILED);
@@ -723,7 +743,10 @@ ZTEST_USER(fpsensor_match, test_match_error_mkbp_event)
 	 * - Finger ID is FP_NO_SUCH_TEMPLATE
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_false(fp_events & EC_MKBP_FP_FINGER_DOWN);
 	zassert_true(fp_events & EC_MKBP_FP_MATCH);
 	zassert_equal(EC_MKBP_FP_ERRCODE(fp_events),
 		      EC_MKBP_FP_ERR_MATCH_NO_INTERNAL);
@@ -806,6 +829,353 @@ ZTEST_USER(fpsensor_match, test_match_no_templates_sets_invalid)
 		     "Invalid flag should be set if no templates are enrolled");
 }
 
+namespace
+{
+
+constexpr uint32_t kNoMatchedTemplateMkbpIdx =
+	FP_NO_SUCH_TEMPLATE &
+	(EC_MKBP_FP_MATCH_IDX_MASK >> EC_MKBP_FP_MATCH_IDX_OFFSET);
+
+void load_example_templates(uint16_t count)
+{
+	for (uint16_t i = 0; i < count; ++i) {
+		zassert_ok(ec_cmd_fp_template(
+			nullptr,
+			reinterpret_cast<const ec_params_fp_template *>(
+				example_template_encrypted),
+			sizeof(example_template_encrypted)));
+	}
+}
+
+void assert_match_mkbp_event(uint32_t expected_err, uint32_t expected_idx)
+{
+	uint32_t fp_events = 0;
+
+	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN,
+		      "Expected FINGER_DOWN first, got 0x%08" PRIx32,
+		      fp_events);
+
+	fp_get_next_event(reinterpret_cast<uint8_t *>(&fp_events));
+	const uint32_t expected_events =
+		EC_MKBP_FP_MATCH | expected_err |
+		(expected_idx << EC_MKBP_FP_MATCH_IDX_OFFSET);
+	zassert_equal(fp_events, expected_events,
+		      "fp_events=0x%08" PRIx32 " expected=0x%08" PRIx32
+		      " (finger_index=%" PRId32 ")",
+		      fp_events, expected_events, finger_index);
+}
+
+void assert_no_match_reported(uint32_t expected_err,
+			      uint8_t expected_timestamps_invalid)
+{
+	assert_match_mkbp_event(expected_err, kNoMatchedTemplateMkbpIdx);
+
+	const uint16_t secret_probe_fgr =
+		(finger_index >= 0 && finger_index < FP_MAX_FINGER_COUNT) ?
+			static_cast<uint16_t>(finger_index) :
+			0;
+	const ec_params_fp_read_match_secret secret_params = {
+		.fgr = secret_probe_fgr,
+	};
+	ec_response_fp_read_match_secret secret_response{};
+	zassert_equal(ec_cmd_fp_read_match_secret(nullptr, &secret_params,
+						  &secret_response),
+		      EC_RES_TIMEOUT);
+
+	ec_response_fp_stats stats{};
+	zassert_ok(ec_cmd_fp_stats(nullptr, &stats));
+	zassert_equal(stats.timestamps_invalid, expected_timestamps_invalid);
+	zassert_equal(stats.template_matched,
+		      static_cast<int8_t>(FP_NO_SUCH_TEMPLATE));
+
+	zassert_ok(ec_cmd_fp_info_v3(nullptr, test_info_buffer,
+				     test_info_buffer_size));
+	zassert_equal(test_info_buffer->template_info.template_dirty, 0);
+}
+
+void assert_match_internal_error()
+{
+	assert_no_match_reported(EC_MKBP_FP_ERR_MATCH_NO_INTERNAL,
+				 FPSTATS_MATCHING_INV);
+}
+
+void assert_valid_match_accepted(uint16_t expected_idx)
+{
+	assert_match_mkbp_event(EC_MKBP_FP_ERR_MATCH_YES, expected_idx);
+
+	ec_response_fp_stats stats{};
+	zassert_ok(ec_cmd_fp_stats(nullptr, &stats));
+	zassert_equal(stats.timestamps_invalid, 0);
+	zassert_equal(stats.template_matched, expected_idx);
+
+	const ec_params_fp_read_match_secret secret_params = {
+		.fgr = expected_idx,
+	};
+	ec_response_fp_read_match_secret secret_response{};
+	zassert_ok(ec_cmd_fp_read_match_secret(nullptr, &secret_params,
+					       &secret_response));
+	zassert_mem_equal(secret_response.positive_match_secret,
+			  example_positive_match_secret,
+			  sizeof(secret_response.positive_match_secret));
+}
+
+} // namespace
+
+ZTEST_USER(fpsensor_match, test_match_out_of_range_index_resets_mkbp_idx)
+{
+	/*
+	 * Include -2 (low 4 bits 0xe) and -16 / INT32_MIN (low 4 bits 0x0,
+	 * which would collide with enrolled slot 0) alongside -1, INT32_MAX,
+	 * and FP_MAX_FINGER_COUNT to ensure out-of-range indices are reset.
+	 */
+	static constexpr auto kInvalidIndices = std::to_array<int32_t>({
+		-1,
+		-2,
+		-16,
+		std::numeric_limits<int32_t>::min(),
+		FP_MAX_FINGER_COUNT,
+		std::numeric_limits<int32_t>::max(),
+	});
+
+	load_example_templates(1);
+
+	match_result = FP_MATCH_RESULT_MATCH_UPDATED;
+	finger_updated_bitmap = BIT(0);
+	mock_alg_match_fake.custom_fake = custom_match;
+
+	for (const int32_t invalid_index : kInvalidIndices) {
+		mock_alg_match_fake.call_count = 0;
+		finger_index = invalid_index;
+		trigger_match_attempt(FP_MODE_MATCH);
+
+		zassert_equal(mock_alg_match_fake.call_count, 1);
+		assert_match_internal_error();
+	}
+}
+
+ZTEST_USER(fpsensor_match, test_match_max_valid_index_reports_mkbp_idx)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+	constexpr uint16_t kMaxValidIndex = FP_MAX_FINGER_COUNT - 1;
+
+	load_example_templates(FP_MAX_FINGER_COUNT);
+
+	match_result = FP_MATCH_RESULT_MATCH;
+	finger_index = kMaxValidIndex;
+	finger_updated_bitmap = 0;
+	mock_alg_match_fake.custom_fake = custom_match;
+
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	assert_valid_match_accepted(kMaxValidIndex);
+}
+
+ZTEST_USER(fpsensor_match, test_match_error_mutating_index_resets_mkbp_idx)
+{
+	load_example_templates(1);
+
+	/* Simulate template update failure (< 0) after matching slot 0. */
+	match_result = -EINVAL;
+	finger_index = 0;
+	finger_updated_bitmap = BIT(0);
+	mock_alg_match_fake.custom_fake = custom_match;
+
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	assert_match_internal_error();
+}
+
+ZTEST_USER(fpsensor_match, test_no_match_mutating_index_resets_mkbp_idx)
+{
+	static constexpr auto kMutatedIndices = std::to_array<int32_t>({
+		0,
+		-2,
+	});
+
+	load_example_templates(1);
+
+	match_result = FP_MATCH_RESULT_NO_MATCH;
+	mock_alg_match_fake.custom_fake = custom_match;
+
+	for (const int32_t mutated_index : kMutatedIndices) {
+		mock_alg_match_fake.call_count = 0;
+		finger_index = mutated_index;
+		trigger_match_attempt(FP_MODE_MATCH);
+
+		zassert_equal(mock_alg_match_fake.call_count, 1);
+		assert_no_match_reported(EC_MKBP_FP_ERR_MATCH_NO, 0);
+	}
+}
+
+ZTEST_USER(fpsensor_match, test_match_unwritten_index_rejected)
+{
+	load_example_templates(1);
+
+	/* Return a positive match without populating *match_index. */
+	mock_alg_match_fake.return_val = FP_MATCH_RESULT_MATCH;
+
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	assert_match_internal_error();
+}
+
+ZTEST_USER(fpsensor_match, test_match_passes_single_valid_templ_count)
+{
+	load_example_templates(1);
+	mock_alg_match_fake.return_val = FP_MATCH_RESULT_NO_MATCH;
+
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	zassert_equal(mock_alg_match_fake.arg2_val, 1);
+}
+
+ZTEST_USER(fpsensor_match, test_match_passes_max_valid_templ_count)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+
+	load_example_templates(FP_MAX_FINGER_COUNT);
+	mock_alg_match_fake.return_val = FP_MATCH_RESULT_NO_MATCH;
+
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	zassert_equal(mock_alg_match_fake.arg2_val, FP_MAX_FINGER_COUNT);
+}
+
+ZTEST_USER(fpsensor_match, test_match_rejects_templ_valid_above_max)
+{
+	static_assert(FP_MAX_FINGER_COUNT <
+		      std::numeric_limits<uint16_t>::max());
+
+	/* Inject directly since public host commands reject overflow. */
+	global_context.templ_valid = FP_MAX_FINGER_COUNT + 1;
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 0);
+	assert_match_internal_error();
+}
+
+ZTEST_USER(fpsensor_match, test_match_rejects_templ_valid_uint16_max)
+{
+	static_assert(FP_MAX_FINGER_COUNT <
+		      std::numeric_limits<uint16_t>::max());
+
+	global_context.templ_valid = std::numeric_limits<uint16_t>::max();
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 0);
+	assert_match_internal_error();
+}
+
+ZTEST_USER(fpsensor_match, test_match_last_valid_nonzero_index_succeeds)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+
+	/* Load two templates (templ_valid == 2, valid indices are 0 and 1). */
+	load_example_templates(2);
+
+	match_result = FP_MATCH_RESULT_MATCH;
+	finger_index = 1;
+	mock_alg_match_fake.custom_fake = custom_match;
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	assert_valid_match_accepted(1);
+}
+
+ZTEST_USER(fpsensor_match, test_match_index_beyond_valid_templates_fails)
+{
+	static_assert(FP_MAX_FINGER_COUNT >= 2);
+
+	static constexpr auto kUnloadedIndices = std::to_array<int32_t>({
+		1,
+		FP_MAX_FINGER_COUNT - 1,
+	});
+
+	/* Load a single template (templ_valid == 1, valid index is 0). */
+	load_example_templates(1);
+
+	/* Return indices within capacity but outside templ_valid. */
+	match_result = FP_MATCH_RESULT_MATCH_UPDATED;
+	mock_alg_match_fake.custom_fake = custom_match;
+
+	for (const int32_t invalid_index : kUnloadedIndices) {
+		mock_alg_match_fake.call_count = 0;
+		finger_index = invalid_index;
+		finger_updated_bitmap = BIT(invalid_index);
+		trigger_match_attempt(FP_MODE_MATCH);
+
+		zassert_equal(mock_alg_match_fake.call_count, 1);
+		assert_match_internal_error();
+	}
+}
+
+namespace
+{
+/* -1 isn't a valid EC status, so a fake that never ran can't pass. */
+struct PreemptedMatchResult {
+	int cancel = -1;
+	uint32_t mode_after_cancel = std::numeric_limits<uint32_t>::max();
+	int establish_session = -1;
+};
+PreemptedMatchResult preempted_match;
+
+/*
+ * Stands in for the matching algorithm, which runs on fp_task: cancels the
+ * match with FP_MODE(0) and tries to establish a session, like host commands
+ * preempting fp_task.
+ */
+int cancel_and_establish_session_in_match(const fingerprint_algorithm *, void *,
+					  uint32_t, const uint8_t *, bool,
+					  int32_t *match_index,
+					  uint32_t *update_bitmap)
+{
+	ec_params_fp_mode cancel_params = { .mode = 0 };
+	ec_response_fp_mode response = {
+		.mode = std::numeric_limits<uint32_t>::max(),
+	};
+	ec_params_fp_establish_session session_params{};
+
+	preempted_match.cancel =
+		ec_cmd_fp_mode(nullptr, &cancel_params, &response);
+	preempted_match.mode_after_cancel = response.mode;
+	preempted_match.establish_session =
+		ec_cmd_fp_establish_session(nullptr, &session_params);
+	*match_index = 0;
+	*update_bitmap = 0;
+	return FP_MATCH_RESULT_MATCH;
+}
+} // namespace
+
+ZTEST_USER(fpsensor_match, test_establish_session_busy_during_match)
+{
+	preempted_match = {};
+
+	load_example_templates(1);
+
+	/* Pretend that the session nonce was generated. */
+	global_context.fp_encryption_status |= FP_CONTEXT_SESSION_NONCE_SET;
+
+	mock_alg_match_fake.custom_fake = cancel_and_establish_session_in_match;
+	trigger_match_attempt(FP_MODE_MATCH);
+
+	zassert_equal(mock_alg_match_fake.call_count, 1);
+	zassert_equal(preempted_match.cancel, EC_RES_SUCCESS);
+	/* The mode was cleared, so BUSY must come from fp_task's state. */
+	zassert_equal(preempted_match.mode_after_cancel, 0u);
+	zassert_equal(preempted_match.establish_session, EC_RES_BUSY);
+	/* BUSY must not reset the context: the template is still loaded. */
+	zassert_equal(global_context.templ_valid, 1);
+
+	/* fp_task is done with the match. */
+	zassert_false(fp_task_session_busy());
+}
+
 static void *fpsensor_setup(void)
 {
 	struct ec_params_fp_seed fp_seed_params = {
@@ -863,7 +1233,6 @@ static void fpsensor_before(void *f)
 		.action = FP_CONTEXT_ASYNC,
 		.userid = FAKE_USER_ID,
 	};
-	uint32_t fp_events;
 
 	fingerprint_set_state(fp_sim, &state);
 	RESET_FAKE(mkbp_send_event);
@@ -890,7 +1259,14 @@ static void fpsensor_before(void *f)
 	ec_cmd_fp_context_v1(NULL, &fp_context_params);
 
 	/* Clear MKBP events from previous tests. */
-	fp_get_next_event((uint8_t *)&fp_events);
+	fp_clear_events();
 }
 
-ZTEST_SUITE(fpsensor_match, NULL, fpsensor_setup, fpsensor_before, NULL, NULL);
+static void fpsensor_after(void *)
+{
+	/* Some tests pretend that a session nonce was generated. */
+	global_context.fp_encryption_status &= ~FP_CONTEXT_SESSION_NONCE_SET;
+}
+
+ZTEST_SUITE(fpsensor_match, nullptr, fpsensor_setup, fpsensor_before,
+	    fpsensor_after, nullptr);

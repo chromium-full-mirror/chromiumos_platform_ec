@@ -40,7 +40,7 @@
 			gpios = <&gpioa 1 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
 		};
 		gpio_ec_en_edp_bl: ec_en_edp_bl {
-			gpios = <&gpiod 3 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <&gpiod 3 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_LOW)>;
 			enum-name = "GPIO_ENABLE_BACKLIGHT";
 		};
 		gpio_ec_soc_wake_odl: ec_soc_wake_odl {
@@ -89,10 +89,6 @@
 		gpio_fp_btn_ign: fp_btn_ign {
 			gpios = <&gpiof 5 GPIO_INPUT>;
 		};
-		/* KB_LOCK_EC_IN */
-		gpio_kb_lock_ec_in: kb_lock_ec_in {
-			gpios = <&gpiob 5 GPIO_INPUT>;
-		};
 		gpio_ec_soc_rtcrst_r_n: ec_soc_rtcrst_r_n {
 			gpios = <&gpio7 6 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
 		};
@@ -120,15 +116,16 @@
 			<&gpio4 1 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio3 4 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpioc 7 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			<&gpioa 2 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpioa 7 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio9 7 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio8 1 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio3 2 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpioe 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			<&gpiob 4 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio9 6 (GPIO_INPUT | GPIO_PULL_DOWN)>,
 			<&gpio9 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
-			<&gpio5 6 (GPIO_INPUT | GPIO_PULL_DOWN)>;
+			<&gpio5 6 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 3 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 2 (GPIO_INPUT | GPIO_PULL_DOWN)>,
+			<&gpioc 4 (GPIO_INPUT | GPIO_PULL_DOWN)>;
 	};
 };

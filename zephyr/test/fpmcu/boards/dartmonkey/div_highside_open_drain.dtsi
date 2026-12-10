@@ -1,0 +1,8 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+&div_highside {
+	gpios = <&gpio0 1 (GPIO_OUTPUT_LOW | GPIO_OPEN_DRAIN)>;
+};

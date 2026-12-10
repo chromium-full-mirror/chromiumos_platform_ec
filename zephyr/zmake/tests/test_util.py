@@ -83,3 +83,68 @@ def test_locate_cros_checkout(tmp_path, monkeypatch, marker, is_dir):
     monkeypatch.chdir(subdir)
 
     assert util.locate_cros_checkout() == tmp_path.resolve()
+
+
+def test_locate_cros_checkout_from_file(tmp_path, monkeypatch):
+    """Test locate_cros_checkout falls back to __file__ parents."""
+    checkout = tmp_path / "cros"
+    (checkout / ".repo").mkdir(parents=True)
+
+    monkeypatch.delenv("CROS_WORKON_SRCROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(util, "__file__", str(checkout / "ec/util.py"))
+
+    assert util.locate_cros_checkout() == checkout
+
+
+def test_get_default_build_dir(tmp_path):
+    """Test get_default_build_dir returns <ec_dir>/build/zephyr."""
+    ec_dir = tmp_path / "src/platform/ec"
+    expected = tmp_path / "src/platform/ec/build/zephyr"
+    assert util.get_default_build_dir(ec_dir) == expected
+    assert util.get_default_build_dir(str(ec_dir)) == expected
+
+
+def test_get_default_build_dir_citc(tmp_path, monkeypatch):
+    """Test get_default_build_dir in a CitC checkout outside the chroot."""
+    id_file = tmp_path / "citc/.citc/workspace_id"
+    id_file.parent.mkdir(parents=True)
+    id_file.write_text("user/123\n", encoding="utf-8")
+    ec_dir = tmp_path / "citc/src/platform/ec"
+    out_rel = "cros/cog/workspaces/user/123/out/build/zephyr"
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    assert util.get_default_build_dir(ec_dir) == tmp_path / "xdg" / out_rel
+
+    monkeypatch.delenv("XDG_STATE_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert util.get_default_build_dir(ec_dir) == (
+        tmp_path / ".local/state" / out_rel
+    )
+
+
+@pytest.mark.parametrize(
+    ("workspace_id", "ec_dir", "expected"),
+    (
+        ("user/123", "/mnt/host/source/src/platform/ec", "/build/zephyr"),
+        (
+            None,
+            "/mnt/host/source/src/platform/ec",
+            "/mnt/host/source/src/platform/ec/build/zephyr",
+        ),
+        (
+            "user/123",
+            "/tmp/shadow/src/platform/ec",
+            "/tmp/shadow/src/platform/ec/build/zephyr",
+        ),
+    ),
+)
+def test_get_default_build_dir_chroot(
+    monkeypatch, workspace_id, ec_dir, expected
+):
+    """Test get_default_build_dir inside the chroot."""
+    monkeypatch.delenv("CROS_COG_WORKSPACE_ID", raising=False)
+    if workspace_id:
+        monkeypatch.setenv("CROS_COG_WORKSPACE_ID", workspace_id)
+
+    assert util.get_default_build_dir(ec_dir) == pathlib.Path(expected)

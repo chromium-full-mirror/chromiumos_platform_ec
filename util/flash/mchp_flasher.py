@@ -88,6 +88,9 @@ class MchpFlasher(BaseEcFlasher):
         """Release fw_up and pulse cold reset to boot the updated firmware."""
         if not self.servo:
             return
+        if self._hold_reset_active:
+            self.servo.set("fw_up", "off")
+            return
         self.servo.set_many(
             [("cold_reset", "on"), ("fw_up", "off"), ("cold_reset", "off")]
         )

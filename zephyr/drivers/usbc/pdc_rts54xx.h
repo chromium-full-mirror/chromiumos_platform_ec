@@ -17,6 +17,9 @@
  */
 #define RTS54XX_BLOCK_READ_CMD 0x80
 
+/** Maximum number of back-to-back ARA reads in a single handle_irqs() pass */
+#define RTS54XX_MAX_IRQ_LOOP_COUNT 10
+
 /**
  * @brief Offsets of data fields in the GET_IC_STATUS response
  *
@@ -82,6 +85,18 @@ rts54xx_unpack_get_ic_status_response(uint8_t *rx_buf, struct pdc_info_t *info)
 		rx_buf[RTS54XX_GET_IC_STATUS_FWVER_MAJOR_OFFSET] << 16 |
 		rx_buf[RTS54XX_GET_IC_STATUS_FWVER_MINOR_OFFSET] << 8 |
 		rx_buf[RTS54XX_GET_IC_STATUS_FWVER_PATCH_OFFSET];
+
+	const uint8_t fw_major = PDC_FWVER_GET_MAJOR(info->fw_version);
+
+	if (fw_major >= 16) {
+		info->fw_series = PDC_FW_SERIES_RTK_RELEASE;
+	} else if (fw_major == 1) {
+		info->fw_series = PDC_FW_SERIES_RTK_TEST;
+	} else if (fw_major == 0 || fw_major == 2) {
+		info->fw_series = PDC_FW_SERIES_RTK_BRINGUP;
+	} else {
+		info->fw_series = PDC_FW_SERIES_INVALID;
+	}
 
 	/* Realtek VID: Data Byte9..10 (little-endian) */
 	info->vid = rx_buf[RTS54XX_GET_IC_STATUS_VID_H] << 8 |

@@ -4,41 +4,92 @@
 
 """ITE (it83xx / it8xxx2) I2C and UART EC flasher implementations."""
 
+import argparse
+from collections.abc import Sequence
 import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+from typing import Optional
 
 from flash.flasher_base import BaseEcFlasher
 from flash.helpers import get_preserve_ranges
 from flash.helpers import locate_tool
 from flash.helpers import parse_fmap_areas
 from flash.helpers import preserve_sections_with_cur_image
+from flash.servo_utils import ServoDriver
 from flash.servo_utils import ServoError
 
 
 logger = logging.getLogger(__name__)
 
 
+def _stream_iteflash(cmd: Sequence[str]) -> tuple[int, str]:
+    """Runs iteflash and forwards unbuffered stderr chunks to sys.stderr.
+
+    Args:
+        cmd: Command and arguments to execute iteflash.
+
+    Returns:
+        A `(returncode, stderr_text)` tuple.
+    """
+    chunks: list[str] = []
+    with subprocess.Popen(cmd, stderr=subprocess.PIPE, bufsize=0) as proc:
+        try:
+            while proc.stderr is not None:
+                chunk = proc.stderr.read(256)
+                if not chunk:
+                    break
+                text = chunk.decode("utf-8", errors="replace")
+                sys.stderr.write(text)
+                sys.stderr.flush()
+                chunks.append(text)
+            return proc.wait(), "".join(chunks)
+        except BaseException:
+            proc.kill()
+            raise
+
+
 class _IteBaseFlasher(BaseEcFlasher):
     """Shared base class for ITE EC flashers."""
 
     def _get_controller(self) -> str:
-        """Return the active servo controller ('servo_micro', 'c2d2', 'ccd', or raw type)."""
+        """Returns the active servo controller name.
+
+        Queries ``servo_type`` first and only consults ``active_dut_controller``
+        for dual-controller setups (or when ``servo_type`` is empty), avoiding
+        ``active_dut_controller`` on single-controller setups (b/591842058).
+
+        Returns:
+            One of ``'servo_micro'``, ``'c2d2'``, ``'ccd'``, the raw controller
+            type string, or ``''`` when no servo is attached.
+
+        Raises:
+            ServoError: If ``active_dut_controller`` reports ``'neither'`` on a
+                dual-controller setup or when ``servo_type`` is empty.
+        """
         if not self.servo:
             return ""
-        ctrl = self.servo.get("active_dut_controller", default="")
-        if not ctrl:
-            ctrl = self.servo.get("servo_type", default="")
-        if "servo_micro" in ctrl:
+        servo_type = self.servo.get("servo_type", default="")
+        controller = servo_type
+        if not servo_type or "_and_" in servo_type:
+            active_controller = self.servo.get(
+                "active_dut_controller", default=""
+            )
+            if active_controller == "neither":
+                raise ServoError("Could not determine servo V4 active device")
+            if active_controller:
+                controller = active_controller
+        if "servo_micro" in controller:
             return "servo_micro"
-        if "c2d2" in ctrl:
+        if "c2d2" in controller:
             return "c2d2"
-        if "ccd" in ctrl:
+        if "ccd" in controller:
             return "ccd"
-        return ctrl
+        return controller
 
     def _is_ccd(self) -> bool:
         """Return True if the active servo interface is CCD."""
@@ -47,6 +98,27 @@ class _IteBaseFlasher(BaseEcFlasher):
 
 class IteI2cFlasher(_IteBaseFlasher):
     """Flasher implementation for ITE ECs over I2C using iteflash."""
+
+    MAX_DFU_ATTEMPTS = 5
+    _CHIP_ID_ERR = "Failed to get ITE chip ID"
+
+    def __init__(
+        self, servo: Optional[ServoDriver], args: argparse.Namespace
+    ) -> None:
+        super().__init__(servo, args)
+        self._usbc_charging_active = False
+
+    def _use_usbc_charging(self) -> bool:
+        """Returns True when non-PD USB-C charging mode is needed."""
+        if not self.servo:
+            return False
+        servo_type = self.servo.get("servo_type", default="")
+        if "servo_v4" not in servo_type:
+            return False
+        return (
+            getattr(self.args, "usbc_charging", False) is True
+            or getattr(self.args, "chip", "") == "ite_i2c_usbc_charging"
+        )
 
     def _get_serial(self) -> str:
         """Return the servo serial number for USB I2C transport."""
@@ -61,16 +133,23 @@ class IteI2cFlasher(_IteBaseFlasher):
             return self.servo.get("ccd_serialname", default="")
         return self.servo.get("serialname", default="")
 
-    def _enter_dfu_mode(self) -> None:
-        """Reset EC and send the ITE special debugger waveform."""
+    def _enter_dfu_mode(self, reset_ec: bool = True) -> None:
+        """Resets EC and sends the ITE special debugger waveform.
+
+        Args:
+            reset_ec: Whether to pulse EC reset before sending the waveform.
+        """
         if not self.servo:
             return
         controller = self._get_controller()
 
-        if controller == "c2d2":
-            self.servo.set("gsc_ec_reset", "off")
-        elif self.servo.has_control("cold_reset"):
-            self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
+        if reset_ec:
+            if controller == "c2d2":
+                self.servo.set("gsc_ec_reset", "off")
+            elif self.servo.has_control("cold_reset"):
+                self.servo.set_many(
+                    [("cold_reset", "on"), ("cold_reset", "off")]
+                )
 
         if controller in ("servo_micro", "c2d2"):
             # Get-only control: reading it sends the waveform.
@@ -98,13 +177,14 @@ class IteI2cFlasher(_IteBaseFlasher):
             self.servo.set("gsc_idle_level", "active")
 
     def prepare_dut(self) -> None:
-        """Configure I2C muxes, EC reset, and ITE DFU/debugger waveform."""
+        """Configures I2C muxes, charging mode, EC reset, and ITE DFU mode."""
         if not self.servo:
             return
 
         controller = self._get_controller()
 
         if controller == "c2d2":
+            self.servo.save_state("gsc_ec_reset", "off")
             self.servo.set("gsc_ec_reset", "on")
             self.servo.save_state("i2c_ec_bus_speed")
             self.servo.set("i2c_ec_bus_speed", "400")
@@ -114,12 +194,24 @@ class IteI2cFlasher(_IteBaseFlasher):
         if self.servo.has_control("dut_i2c_mux"):
             logger.info("Switching DUT I2C Mux to ec_prog")
             self.servo.save_state("dut_i2c_mux")
-            self.servo.set("dut_i2c_mux", "ec_prog")
+            try:
+                self.servo.set("dut_i2c_mux", "ec_prog")
+            except ServoError as err:
+                logger.warning(
+                    "dut_i2c_mux did not respond (unpopulated on board); "
+                    "skipping mux switch: %s",
+                    err,
+                )
 
         if self.servo.has_control("dut_i2c_en"):
             logger.info("Enabling I2C programming")
             self.servo.save_state("dut_i2c_en")
             self.servo.set("dut_i2c_en", "on")
+
+        reset_ec = True
+        if self._use_usbc_charging():
+            self._enable_usbc_charging()
+            reset_ec = False
 
         if controller == "ccd":
             ccd_i2c = self.servo.get("ccd_i2c_en", default="")
@@ -134,18 +226,104 @@ class IteI2cFlasher(_IteBaseFlasher):
             except ServoError:
                 pass
 
-        self._enter_dfu_mode()
+        self._enter_dfu_mode(reset_ec=reset_ec)
 
-    def cleanup_dut(self) -> None:
-        """Deassert sysrst after CCD ITE I2C flashing."""
+    def _enable_usbc_charging(self) -> None:
+        """Switches servo_v4 to non-PD USB-C charging and bounces CC."""
         if not self.servo:
             return
-        if self._is_ccd():
+        if self.servo.has_control("cold_reset"):
+            self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
+            self.servo.set("cold_reset", "on")
+        logger.info("Disable servo watchdogs")
+        self.servo.disable_watchdogs()
+        logger.info("Switching servo_v4 to USB-C (non-PD) charging")
+        self._usbc_charging_active = True
+        self.servo.set("usbc_charging", "1A5")
+        if not self.args.dry_run:
+            time.sleep(2)
+        logger.info("Disconnect/reconnect CC lines to reconnect CCD")
+        self.servo.set("servo_v4p1_uart_cmd", "cc off")
+        self.servo.set("servo_v4p1_uart_cmd", "cc on")
+        if not self.args.dry_run:
+            time.sleep(2)
+        if self.servo.has_control("cold_reset"):
+            self.servo.set("cold_reset", "off")
+
+    def _restore_pd_charging(self, is_ccd: bool) -> None:
+        """Restores servo_v4 USB-PD charging and waits for PD negotiation.
+
+        Args:
+            is_ccd: Whether the active servo controller is CCD.
+        """
+        if not self.servo:
+            return
+        if self.servo.has_control("cold_reset"):
+            try:
+                self.servo.set("cold_reset", "on")
+            except ServoError:
+                pass
+        logger.info("Restoring servo_v4 to PD charging")
+        self.servo.set("servo_pd_role", "src")
+        logger.info("Disconnect/reconnect CC lines to reconnect CCD")
+        self.servo.set("servo_v4p1_uart_cmd", "cc off")
+        self.servo.set("servo_v4p1_uart_cmd", "cc on")
+        if not self.args.dry_run:
+            time.sleep(2)
+        if self.servo.has_control("cold_reset"):
+            self.servo.set("cold_reset", "off")
+        if is_ccd:
+            try:
+                self.servo.set("ccd_ec_boot_mode_uut", "off")
+                self.servo.set("ccd_ec_boot_mode_bitbang", "off")
+            except ServoError:
+                pass
+        if not self.args.dry_run:
+            time.sleep(3)
+
+    def cleanup_dut(self) -> None:
+        """Restores USB-PD charging and deasserts sysrst after ITE flash."""
+        if not self.servo:
+            return
+        is_ccd = self._is_ccd()
+        if self._usbc_charging_active:
+            self._restore_pd_charging(is_ccd)
+        if is_ccd:
             logger.info("Deasserting sysrst to allow AP boot")
             try:
                 self.servo.set("gsc_uart_cmd", "sysrst deassert")
             except ServoError:
                 pass
+
+    def _run_iteflash(self, cmd: Sequence[str]) -> None:
+        """Runs iteflash, retrying DFU entry if the chip ID probe fails.
+
+        Args:
+            cmd: Command and arguments to execute iteflash.
+
+        Raises:
+            subprocess.CalledProcessError: If iteflash fails with a non-chip-ID
+                error or still fails after `MAX_DFU_ATTEMPTS` attempts.
+        """
+        for attempt in range(1, self.MAX_DFU_ATTEMPTS + 1):
+            rc, err_text = _stream_iteflash(cmd)
+            if rc == 0:
+                return
+            if (
+                not self.servo
+                or self._CHIP_ID_ERR not in err_text
+                or attempt >= self.MAX_DFU_ATTEMPTS
+            ):
+                raise subprocess.CalledProcessError(rc, cmd, stderr=err_text)
+            logger.warning(
+                "ITE chip ID check failed (attempt %d/%d); "
+                "re-entering DFU mode...",
+                attempt,
+                self.MAX_DFU_ATTEMPTS,
+            )
+            if self._get_controller() == "c2d2":
+                self.servo.set("gsc_ec_reset", "on")
+            self._enter_dfu_mode()
 
     def execute_flash(self) -> None:
         """Read or write the ITE EC flash using iteflash."""
@@ -160,29 +338,16 @@ class IteI2cFlasher(_IteBaseFlasher):
         if controller == "ccd":
             cmd.append("--block-write-size=256")
 
-        ap_rst_pin = ""
-        if self.servo and self.servo.has_control("ite_ap_rst_pin"):
+        preserve_pin = ""
+        if self.servo and self.servo.has_control("ite_dbgr_preserve_pin"):
             try:
-                ap_rst_pin = self.servo.get("ite_ap_rst_pin", default="")
+                preserve_pin = self.servo.get(
+                    "ite_dbgr_preserve_pin", default=""
+                )
             except ServoError:
-                ap_rst_pin = ""
-        board_lower = (getattr(self.args, "board", "") or "").lower()
-        if ap_rst_pin and "Problem with" not in ap_rst_pin:
-            cmd.append(f"--dbgr-preserve-pin={ap_rst_pin}")
-        elif board_lower in (
-            "corsola",
-            "krabby",
-            "tentacruel",
-            "magikarp",
-            "chinchou",
-            "skitty",
-            "veluza",
-            "staryu",
-            "wugtrio",
-            "starmie",
-            "wyrdeer",
-        ):
-            cmd.append("--dbgr-preserve-pin=G1")
+                preserve_pin = ""
+        if preserve_pin and "Problem with" not in preserve_pin:
+            cmd.append(f"--dbgr-preserve-pin={preserve_pin}")
 
         if self.args.verbose:
             cmd.append("--debug")
@@ -191,7 +356,7 @@ class IteI2cFlasher(_IteBaseFlasher):
             cmd.append(f"--read={self.args.read}")
             logger.info("Reading EC firmware using iteflash: %s", " ".join(cmd))
             if not self.args.dry_run:
-                subprocess.run(cmd, check=True)
+                self._run_iteflash(cmd)
             return
 
         if not self.args.image or not os.path.exists(self.args.image):
@@ -221,7 +386,7 @@ class IteI2cFlasher(_IteBaseFlasher):
                         "FMAP sections..."
                     )
                     if not self.args.dry_run:
-                        subprocess.run(read_cmd, check=True)
+                        self._run_iteflash(read_cmd)
                         temp_new = os.path.join(temp_dir, "ec.new.cpy.bin")
                         shutil.copyfile(target_img, temp_new)
                         if preserve_sections_with_cur_image(
@@ -241,7 +406,7 @@ class IteI2cFlasher(_IteBaseFlasher):
                 " ".join(write_cmd),
             )
             if not self.args.dry_run:
-                subprocess.run(write_cmd, check=True)
+                self._run_iteflash(write_cmd)
 
 
 class IteUartFlasher(_IteBaseFlasher):
@@ -331,12 +496,22 @@ class IteUartFlasher(_IteBaseFlasher):
         if not self.servo:
             return
         controller = self._get_controller()
+        if self._hold_reset_active:
+            if controller == "ccd":
+                self.servo.set("ccd_ec_boot_mode_uut", "off")
+                self.servo.set("ccd_ec_boot_mode_bitbang", "off")
+                logger.info("Deasserting sysrst on CCD...")
+                try:
+                    self.servo.set("gsc_uart_cmd", "sysrst deassert")
+                except ServoError:
+                    pass
+            return
         if controller == "ccd":
-            self.servo.set("cold_reset", "off")
+            self.servo.set("gsc_ec_reset", "off")
             self.servo.set("ccd_ec_boot_mode_uut", "off")
             self.servo.set("ccd_ec_boot_mode_bitbang", "off")
-            self.servo.set("cold_reset", "on")
-            self.servo.set("cold_reset", "off")
+            self.servo.set("gsc_ec_reset", "on")
+            self.servo.set("gsc_ec_reset", "off")
             logger.info("Deasserting sysrst on CCD...")
             try:
                 self.servo.set("gsc_uart_cmd", "sysrst deassert")

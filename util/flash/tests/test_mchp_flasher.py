@@ -82,6 +82,68 @@ class TestMchpFlasher(unittest.TestCase):
             ]
         )
 
+    def test_run_hold_reset(self) -> None:
+        """Releases fw_up without releasing cold_reset when --hold_reset is set."""
+        self.args.hold_reset = True
+        self.args.try_apshutdown = False
+        self.args.usbc_charging = False
+        self.args.verify = False
+        self.servo.has_control.return_value = True
+
+        with patch.object(
+            self.flasher, "execute_flash", autospec=True
+        ) as mock_execute:
+            self.flasher.run()
+
+        mock_execute.assert_called_once_with()
+        # Only prepare_dut calls set_many; cleanup_dut only clears fw_up.
+        self.assertEqual(self.servo.set_many.call_count, 1)
+        self.servo.set.assert_has_calls(
+            [call("cold_reset", "on"), call("fw_up", "off")]
+        )
+        self.assertNotIn(
+            call("cold_reset", "off"), self.servo.set.call_args_list
+        )
+        self.servo.restore_state.assert_called_once_with(
+            skip_controls=frozenset({"cold_reset"})
+        )
+
+    def test_run_hold_reset_ccd_and_c2d2(self) -> None:
+        """Holds gsc_ec_reset and clears fw_up on CCD and C2D2."""
+        cases = (
+            (
+                "servo_v4p1_with_ccd_ti50",
+                frozenset({"cold_reset", "gsc_ec_reset"}),
+            ),
+            (
+                "servo_v4p1_with_c2d2",
+                frozenset({"gsc_ec_reset"}),
+            ),
+        )
+        for servo_type, expected_skip in cases:
+            with self.subTest(servo_type=servo_type):
+                self.servo.reset_mock()
+                self.servo.get.return_value = servo_type
+                self.servo.has_control.return_value = True
+                self.args.hold_reset = True
+                self.args.try_apshutdown = False
+                self.args.usbc_charging = False
+                self.args.verify = False
+
+                with patch.object(
+                    self.flasher, "execute_flash", autospec=True
+                ) as mock_execute:
+                    self.flasher.run()
+
+                mock_execute.assert_called_once_with()
+                self.assertEqual(self.servo.set_many.call_count, 1)
+                self.servo.set.assert_has_calls(
+                    [call("gsc_ec_reset", "on"), call("fw_up", "off")]
+                )
+                self.servo.restore_state.assert_called_once_with(
+                    skip_controls=expected_skip
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

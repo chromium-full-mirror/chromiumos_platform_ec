@@ -3,7 +3,10 @@
  * found in the LICENSE file.
  */
 
+#include <errno.h>
+
 #include <ap_power/ap_power_interface.h>
+#include <ap_power/ap_pwrseq.h>
 #include <x86_non_dsx_common_pwrseq_sm_handler.h>
 
 LOG_MODULE_DECLARE(ap_pwrseq, CONFIG_AP_PWRSEQ_LOG_LEVEL);
@@ -187,6 +190,42 @@ void ap_pwrseq_task_start(void)
 	ap_pwrseq_start(dev, chipset_pwr_seq_get_state());
 }
 #endif /* CONFIG_AP_PWRSEQ_DRIVER */
+
+static uint32_t get_power_signals_mask(void)
+{
+#if defined(CONFIG_AP_PWRSEQ_POWER_SIGNALS) || \
+	defined(CONFIG_POWER_SIGNALS_MOCK)
+	return power_get_signals();
+#else
+	return 0;
+#endif
+}
+
+int ap_power_get_info(struct ap_power_info *info)
+{
+	if (!info) {
+		return -EINVAL;
+	}
+
+#ifdef CONFIG_AP_PWRSEQ_DRIVER
+	enum ap_pwrseq_state state =
+		ap_pwrseq_get_current_state(ap_pwrseq_get_instance());
+
+	info->state = state;
+	info->state_name = ap_pwrseq_get_state_str(state);
+#else
+	/*
+	 * TODO(b/541328749): Remove the non-driver path once legacy boards
+	 * migrate to CONFIG_AP_PWRSEQ_DRIVER.
+	 */
+	enum power_states_ndsx state = pwr_sm_get_state();
+
+	info->state = state;
+	info->state_name = pwr_sm_get_state_name(state);
+#endif
+	info->in_signals = get_power_signals_mask();
+	return 0;
+}
 
 void ap_power_init_reset_log(void)
 {

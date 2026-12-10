@@ -9,11 +9,16 @@
 #include "generated.dtsi"
 #include "../adc.dtsi"
 #include "../dougie.dtsi"
+#include "../hibernate.dtsi"
 #include "../temp_sensors.dtsi"
 #include "../usbc.dtsi"
 #include "../interrupts.dtsi"
 #include "../i2c.dtsi"
+#include "../keyboard.dtsi"
+#include "../power_signals.dtsi"
 #include "../pwrmon.dtsi"
+#include "../led_pins.dtsi"
+#include "../led_policy.dtsi"
 
 /* Bandit project DTS includes*/
 

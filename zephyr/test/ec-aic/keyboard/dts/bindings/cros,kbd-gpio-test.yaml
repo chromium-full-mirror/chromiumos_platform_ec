@@ -1,0 +1,19 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+description: |
+  Direct GPIO definitions for EC keyboard flex cable connectivity testing.
+
+compatible: "cros,kbd-gpio-test"
+
+properties:
+  ksi-gpios:
+    type: phandle-array
+    required: true
+    description: Keyboard Scan In (KSI0..KSI7) GPIOs read by the EC.
+
+  kso-gpios:
+    type: phandle-array
+    required: true
+    description: Keyboard Scan Out (KSO0..KSO17) GPIOs driven by the EC.

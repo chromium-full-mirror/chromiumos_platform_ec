@@ -3,6 +3,7 @@
  * found in the LICENSE file.
  */
 
+#include "battery.h"
 #include "builtin/assert.h"
 #include "charge_manager.h"
 #include "charge_state.h"
@@ -1616,6 +1617,18 @@ void tc_state_init(int port)
 		first_state = TC_UNATTACHED_SNK;
 	}
 #endif
+
+	/*
+	 * Avoid applying CC open when the battery is not ready (e.g., EC soft
+	 * reboot while battery is cut off on EFS2 boards). Dropping CC cuts
+	 * VBUS (the only power source), browning out the system and resetting
+	 * the PPC to its power-on default OVP before the partner finishes
+	 * ramping down from high voltage (e.g., 20V) to 5V.
+	 */
+	if (first_state == TC_ERROR_RECOVERY && IS_ENABLED(CONFIG_BATTERY) &&
+	    !battery_is_ready()) {
+		first_state = TC_UNATTACHED_SNK;
+	}
 
 	if (first_state == TC_UNATTACHED_SNK) {
 		/* Turn off any previous sourcing */
@@ -3502,6 +3515,7 @@ __maybe_unused static void tc_low_power_mode_exit(const int port)
 	pd_timer_disable(port, TC_TIMER_LOW_POWER_EXIT_TIME);
 	/* Reset SW toggle counter */
 	tc[port].drp_sw_toggle_count = 0;
+	tc_start_event_loop(port);
 }
 
 /**

@@ -29,6 +29,7 @@
 #endif
 #include "cros_version.h"
 #include "panic.h"
+#include "printf.h"
 #include "sysjump.h"
 #include "system.h"
 #include "system_boot_time.h"
@@ -42,6 +43,10 @@
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
+
+LOG_MODULE_REGISTER(system, LOG_LEVEL_INF);
 
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_SYSTEM, outstr)
@@ -123,7 +128,7 @@ static void ap_sku_id_restore_state(void)
 		AP_SKUID_SYSJUMP_TAG, &version, &size);
 
 	if (prev_ap_sku_id && version == AP_SKUID_HOOK_VERSION &&
-	    size == sizeof(prev_ap_sku_id)) {
+	    size == sizeof(ap_sku_id)) {
 		memcpy(&ap_sku_id, prev_ap_sku_id, sizeof(ap_sku_id));
 	}
 }
@@ -290,55 +295,93 @@ void system_clear_reset_flags(uint32_t flags)
 	reset_flags &= ~flags;
 }
 
-static void print_reset_flags(uint32_t flags)
+void stringify_reset_flags(uint32_t flags, char *output_buf, int buf_len)
 {
 	int count = 0;
 	int i;
+	int offset = 0;
 	static const char *const reset_flag_descs[] = {
 #include "reset_flag_desc.inc"
 	};
 
+	if (buf_len <= 0) {
+		return;
+	}
+
 	if (!flags) {
-		CPUTS("unknown");
+		strzcpy(output_buf, "unknown", buf_len);
 		return;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(reset_flag_descs); i++) {
 		if (flags & BIT(i)) {
-			if (count++)
-				CPUTS(" ");
+			if (count++) {
+				strzcpy(&output_buf[offset], " ",
+					buf_len - offset);
+				offset += strlen(&output_buf[offset]);
+			}
 
-			CPRINTF("%s", reset_flag_descs[i]);
+			strzcpy(&output_buf[offset], reset_flag_descs[i],
+				buf_len - offset);
+			offset += strlen(&output_buf[offset]);
+
+			if (offset >= buf_len - 1) {
+				return;
+			}
 		}
 	}
 
 	if (flags >= BIT(i)) {
-		if (count)
-			CPUTS(" ");
+		if (count) {
+			strzcpy(&output_buf[offset], " ", buf_len - offset);
+			offset += strlen(&output_buf[offset]);
+		}
 
-		CPUTS("no-desc");
+		strzcpy(&output_buf[offset], "no-desc", buf_len - offset);
 	}
 }
 
 void system_print_reset_flags(void)
 {
-	print_reset_flags(reset_flags);
+	/*
+	 * Reset flags string is 100 bytes and allocated on the stack.
+	 * On a shipping device this function is only called once during
+	 * init with a shallow call stack.
+	 * The other use is from the sysinfo shell command which is also
+	 * a shallow call stack to this function.
+	 */
+	char reset_flags_string[MAX_RESET_FLAG_STRLEN];
+
+	stringify_reset_flags(reset_flags, reset_flags_string,
+			      MAX_RESET_FLAG_STRLEN);
+	CPRINTF("%s", reset_flags_string);
 }
 
 void system_print_banner(void)
 {
+	uint32_t flags = system_get_reset_flags();
+
 	/* be less verbose if we boot for USB resume to meet spec timings */
-	if (!(system_get_reset_flags() & EC_RESET_FLAG_USB_RESUME)) {
-		CPUTS("\n");
-		if (system_jumped_to_this_image())
-			CPRINTS("UART initialized after sysjump");
-		else
-			CPUTS("\n--- UART initialized after reboot ---\n");
-		CPRINTF("[Image: %s, %s]\n", system_get_image_copy_string(),
-			system_get_build_info());
-		CPUTS("[Reset cause: ");
-		system_print_reset_flags();
-		CPUTS("]\n");
+	if (!(flags & EC_RESET_FLAG_USB_RESUME)) {
+		char temp_str[MAX_RESET_FLAG_STRLEN];
+
+		/* Use LOG_PRINTK so the banner message is sent as is without
+		 * extra formatting at the beginning.  This also ensures the
+		 * banner cannot be disabled by changing the logging level.
+		 */
+		LOG_PRINTK("\n");
+		if (system_jumped_to_this_image()) {
+			snprintf_timestamp_now(temp_str, sizeof(temp_str));
+			LOG_PRINTK("[%s UART initialized after sysjump]\n",
+				   temp_str);
+		} else {
+			LOG_PRINTK("\n--- UART initialized after reboot ---\n");
+		}
+		LOG_PRINTK("[Image: %s, %s]\n", system_get_image_copy_string(),
+			   system_get_build_info());
+
+		stringify_reset_flags(flags, temp_str, MAX_RESET_FLAG_STRLEN);
+		LOG_PRINTK("[Reset cause: %s]\n", temp_str);
 	}
 }
 
@@ -441,12 +484,8 @@ test_mockable void system_disable_jump(void)
 	disable_jump = 1;
 
 #ifdef CONFIG_MPU
-	if (system_is_locked()) {
-		/* All regions were configured successfully, enable MPU */
-		mpu_enable();
-	} else {
-		CPRINTS("System is unlocked. Skip MPU configuration");
-	}
+	/* All regions were configured successfully, enable MPU */
+	mpu_enable();
 #endif /* CONFIG_MPU */
 }
 
@@ -578,7 +617,7 @@ test_mockable_static void jump_to_image(uintptr_t init_addr)
 	cflush();
 
 	/* Disable interrupts before jump */
-	interrupt_disable_all();
+	irq_lock();
 
 	/* Ensure the next image starts with a fresh watchdog timer */
 	watchdog_reload();
@@ -1271,43 +1310,46 @@ static int sysinfo(struct ec_response_sysinfo *info)
 	return EC_SUCCESS;
 }
 
-static int command_sysinfo(int argc, const char **argv)
+static int command_sysinfo(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	struct ec_response_sysinfo info;
 	int rv;
 
 	rv = sysinfo(&info);
 	if (rv != EC_SUCCESS)
-		return rv;
+		return -EIO;
 
-	ccprintf("Reset flags: 0x%08x (", info.reset_flags);
+	shell_fprintf(sh, SHELL_NORMAL, "Reset flags: 0x%08x (",
+		      info.reset_flags);
 	system_print_reset_flags();
-	ccprintf(")\n");
-	ccprintf("Copy:   %s\n", ec_image_to_string(info.current_image));
-	ccprintf("Jumped: %s\n",
-		 (info.flags & SYSTEM_JUMPED_TO_CURRENT_IMAGE) ? "yes" : "no");
-	ccprintf("Recovery: %s\n",
-		 (info.flags & SYSTEM_IN_MANUAL_RECOVERY) ? "yes" : "no");
+	shell_print(sh, ")");
+	shell_print(sh, "Copy:   %s", ec_image_to_string(info.current_image));
+	shell_print(sh, "Jumped: %s",
+		    (info.flags & SYSTEM_JUMPED_TO_CURRENT_IMAGE) ? "yes" :
+								    "no");
+	shell_print(sh, "Recovery: %s",
+		    (info.flags & SYSTEM_IN_MANUAL_RECOVERY) ? "yes" : "no");
 
-	ccputs("Flags: ");
+	shell_fprintf(sh, SHELL_NORMAL, "Flags: ");
 	if (info.flags & SYSTEM_IS_LOCKED) {
-		ccputs(" locked");
+		shell_fprintf(sh, SHELL_NORMAL, " locked");
 		if (info.flags & SYSTEM_IS_FORCE_LOCKED)
-			ccputs(" (forced)");
+			shell_fprintf(sh, SHELL_NORMAL, " (forced)");
 		if (!(info.flags & SYSTEM_JUMP_ENABLED))
-			ccputs(" jump-disabled");
+			shell_fprintf(sh, SHELL_NORMAL, " jump-disabled");
 	} else
-		ccputs(" unlocked");
-	ccputs("\n");
+		shell_fprintf(sh, SHELL_NORMAL, " unlocked");
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
 
 	if (info.flags & SYSTEM_REBOOT_AT_SHUTDOWN)
-		ccprintf("Reboot at shutdown: %d\n",
-			 !!(info.flags & SYSTEM_REBOOT_AT_SHUTDOWN));
+		shell_print(sh, "Reboot at shutdown: %d",
+			    !!(info.flags & SYSTEM_REBOOT_AT_SHUTDOWN));
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(sysinfo, command_sysinfo, NULL,
-			     "Print system info");
+SHELL_CMD_ARG_REGISTER(sysinfo, NULL, "Print system info", command_sysinfo, 1,
+		       0);
 
 static enum ec_host_cmd_status
 host_command_sysinfo(struct ec_host_cmd_handler_args *args)
@@ -1328,37 +1370,44 @@ EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_SYSINFO, host_command_sysinfo,
 #endif
 
 #ifdef CONFIG_CMD_SCRATCHPAD
-static int command_scratchpad(int argc, const char **argv)
+static int command_scratchpad(const struct shell *sh, size_t argc,
+			      const char **argv)
 {
-	int rv = EC_SUCCESS;
+	int rv = 0;
 	uint32_t scratchpad_value;
 
 	if (argc == 2) {
 		char *e;
 		int s = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		rv = system_set_scratchpad(s);
 
 		if (rv) {
-			ccprintf("Error setting scratchpad register (%d)\b",
-				 rv);
-			return rv;
+			shell_fprintf(
+				sh, SHELL_NORMAL,
+				"Error setting scratchpad register (%d)\b", rv);
+			return -EIO;
 		}
 	}
 
 	rv = system_get_scratchpad(&scratchpad_value);
-	if (rv)
-		ccprintf("Error reading scratchpad register (%d)\n", rv);
-	else
-		ccprintf("Scratchpad: 0x%08x\n", scratchpad_value);
-	return rv;
+	if (rv) {
+		shell_print(sh, "Error reading scratchpad register (%d)", rv);
+		return -EIO;
+	}
+
+	shell_print(sh, "Scratchpad: 0x%08x", scratchpad_value);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(scratchpad, command_scratchpad, "[val]",
-			"Get or set scratchpad value");
+SHELL_CMD_ARG_REGISTER(scratchpad, NULL,
+		       "Get or set scratchpad value\n"
+		       "Usage: scratchpad [val]",
+		       command_scratchpad, 1, 1);
 #endif /* CONFIG_CMD_SCRATCHPAD */
 
-__maybe_unused static int command_hibernate(int argc, const char **argv)
+__maybe_unused static int command_hibernate(const struct shell *sh, size_t argc,
+					    const char **argv)
 {
 	int seconds = 0;
 	int microseconds = 0;
@@ -1371,102 +1420,68 @@ __maybe_unused static int command_hibernate(int argc, const char **argv)
 	if (seconds || microseconds) {
 		if (IS_ENABLED(CONFIG_HIBERNATE_PSL) &&
 		    !IS_ENABLED(NPCX_LCT_SUPPORT)) {
-			ccprintf("Hibernating with timeout not supported "
-				 "when PSL is enabled.\n");
-			return EC_ERROR_INVAL;
+			shell_print(sh,
+				    "Hibernating with timeout not supported "
+				    "when PSL is enabled.");
+			return -EINVAL;
 		}
-		ccprintf("Hibernating for %d.%06d s\n", seconds, microseconds);
+		shell_print(sh, "Hibernating for %d.%06d s", seconds,
+			    microseconds);
 	} else
-		ccprintf("Hibernating until wake pin asserted.\n");
+		shell_print(sh, "Hibernating until wake pin asserted.");
 
 	system_enter_hibernate(seconds, microseconds);
 
-	return EC_SUCCESS;
+	return 0;
 }
 #ifdef CONFIG_HIBERNATE
-DECLARE_CONSOLE_COMMAND(hibernate, command_hibernate, "[sec] [usec]",
-			"Hibernate the EC");
+SHELL_CMD_ARG_REGISTER(hibernate, NULL,
+		       "Hibernate the EC\n"
+		       "Usage: hibernate [sec] [usec]",
+		       command_hibernate, 1, 2);
 #endif /* CONFIG_HIBERNATE */
 
-/*
- * A typical build string has the following format
- *
- * <version> <build_date_time> <user@buildhost>
- *
- * some EC board, however, are composed of multiple components, their build
- * strings can include several subcomponent versions between the main version
- * and the build date, for instance
- *
- * cr50_v1.1.4979-0061603+ private-cr51:v0.0.66-bd9a0fe tpm2:v0.0.259-2b...
- *
- */
-static void print_build_string(void)
-{
-	const char *full_build_string;
-	const char *p;
-	size_t next_token_len;
-	size_t line_len = 0;
-	const size_t max_line_len = 50;
-
-	ccprintf("Build:\t");
-	full_build_string = system_get_build_info();
-	p = full_build_string;
-
-	while (*p) {
-		/* Print first token */
-		if (*p == ' ') {
-			next_token_len = strcspn(p + 1, " \0");
-			if (next_token_len + line_len > max_line_len) {
-				line_len = 0;
-				p++;
-				ccprintf("\n\t\t");
-				continue;
-			}
-		}
-		ccprintf("%c", *p++);
-		line_len++;
-	}
-	ccprintf("\n");
-}
-
-static int command_version(int argc, const char **argv)
+static int command_version(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	int board_version;
 	const char *fw_version;
 	const char *cros_fwid;
 	bool __maybe_unused is_active;
 
-	ccprintf("Chip:\t%s %s %s\n", system_get_chip_vendor(),
-		 system_get_chip_name(), system_get_chip_revision());
+	shell_print(sh, "Chip:\t%s %s %s", system_get_chip_vendor(),
+		    system_get_chip_name(), system_get_chip_revision());
 
 	board_version = system_get_board_version();
 	if (board_version < 0)
-		ccprintf("Board:\tError %d\n", -board_version);
+		shell_print(sh, "Board:\tError %d", -board_version);
 	else
-		ccprintf("Board:\t%d\n", board_version);
+		shell_print(sh, "Board:\t%d", board_version);
 
 	fw_version = system_get_version(EC_IMAGE_RO);
 	cros_fwid = system_get_cros_fwid(EC_IMAGE_RO);
 	if (IS_ENABLED(CHIP_HAS_RO_B)) {
 		is_active = system_get_ro_image_copy() == EC_IMAGE_RO;
 
-		ccprintf("RO_A:\t%s%s\n", is_active ? "* " : "", fw_version);
+		shell_print(sh, "RO_A:\t%s%s", is_active ? "* " : "",
+			    fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s%s\n", is_active ? "* " : "",
-				 cros_fwid);
+			shell_print(sh, "\t\t%s%s", is_active ? "* " : "",
+				    cros_fwid);
 
 		is_active = system_get_ro_image_copy() == EC_IMAGE_RO_B;
 		fw_version = system_get_version(EC_IMAGE_RO_B);
 		cros_fwid = system_get_cros_fwid(EC_IMAGE_RO_B);
 
-		ccprintf("RO_B:\t%s%s\n", is_active ? "* " : "", fw_version);
+		shell_print(sh, "RO_B:\t%s%s", is_active ? "* " : "",
+			    fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s%s\n", is_active ? "* " : "",
-				 cros_fwid);
+			shell_print(sh, "\t\t%s%s", is_active ? "* " : "",
+				    cros_fwid);
 	} else {
-		ccprintf("RO:\t%s\n", fw_version);
+		shell_print(sh, "RO:\t%s", fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s\n", cros_fwid);
+			shell_print(sh, "\t\t%s", cros_fwid);
 	}
 
 	fw_version = system_get_version(EC_IMAGE_RW);
@@ -1474,81 +1489,87 @@ static int command_version(int argc, const char **argv)
 	if (IS_ENABLED(CONFIG_RW_B)) {
 		is_active = system_get_active_copy() == EC_IMAGE_RW;
 
-		ccprintf("RW_A:\t%s%s\n", is_active ? "* " : "", fw_version);
+		shell_print(sh, "RW_A:\t%s%s", is_active ? "* " : "",
+			    fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s%s\n", is_active ? "* " : "",
-				 cros_fwid);
+			shell_print(sh, "\t\t%s%s", is_active ? "* " : "",
+				    cros_fwid);
 
 		fw_version = system_get_version(EC_IMAGE_RW_B);
 		cros_fwid = system_get_cros_fwid(EC_IMAGE_RW_B);
 		is_active = system_get_active_copy() == EC_IMAGE_RW_B;
 
-		ccprintf("RW_B:\t%s%s\n", is_active ? "* " : "", fw_version);
+		shell_print(sh, "RW_B:\t%s%s", is_active ? "* " : "",
+			    fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s%s\n", is_active ? "* " : "",
-				 cros_fwid);
+			shell_print(sh, "\t\t%s%s", is_active ? "* " : "",
+				    cros_fwid);
 	} else {
-		ccprintf("RW:\t%s\n", fw_version);
+		shell_print(sh, "RW:\t%s", fw_version);
 		if (IS_NONEMPTY_STRING(cros_fwid))
-			ccprintf("\t\t%s\n", cros_fwid);
+			shell_print(sh, "\t\t%s", cros_fwid);
 	}
 
 	system_print_extended_version_info();
-	print_build_string();
+	shell_print(sh, "Build:\t%s", system_get_build_info());
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(version, command_version, NULL, "Print versions");
+SHELL_CMD_ARG_REGISTER(version, NULL, "Print versions", command_version, 1, 0);
 
 #ifdef CONFIG_CMD_SYSJUMP
-static int command_sysjump(int argc, const char **argv)
+static int command_sysjump(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	uint32_t addr;
 	char *e;
-
-	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+	int rv;
 
 	/* Handle named images */
-	if (!strcasecmp(argv[1], "RO"))
-		return system_run_image_copy_with_flags(
-			EC_IMAGE_RO, EC_RESET_FLAG_STAY_IN_RO);
-	else if (!strcasecmp(argv[1], "RW") || !strcasecmp(argv[1], "A")) {
+	if (!strcasecmp(argv[1], "RO")) {
+		rv = system_run_image_copy_with_flags(EC_IMAGE_RO,
+						      EC_RESET_FLAG_STAY_IN_RO);
+		return ec_error_to_errno(rv);
+	} else if (!strcasecmp(argv[1], "RW") || !strcasecmp(argv[1], "A")) {
 		if (IS_ENABLED(HAS_TASK_RWSIG) && system_is_locked())
-			return EC_ERROR_ACCESS_DENIED;
+			return -EACCES;
 
-		return system_run_image_copy(EC_IMAGE_RW);
+		rv = system_run_image_copy(EC_IMAGE_RW);
+		return ec_error_to_errno(rv);
 	} else if (!strcasecmp(argv[1], "B")) {
 #ifdef CONFIG_RW_B
-		return system_run_image_copy(EC_IMAGE_RW_B);
+		rv = system_run_image_copy(EC_IMAGE_RW_B);
+		return ec_error_to_errno(rv);
 #else
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 #endif
 	} else if (!strcasecmp(argv[1], "disable")) {
 		system_disable_jump();
-		return EC_SUCCESS;
+		return 0;
 	}
 
 	/* Arbitrary jumps are only allowed on an unlocked system */
 	if (system_is_locked())
-		return EC_ERROR_ACCESS_DENIED;
+		return -EACCES;
 
 	/* Check for arbitrary address */
 	addr = strtoi(argv[1], &e, 0);
 	if (*e)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
-	ccprintf("Jumping to 0x%08x\n", addr);
+	shell_print(sh, "Jumping to 0x%08x", addr);
 	cflush();
 	jump_to_image(addr);
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(sysjump, command_sysjump,
-			"[RO | RW | A | B | addr | disable]",
-			"Jump to a system image or address");
+SHELL_CMD_ARG_REGISTER(sysjump, NULL,
+		       "Jump to a system image or address\n"
+		       "Usage: sysjump [RO | RW | A | B | addr | disable]",
+		       command_sysjump, 2, 0);
 #endif
 
-static int command_reboot(int argc, const char **argv)
+static int command_reboot(const struct shell *sh, size_t argc,
+			  const char **argv)
 {
 	int flags = SYSTEM_RESET_MANUALLY_TRIGGERED;
 	int i;
@@ -1568,40 +1589,41 @@ static int command_reboot(int argc, const char **argv)
 			flags |= SYSTEM_RESET_STAY_IN_RO;
 		} else if (!strcasecmp(argv[i], "cancel")) {
 			reboot_at_shutdown.cmd = EC_REBOOT_CANCEL;
-			return EC_SUCCESS;
+			return 0;
 		} else if (!strcasecmp(argv[i], "preserve")) {
 			flags |= SYSTEM_RESET_PRESERVE_FLAGS;
 		} else if (!strcasecmp(argv[i], "wait-ext")) {
 			flags |= SYSTEM_RESET_WAIT_EXT;
 		} else
-			return EC_ERROR_PARAM1 + i - 1;
+			return -EINVAL;
 	}
 
 	if (flags & SYSTEM_RESET_HARD)
-		ccputs("Hard-");
+		shell_fprintf(sh, SHELL_NORMAL, "Hard-");
 	if (flags & SYSTEM_RESET_WAIT_EXT)
-		ccputs("Waiting for ext reset!\n\n\n");
+		shell_print(sh, "Waiting for ext reset!\n\n");
 	else
-		ccputs("Rebooting!\n\n\n");
+		shell_print(sh, "Rebooting!\n\n");
 	cflush();
 
 	system_reset(flags);
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(
-	reboot, command_reboot,
-	"[hard|soft] [preserve] [ap-off] [wait-ext] [cancel] [ap-off-in-ro]"
-	" [ro]",
-	"Reboot the EC");
+SHELL_CMD_ARG_REGISTER(reboot, NULL,
+		       "Reboot the EC\n"
+		       "Usage: reboot [hard|soft] [preserve] [ap-off] "
+		       "[wait-ext] [cancel] [ap-off-in-ro] [ro]",
+		       command_reboot, 1, 7);
 
 #ifdef CONFIG_CMD_SYSLOCK
-static int command_system_lock(int argc, const char **argv)
+static int command_system_lock(const struct shell *sh, size_t argc,
+			       const char **argv)
 {
 	force_locked = 1;
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(syslock, command_system_lock, NULL,
-			     "Lock the system, even if WP is disabled");
+SHELL_CMD_ARG_REGISTER(syslock, NULL, "Lock the system, even if WP is disabled",
+		       command_system_lock, 1, 0);
 #endif
 
 #if defined(CONFIG_LOW_POWER_IDLE) && defined(CONFIG_CMD_SLEEPMASK)
@@ -1609,7 +1631,8 @@ DECLARE_SAFE_CONSOLE_COMMAND(syslock, command_system_lock, NULL,
  * Modify and print the sleep mask which controls access to deep sleep
  * mode in the idle task.
  */
-static int command_sleepmask(int argc, const char **argv)
+static int command_sleepmask(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
 #ifdef CONFIG_CMD_SLEEPMASK_SET
 	int v;
@@ -1624,49 +1647,52 @@ static int command_sleepmask(int argc, const char **argv)
 			char *e;
 			v = strtoi(argv[1], &e, 10);
 			if (*e)
-				return EC_ERROR_PARAM1;
+				return -EINVAL;
 
 			/* Set sleep mask directly. */
 			sleep_mask = v;
 		}
 	}
 #endif
-	ccprintf("sleep mask: %08x\n", (unsigned int)sleep_mask);
+	shell_print(sh, "sleep mask: %08x", (unsigned int)sleep_mask);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(sleepmask, command_sleepmask,
-			     "[ on | off | <sleep_mask>]",
-			     "Display/force sleep mask");
+SHELL_CMD_ARG_REGISTER(sleepmask, NULL,
+		       "Display/force sleep mask\n"
+		       "Usage: sleepmask [ on | off | <sleep_mask>]",
+		       command_sleepmask, 1, 1);
 #endif
 
 #ifdef CONFIG_CMD_JUMPTAGS
-static int command_jumptags(int argc, const char **argv)
+static int command_jumptags(const struct shell *sh, size_t argc,
+			    const char **argv)
 {
 	const struct jump_tag *t;
 	int used = 0;
 
 	/* Jump tags valid only after a sysjump */
 	if (!jdata)
-		return EC_SUCCESS;
+		return 0;
 
 	while (used < jdata->jump_tag_total) {
 		/* Check the next tag */
 		t = (const struct jump_tag *)(system_usable_ram_end() + used);
 		used += sizeof(struct jump_tag) + ROUNDUP4(t->data_size);
 
-		ccprintf("%08x: 0x%04x %c%c.%d %3d\n", (uintptr_t)t, t->tag,
-			 t->tag >> 8, (uint8_t)t->tag, t->data_version,
-			 t->data_size);
+		shell_print(sh, "%08x: 0x%04x %c%c.%d %3d", (uintptr_t)t,
+			    t->tag, t->tag >> 8, (uint8_t)t->tag,
+			    t->data_version, t->data_size);
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(jumptags, command_jumptags, NULL, "List jump tags");
+SHELL_CMD_ARG_REGISTER(jumptags, NULL, "List jump tags", command_jumptags, 1,
+		       0);
 #endif /* CONFIG_CMD_JUMPTAGS */
 
 #ifdef CONFIG_EMULATED_SYSRQ
-static int command_sysrq(int argc, const char **argv)
+static int command_sysrq(const struct shell *sh, size_t argc, const char **argv)
 {
 	char key = 'x';
 
@@ -1675,21 +1701,28 @@ static int command_sysrq(int argc, const char **argv)
 
 	host_send_sysrq(key);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(sysrq, command_sysrq, "[key]",
-			"Simulate sysrq press (default: x)");
+SHELL_CMD_ARG_REGISTER(sysrq, NULL,
+		       "Simulate sysrq press (default: x)\n"
+		       "Usage: sysrq [key]",
+		       command_sysrq, 1, 1);
 #endif /* CONFIG_EMULATED_SYSRQ */
 
 #ifdef CONFIG_CMD_RESET_FLAGS
-static int command_rflags(int argc, const char **argv)
+static int command_rflags(const struct shell *sh, size_t argc,
+			  const char **argv)
 {
-	print_reset_flags(chip_read_reset_flags());
-	ccprintf("\n");
-	return EC_SUCCESS;
+	char reset_flags_string[MAX_RESET_FLAG_STRLEN];
+
+	stringify_reset_flags(chip_read_reset_flags(), reset_flags_string,
+			      MAX_RESET_FLAG_STRLEN);
+	shell_print(sh, "%s", reset_flags_string);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(rflags, command_rflags, NULL,
-			"Print reset flags saved in non-volatile memory");
+SHELL_CMD_ARG_REGISTER(rflags, NULL,
+		       "Print reset flags saved in non-volatile memory",
+		       command_rflags, 1, 0);
 #endif
 
 /*****************************************************************************/

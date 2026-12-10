@@ -25,8 +25,8 @@ ZTEST_SUITE(host_cmd_pdc, NULL, NULL, host_cmd_pdc_reset, host_cmd_pdc_reset,
 	    NULL);
 
 const static struct pdc_info_t info = {
-	/* 10.20.30 */
-	.fw_version = (10 << 16) | (20 << 8) | (30 << 0),
+	/* 0xF2.10.20.30 (series.major.minor.patch) */
+	.fw_version = (0xF2U << 24) | (10U << 16) | (20U << 8) | (30U << 0),
 	.pd_revision = 123,
 	.pd_version = 456,
 	/* VID:PID = 7890:3456 */
@@ -135,6 +135,9 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v0)
 
 	zassert_equal(info.vid, resp.vendor_id);
 	zassert_equal(info.pid, resp.product_id);
+	for (size_t i = 3; i < sizeof(resp.fw_version_string); i++) {
+		zassert_equal(0, resp.fw_version_string[i]);
+	}
 	zassert_equal(PDC_FWVER_GET_MAJOR(info.fw_version),
 		      resp.fw_version_string[2]);
 	zassert_equal(PDC_FWVER_GET_MINOR(info.fw_version),
@@ -163,6 +166,9 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v1)
 
 	zassert_equal(info.vid, resp.vendor_id);
 	zassert_equal(info.pid, resp.product_id);
+	for (size_t i = 3; i < sizeof(resp.fw_version_string); i++) {
+		zassert_equal(0, resp.fw_version_string[i]);
+	}
 	zassert_equal(PDC_FWVER_GET_MAJOR(info.fw_version),
 		      resp.fw_version_string[2]);
 	zassert_equal(PDC_FWVER_GET_MINOR(info.fw_version),
@@ -194,6 +200,11 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v2)
 
 	zassert_equal(info.vid, resp.vendor_id);
 	zassert_equal(info.pid, resp.product_id);
+	zassert_equal(PDC_FWVER_GET_SERIES(info.fw_version),
+		      resp.fw_version_string[7]);
+	for (size_t i = 3; i < 7; i++) {
+		zassert_equal(0, resp.fw_version_string[i]);
+	}
 	zassert_equal(PDC_FWVER_GET_MAJOR(info.fw_version),
 		      resp.fw_version_string[2]);
 	zassert_equal(PDC_FWVER_GET_MINOR(info.fw_version),
@@ -210,6 +221,8 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v2)
 	zassert_equal(info.no_fw_update,
 		      !!(resp.fw_update_flags &
 			 USB_PD_CHIP_INFO_FWUP_FLAG_NO_UPDATE));
+	zassert_true(resp.fw_update_flags &
+		     USB_PD_CHIP_INFO_FWUP_FLAG_HAS_FW_SERIES_BYTE);
 }
 
 ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v3)
@@ -232,6 +245,11 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v3)
 
 	zassert_equal(info.vid, resp.vendor_id);
 	zassert_equal(info.pid, resp.product_id);
+	zassert_equal(PDC_FWVER_GET_SERIES(info.fw_version),
+		      resp.fw_version_string[7]);
+	for (size_t i = 3; i < 7; i++) {
+		zassert_equal(0, resp.fw_version_string[i]);
+	}
 	zassert_equal(PDC_FWVER_GET_MAJOR(info.fw_version),
 		      resp.fw_version_string[2]);
 	zassert_equal(PDC_FWVER_GET_MINOR(info.fw_version),
@@ -248,6 +266,8 @@ ZTEST(host_cmd_pdc, test_ec_cmd_pd_chip_info_v3)
 	zassert_equal(info.no_fw_update,
 		      !!(resp.fw_update_flags &
 			 USB_PD_CHIP_INFO_FWUP_FLAG_NO_UPDATE));
+	zassert_true(resp.fw_update_flags &
+		     USB_PD_CHIP_INFO_FWUP_FLAG_HAS_FW_SERIES_BYTE);
 
 	/* Field added in V3 */
 	zassert_ok(strncmp(info.driver_name, resp.driver_name,

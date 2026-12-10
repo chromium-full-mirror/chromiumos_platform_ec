@@ -136,8 +136,9 @@ class FlashromFlasher(BaseEcFlasher):
         if not self.servo:
             return
         # Mirror flash_ec's cleanup(): servo_restore, then ec_reset.
-        self.servo.restore_state()
-        self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
+        self._restore_servo_state()
+        if not self._hold_reset_active:
+            self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
 
     def execute_flash(self) -> None:
         """Read or write the EC SPI flash using flashrom."""

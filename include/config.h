@@ -56,6 +56,13 @@
 /* When the ec_rate config is set, put the sensor in force mode */
 #undef CONFIG_SENSOR_EC_RATE_FORCE_MODE
 
+/*
+ * The EC owns the sensor bus only while the AP is off. Sensors active in S5
+ * are initialized after HOOK_CHIPSET_SHUTDOWN_COMPLETE and stopped at
+ * HOOK_CHIPSET_STARTUP.
+ */
+#undef CONFIG_SENSOR_BUS_AP_OFF_ONLY
+
 /* Add support for sensor FIFO */
 #undef CONFIG_ACCEL_FIFO
 
@@ -384,9 +391,6 @@
  */
 #undef CONFIG_ALS_TCS3400_EMULATED_IRQ_EVENT
 
-/* Define which ALS sensor is used for dimming the lightbar when dark */
-#undef CONFIG_ALS_LIGHTBAR_DIMMING
-
 /* Support AP hang detection host command and state machine */
 #undef CONFIG_AP_HANG_DETECT
 
@@ -542,6 +546,16 @@
  * and to check the charge/discharge FET status.
  */
 #undef CONFIG_BATTERY_FUEL_GAUGE
+
+/*
+ * Defines retry count for reading Manuf/Device name in init_battery_type
+ */
+#define CONFIG_BATTERY_INIT_TYPE_RETRY_COUNT 0
+
+/*
+ * Number of deferred retries when initializing the battery type.
+ */
+#define CONFIG_BATTERY_INIT_TYPE_DEFERRED_RETRY_COUNT 0
 
 /*
  * Critical battery shutdown timeout (seconds)
@@ -1743,7 +1757,6 @@
 #define CONFIG_CMD_POWERINDEBUG
 #undef CONFIG_CMD_POWERLED
 #define CONFIG_CMD_PWR_AVG
-#define CONFIG_CMD_POWER_AP
 #undef CONFIG_CMD_PPC_DUMP
 #undef CONFIG_CMD_PS2
 #undef CONFIG_CMD_RAND
@@ -2004,38 +2017,6 @@
  */
 
 /*
- * ASSERT() macros are checked at runtime.  See CONFIG_DEBUG_ASSERT_REBOOTS
- * to see what happens if one fails.
- *
- * Boards may #undef this to reduce image size.
- */
-#define CONFIG_DEBUG_ASSERT
-
-/*
- * Prints a message and reboots if an ASSERT() macro fails at runtime.  When
- * enabled, an ASSERT() which fails will produce a message of the form:
- *
- * ASSERTION FAILURE '<expr>' in function() at file:line
- *
- * If this is not defined, failing ASSERT() will trigger a BKPT instruction
- * instead.
- *
- * Ignored if CONFIG_DEBUG_ASSERT is not defined.
- *
- * Boards may #undef this to reduce image size.
- */
-#define CONFIG_DEBUG_ASSERT_REBOOTS
-
-/*
- * On assertion failure, prints only the file name and the line number.
- *
- * Ignored if CONFIG_DEBUG_ASSERT_REBOOTS is not defined.
- *
- * Boards may define this to reduce image size.
- */
-#undef CONFIG_DEBUG_ASSERT_BRIEF
-
-/*
  * Disable the write buffer used for default memory map accesses.
  * This turns "Imprecise data bus errors" into "Precise" errors
  * in exception traces at the cost of some performance.
@@ -2125,9 +2106,6 @@
 /*****************************************************************************/
 /* Number of cooling fans. Undef if none. */
 #undef CONFIG_FANS
-
-/* Percentage to which all fans are set at initiation */
-#define CONFIG_FAN_INIT_SPEED 100
 
 /* Allow board custom fan control */
 #undef CONFIG_CUSTOM_FAN_CONTROL
@@ -3259,19 +3237,6 @@
  * Default is 30ms.
  */
 #define CONFIG_LID_DEBOUNCE_US (30 * MSEC)
-
-/*
- * Support for turning the lightbar power rails on briefly when the AP is off.
- * Enabling this requires implementing the board-specific lb_power() function
- * to do it (see lb_common.h).
- */
-#undef CONFIG_LIGHTBAR_POWER_RAILS
-
-/*
- * For tap sequence, show the last segment in dim to give a better idea of
- * battery percentage.
- */
-#undef CONFIG_LIGHTBAR_TAP_DIM_LAST_SEGMENT
 
 /*
  * Adds a console command for testing the long long shift right ABI on Cortex-m4

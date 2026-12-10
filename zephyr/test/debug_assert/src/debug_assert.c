@@ -49,7 +49,7 @@ static void verify_assert_panic_data(int linenum)
 
 	zassert_not_null(pdata);
 	zassert_equal(PANIC_SW_ASSERT, panic_get_reason_reg(pdata));
-	if (!IS_ENABLED(CONFIG_ASSERT_NO_FILE_INFO)) {
+	if (!IS_ENABLED(CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_TERSE)) {
 		uint32_t info = panic_get_info_reg(pdata);
 
 		zassert_equal(linenum, info & 0xffff);
@@ -83,7 +83,7 @@ ZTEST(debug_assert, test_assert_true)
 
 static void system_reset_recursive_assert(int flags)
 {
-	/* Trigger a second assert while inside zassert_post_action(). */
+	/* Trigger a second assert while inside zassert_fail(). */
 	if (system_reset_fake.call_count == 1) {
 		__ASSERT(false, "Second assert");
 	}

@@ -1,16 +1,26 @@
-# EC Firmware Docker for Dagwood Testing
+# EC Firmware Docker Environment (`ec-builder`)
 
 This directory contains the Docker and scripting configuration to set up an
 isolated, automated build and test environment for building ChromiumOS EC
 firmware and running tests on the Dagwood test fixture.
 
-The docker build is set up to clone all repositories needed to build EC
-firmware images and run the twister based tests.
+The Docker build clones all repositories needed to build EC firmware images and
+run Twister-based tests.
 
 When entering the container, `entrypoint.sh` populates `/workspace` from the
 repositories cached in the image on first run and leaves existing checkouts
 untouched on subsequent entries. Pass `--update` to pull the latest upstream
 changes.
+
+## Documentation
+
+*   **`README.md`** (this file): Building and running the `ec-builder`
+    container, `zmake` builds, and host-based Twister tests.
+*   **[`DAGWOOD.md`](./DAGWOOD.md)**: Building and flashing Dagwood fixture
+    firmware and running hardware-in-the-loop (HIL) EC Add-In Card (AIC) tests.
+*   **[`SATLAB.md`](./SATLAB.md)**: Provisioning a Satlab test station,
+    deploying and persisting `ec-builder`, and automated Artifact Registry
+    publishing.
 
 ---
 
@@ -21,8 +31,11 @@ The workspace directory structure matches standard expectations of ChromiumOS
 *   `Dockerfile`: Builds the optimized Ubuntu-based environment with compiler
     pre-requisites.
 *   `entrypoint.sh`: Runs on container startup to populate/update checkouts,
-    initialize python virtual environments, auto-install `.vpython3`
-    dependencies, and export Coreboot SDK environment variables dynamically.
+    initialize python virtual environments, and auto-install `.vpython3`
+    dependencies.
+*   `compose.yaml`: How the container runs: its workspace mount, hardware
+    access, and named task services.
+*   `run_docker.sh`: Starts the container with `docker compose run --rm`.
 *   `workspace/`: Bind mount source for the container. Tracked, but empty, so
     that a fresh checkout owns it; everything below it is ignored.
 *   `workspace/src/platform/ec/`: The Chromium OS EC firmware source.
@@ -43,13 +56,17 @@ The workspace directory structure matches standard expectations of ChromiumOS
 ## Getting Started
 
 ### Prerequisites
-Ensure you have **Docker** installed and running on your workstation.
+Ensure you have **Docker** and the **Docker Compose** plugin (`docker compose`)
+installed and running on your workstation.
+
+Run `docker compose` commands from `docker/`. Unlike `docker compose`,
+`run_docker.sh` works from any directory.
 
 ### 1. Build the Docker Image
 Run the following command inside this directory to build the image:
 
 ```bash
-docker build -t ec-builder .
+docker compose build
 ```
 
 ### 2. Run the Container (Interactive Development)
@@ -57,9 +74,7 @@ To spin up the container, map your persistent local workspace, and drop into a
 bash shell with all dependencies ready:
 
 ```bash
-docker run -it --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder
+docker compose run --rm shell
 ```
 
 Or using the helper script:
@@ -67,12 +82,22 @@ Or using the helper script:
 ./run_docker.sh
 ```
 
+`run_docker.sh` runs `docker compose run --rm shell` with the configuration in
+`compose.yaml`, and passes its arguments on as the command to run.
+
 > **The container runs as the owner of `workspace/`.** That directory is part
 > of the checkout, so it belongs to whoever cloned the tree, and build
 > artifacts land on the host owned by them. Do not delete it: Docker recreates
 > a missing bind mount source as `root:root`, leaving the container no way to
 > tell who started it, so it runs everything as root instead. To recover, run
 > `sudo chown -R "$(id -u):$(id -g)" workspace`.
+
+> **Only `--rm` containers are supported.** `run_docker.sh` always passes
+> `--rm`. Each time a container starts, the entrypoint creates a user for the
+> owner of `workspace/`, so a stopped container cannot be started again: it
+> exits with `useradd: user 'hostuser' already exists`. For the same reason,
+> do not start the container with `docker compose up` or `docker compose
+> start`.
 
 > **Updating Repositories**: Container startup skips remote git checks by
 > default so existing checkouts launch immediately and local state is left
@@ -83,32 +108,20 @@ Or using the helper script:
 > ```
 
 ### 3. Hardware Access (Flashing and Device Testing)
-The plain `docker run` above is enough for building. Flashing and device
-testing additionally need the host's USB devices and serial ports, which
-`run_docker.sh` configures automatically. To do the same from a raw
-`docker run`, add:
-
-```bash
-docker run -it --rm \
-  --device-cgroup-rule="c *:* rmw" \
-  -v $(pwd)/workspace:/workspace \
-  -v /dev:/dev \
-  ec-builder
-```
-
-Bind mounting `/dev` keeps devices visible across hotplug and
-re-enumeration, so a board that resets into its bootloader and returns
-under a different `ttyACM` number stays usable. The cgroup rule is
-required because Docker denies `open()` on devices outside a small
-default allowlist; limiting it to character devices leaves block devices
-(disks) inaccessible. `--privileged` is not needed.
+The container, as configured by `compose.yaml`, can access the host's USB
+devices, serial ports, and `udev` hotplug events, including devices that appear
+or re-enumerate after the container starts. A board that resets into its USB DFU
+bootloader and returns under a different USB address or `ttyACM` number remains
+usable.
 
 ---
 
 ## Using the Tools (Inside the Container)
 
 Once you have entered the container, the virtual environment is automatically
-activated and environment variables are exported globally.
+activated and environment variables are exported globally. The shell, and any
+command passed to the container, starts in the EC checkout,
+`/workspace/src/platform/ec`.
 
 ### Verify `zmake` is working
 ```bash
@@ -121,112 +134,55 @@ To build a specific board configuration (e.g., `skyrim`):
 zmake --checkout /workspace build skyrim
 ```
 
-Because zmake is not running inside a full cros_sdk checkout, you must always
-specify the `--checkout /workspace` option when running `zmake` commands.
+Because `zmake` is not running inside a full `cros_sdk` checkout, you must
+always specify the `--checkout /workspace` option when running `zmake` commands.
 
 The final firmware image will be populated on your host filesystem at
 `workspace/src/platform/ec/build/zephyr/skyrim/output/ec.bin`.
 
-### Run Twister Tests
-
-#### 1. Host-based Emulation Testing
+### Run Host-Based Twister Emulation Tests
 To run host-based emulation tests using Zephyr's Twister inside the container:
 
-1. Navigate to the EC platform directory:
-   ```bash
-   cd /workspace/src/platform/ec
-   ```
-2. Run the tests using `python3 ./twister` (prefixing with `python3` is required
-   to bypass the `vpython3` shebang):
-   ```bash
-   python3 ./twister -ivc -s hibernate_z5.default
-   ```
-
-#### 2. Real Device Testing on Dagwood (using Helper Script)
-To run tests against a Dagwood board and EC Add-in-card (AIC) connected to the
-host, you can use the `run_dagwood_tests.py` helper script. It automatically
-handles device forwarding and configures twister with the required parameters
-(toolchain, flash command, etc.).
-
-Test results are available on your host filesystem at
-`workspace/src/platform/ec/twister-out/`.
-
-##### Realtek (RTS5912) Example
-For Realtek boards, the container automatically builds and pre-installs the
-`rtkupdate` utility and the `rts5915_flash_upload.bin` monitor binary on
-startup.
-
-To run all EC-AIC tests on `realtek/rts5912`:
 ```bash
-./run_dagwood_tests.py -p realtek/rts5912
+./twister -ivc -s hibernate_z5.default
 ```
 
-##### Nuvoton (NPCX9) Example
-For Nuvoton boards, the container automatically builds and pre-installs the
-`uartupdatetool` utility and the `npcx_monitor.bin` monitor binary on
-startup.
-
-To run all EC-AIC tests on `npcx9/npcx9m7f`:
-```bash
-./run_dagwood_tests.py -p npcx9/npcx9m7f
-```
-
-##### Customizing the Run
-You can override the defaults using the script options:
-
-*   **Specify one or more test directories**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -T zephyr/test/ec-aic -T zephyr/test/another-test
-    ```
-*   **Run one or more specific test scenarios**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -s aic.i2c -s another.scenario
-    ```
-*   **Specify a different serial port**:
-    ```bash
-    ./run_dagwood_tests.py -p realtek/rts5912 -d /dev/ttyACM0
-    ```
-
-For help on options:
-```bash
-./run_dagwood_tests.py -h
-```
+*(For running on-device tests on a Dagwood fixture, see [`DAGWOOD.md`](./DAGWOOD.md).)*
 
 ### Direct Command Execution (Without Entering Container)
 You can trigger builds or run tests directly from your host machine:
 
 **For builds:**
 ```bash
-docker run --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder zmake --checkout /workspace build skyrim
+docker compose run --rm shell zmake --checkout /workspace build skyrim
 ```
 
 **For Twister tests:**
 ```bash
-docker run --rm \
-  -v $(pwd)/workspace:/workspace \
-  ec-builder bash -c "cd /workspace/src/platform/ec && python3 ./twister -ivc -s hibernate_z5.default"
+docker compose run --rm shell ./twister -ivc -s hibernate_z5.default
 ```
 
-### Building and Flashing Dagwood Firmware (OpenOCD & ST-Link)
-The container includes `openocd` and the `hal_stm32` Zephyr module to build
-and flash the Dagwood fixture MCU firmware directly using an attached ST-Link
-debugger:
+Or using `run_docker.sh`:
+```bash
+./run_docker.sh zmake --checkout /workspace build skyrim
+./run_docker.sh ./twister -ivc -s hibernate_z5.default
+```
 
-1. **Inside the container**:
-   ```bash
-   cd /workspace/src/platform/dagwood
-   # Build and flash via OpenOCD & ST-Link:
-   ./build_from_chroot.py -f
-   # Or flash existing build without rebuilding:
-   ./build_from_chroot.py --flash-only
-   ```
+---
 
-2. **Direct from host via `run_docker.sh`**:
-   ```bash
-   ./run_docker.sh bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f"
-   ```
+## Named Compose Services
+
+`compose.yaml` also defines named services for common tasks. They can be
+run directly with `docker compose run --rm <service>`:
+
+| Task | Command |
+|---|---|
+| Build EC firmware | `docker compose run --rm zmake build skyrim` |
+| Host-based emulation tests | `docker compose run --rm twister -ivc -s hibernate_z5.default` |
+| Test on Dagwood | `docker compose run --rm dagwood -p realtek/rts5912` |
+| Flash an EC image onto the AIC | `docker compose run --rm flash-dagwood-aic -b <project>` |
+| List Dagwood boards | `docker compose run --rm flash-dagwood-aic -l` |
+| Build and flash the Dagwood fixture firmware (DFU) | `docker compose run --rm flash-dagwood-fixture` |
 
 ---
 
@@ -242,100 +198,5 @@ checkouts and local edits untouched for fast, offline startup.
 CI workflows can download a prebuilt Docker image independently of the host
 SDK checkout and always pass `--update`. On initial run, this populates the
 workspace checkouts from the image cache and then fetches the latest upstream
-changes before running builds or tests.
-
----
-
-## Deploying to Satlab
-
-When changes are made to the `ec-builder` Dockerfile or dependencies locally,
-use the following procedure to package and deploy the updated image to a Satlab
-test station.
-
-> **Note**: In the commands below, replace `mysatlab` with the real Satlab
-> hostname found in the **`ec-dagwood`** swarming pool (e.g. from the ChromeOS
-> Swarming bot list for `pool:ec-dagwood` or UFS inventory).
-
-### Architecture Overview
-
-When connecting via SSH (`ssh mysatlab`), the session logs in as user `moblab`
-inside an isolated `remote-access` container. The host's Docker daemon socket
-(`/var/run/docker.sock`) is mounted directly inside the container with
-read/write permissions (0666). This allows the standard Linux `docker` CLI
-inside the session to interact directly with the host's Docker daemon without
-requiring root SSH access to the base host OS.
-
-### Step-by-Step Deployment
-
-#### 1. Save and Compress the Image Locally
-From your local workstation:
-```bash
-docker save ec-builder:latest | gzip > /tmp/ec-builder_image.tar.gz
-```
-
-#### 2. Transfer to Satlab
-Copy the tarball to Satlab's `/tmp`:
-```bash
-scp /tmp/ec-builder_image.tar.gz mysatlab:/tmp/ec-builder_image.tar.gz
-```
-
-#### 3. Load Image into Docker on Satlab
-Move the image to the shared volume, set permissions, and load it into the
-Docker daemon:
-```bash
-ssh mysatlab '
-sudo mv /tmp/ec-builder_image.tar.gz /home/satlab/shared/ec-builder_image.tar.gz && \
-sudo chmod 666 /home/satlab/shared/ec-builder_image.tar.gz && \
-docker load -i /home/satlab/shared/ec-builder_image.tar.gz
-'
-```
-
-#### 4. Verify the New Image ID on Satlab
-Verify that the image was loaded and its Image ID matches the local build:
-```bash
-ssh mysatlab 'docker images | grep ec-builder'
-```
-
-#### 5. Clean Up Dangling / Old Images (Optional)
-To reclaim disk space on the Satlab host:
-```bash
-ssh mysatlab 'docker image prune -f'
-```
-
-### Running Tests on Satlab
-
-Once the image is deployed, connect to the Satlab unit and launch the container
-with `--privileged` access to interact with the Dagwood hardware:
-
-1. **Connect to Satlab**:
-   ```bash
-   ssh mysatlab
-   ```
-
-2. **Launch `ec-builder`**: Include docker run options to include a bindmount
-to the satlab stateful partition and the options needed to access the Dagwood
-TTY and USB endpoints. Because the `remote-access` SSH container does not
-expose `/dev/ttyACM*` in its own `/dev`, query `/sys/class/tty/ttyACM*` to
-dynamically bind-mount only the `/dev/ttyACM` devices currently present on the
-Satlab host:
-   ```bash
-   docker run -it --rm \
-     --privileged \
-     -v /usr/local/ec-workspace:/workspace \
-     -v /dev/bus/usb:/dev/bus/usb \
-     $(for d in /sys/class/tty/ttyACM*; do [ -e "$d" ] && echo "-v /dev/${d##*/}:/dev/${d##*/}"; done) \
-     ec-builder:latest \
-     --update \
-     bash
-   ```
-
-3. **Verify endpoints and execute tests**: Inside the running container:
-   ```bash
-   # Verify Dagwood TTY nodes are present
-   ls -la /dev/ttyACM*
-
-   # Run all the Dagwood tests on the connected EC (e.g. ITE or Realtek)
-   cd /workspace/src/platform/ec
-   ./dagwood -p it8xxx2/it82002aw
-   # or: ./dagwood -p realtek/rts5912
-   ```
+changes before running builds or tests. See [`SATLAB.md`](./SATLAB.md) for
+deploying and running `ec-builder` on Satlab bots.

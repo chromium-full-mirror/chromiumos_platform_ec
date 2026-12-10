@@ -14,11 +14,16 @@
 
 #include <stdarg.h>
 
+#include <zephyr/devicetree.h>
+#include <zephyr/init.h>
+#include <zephyr/shell/shell.h>
+
 /* Default to all channels active */
 #ifndef CC_DEFAULT
 #define CC_DEFAULT CC_ALL
 #endif
 static uint32_t channel_mask = CC_DEFAULT;
+static uint32_t channel_mask_default = CC_DEFAULT;
 static uint32_t channel_mask_saved = CC_DEFAULT;
 
 /*
@@ -74,6 +79,28 @@ bool console_channel_is_disabled(int channel)
 	return false;
 }
 
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(ec_console) <= 1,
+	     "at most one ec-console compatible node may be present");
+
+#define EC_CONSOLE_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(ec_console)
+
+#if DT_NODE_EXISTS(EC_CONSOLE_NODE)
+static int init_ec_console(void)
+{
+	static const char *const disabled_channels[] =
+		DT_PROP(EC_CONSOLE_NODE, disabled);
+
+	for (size_t i = 0; i < ARRAY_SIZE(disabled_channels); i++) {
+		console_channel_disable(disabled_channels[i]);
+	}
+	channel_mask_default = channel_mask;
+
+	return 0;
+}
+SYS_INIT(init_ec_console, PRE_KERNEL_1,
+	 CONFIG_PLATFORM_EC_CONSOLE_INIT_PRIORITY);
+#endif /* DT_NODE_EXISTS(EC_CONSOLE_NODE) */
+
 void cflush(void)
 {
 	uart_flush_output();
@@ -83,20 +110,22 @@ void cflush(void)
 /* Console commands */
 
 /* Set active channels */
-static int command_ch(int argc, const char **argv)
+static int command_ch(const struct shell *sh, size_t argc, char **argv)
 {
 	int i;
 	char *e;
 
-	/* If one arg, save / restore, or set the mask */
+	/* If one arg, save / restore / reset, or set the mask */
 	if (argc == 2) {
 		if (strcasecmp(argv[1], "save") == 0) {
 			channel_mask_saved = channel_mask;
-			return EC_SUCCESS;
+			return 0;
 		} else if (strcasecmp(argv[1], "restore") == 0) {
 			channel_mask = channel_mask_saved;
-			return EC_SUCCESS;
-
+			return 0;
+		} else if (strcasecmp(argv[1], "reset") == 0) {
+			channel_mask = channel_mask_default;
+			return 0;
 		} else {
 			/* Set the mask */
 			int index = console_channel_name_to_index(argv[1]);
@@ -104,37 +133,41 @@ static int command_ch(int argc, const char **argv)
 			if (index >= 0) {
 				if (console_channel_is_disabled(index)) {
 					console_channel_enable(argv[1]);
-					ccprintf("chan %s enabled\n", argv[1]);
+					shell_print(sh, "chan %s enabled",
+						    argv[1]);
 				} else {
 					console_channel_disable(argv[1]);
-					ccprintf("chan %s disabled\n", argv[1]);
+					shell_print(sh, "chan %s disabled",
+						    argv[1]);
 				}
 			} else {
 				int m = strtoi(argv[1], &e, 0);
 				if (*e) {
-					return EC_ERROR_PARAM1;
+					return -EINVAL;
 				}
 				/* No disabling the command output channel */
 				channel_mask = m | CC_MASK(CC_COMMAND);
 			}
 
-			return EC_SUCCESS;
+			return 0;
 		}
 	}
 
 	/* Print the list of channels */
-	ccputs(" # Mask     E Channel\n");
+	shell_print(sh, " # Mask     E Channel");
 	for (i = 0; i < CC_CHANNEL_COUNT; i++) {
-		ccprintf("%2d %08x %c %s\n", i, CC_MASK(i),
-			 (channel_mask & CC_MASK(i)) ? '*' : ' ',
-			 channel_names[i]);
+		shell_print(sh, "%2d %08x %c %s", i, CC_MASK(i),
+			    (channel_mask & CC_MASK(i)) ? '*' : ' ',
+			    channel_names[i]);
 		cflush();
 	}
-	return EC_SUCCESS;
-};
-DECLARE_SAFE_CONSOLE_COMMAND(chan, command_ch,
-			     "[ save | restore | <mask> | <name> ]",
-			     "Save, restore, get or set console channel mask");
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(
+	chan, NULL,
+	SHELL_HELP("Save, restore, reset, get or set console channel mask",
+		   "[ save | restore | reset | <mask> | <name> ]"),
+	command_ch, 1, 1);
 
 #ifdef CONFIG_HOSTCMD_CONSOLE_PRINT
 static enum ec_host_cmd_status

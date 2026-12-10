@@ -296,6 +296,9 @@ ZTEST(keyboard_scan, test_console_command_kbpress__invalid)
 	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "kbpress 0 foo"));
 	zassert_not_ok(shell_execute_cmd(
 		get_ec_shell(), "kbpress 0 " STRINGIFY(KEYBOARD_COLS_MAX)));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "kbpress 0 0 2"));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "kbpress 0 0 foo"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress 0 0"));
 }
 
 /* Mock the key_state_changed callback that the key scan task invokes whenever

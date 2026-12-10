@@ -553,6 +553,7 @@ ZTEST_USER(panic_log, test_console_dump)
 {
 	/* Can't verify output because dump goes to panic_printf */
 	CHECK_CONSOLE_CMD("paniclog dump", "", EC_SUCCESS);
+	CHECK_CONSOLE_CMD("paniclog invalid", NULL, -EINVAL);
 }
 
 ZTEST_SUITE(panic_log_pre_main, drivers_predicate_pre_main, NULL, NULL, NULL,

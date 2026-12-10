@@ -135,12 +135,14 @@ void tcpci_drp_emul_signal_frs(struct tcpci_partner_data *data)
 {
 	const struct emul *tcpci_emul = data->tcpci_emul;
 	uint16_t alert_ext;
+	int rv;
 
-	__ASSERT_NO_MSG(tcpci_emul_get_reg(tcpci_emul, TCPC_REG_ALERT_EXT,
-					   &alert_ext) == 0);
+	rv = tcpci_emul_get_reg(tcpci_emul, TCPC_REG_ALERT_EXT, &alert_ext);
+	__ASSERT_NO_MSG(rv == 0);
+
 	alert_ext |= TCPC_REG_ALERT_EXT_SNK_FRS;
-	__ASSERT_NO_MSG(tcpci_emul_set_reg(tcpci_emul, TCPC_REG_ALERT_EXT,
-					   alert_ext) == 0);
+	rv = tcpci_emul_set_reg(tcpci_emul, TCPC_REG_ALERT_EXT, alert_ext);
+	__ASSERT_NO_MSG(rv == 0);
 }
 
 /** USB-C DRP device extension callbacks */
