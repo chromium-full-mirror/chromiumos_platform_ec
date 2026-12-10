@@ -137,6 +137,7 @@ class IshBinPacker(BasePacker):
         del version_string
         single_dir = dir_map["singleimage"]
         yield single_dir / "zephyr" / "ish_fw.bin", "ish_fw.bin"
+        yield single_dir / "zephyr" / "zephyr.elf", "zephyr.elf"
         yield single_dir / "zephyr" / "zephyr.lst", "zephyr.lst"
         yield (
             single_dir / "zephyr" / "component_manifest.json",
@@ -268,8 +269,13 @@ class BinmanPacker(BasePacker):
             proc.stderr,
             job_id=job_id,
         )
-        if proc.wait(timeout=60):
-            raise OSError("Failed to run binman")
+        try:
+            if proc.wait(timeout=300):
+                raise OSError("Failed to run binman")
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
 
         yield work_dir / "ec.bin", "ec.bin"
         yield rw_dir / "zephyr" / ".config", "ec.config"

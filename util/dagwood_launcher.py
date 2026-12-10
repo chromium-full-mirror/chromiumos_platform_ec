@@ -37,14 +37,14 @@ def main():
     if shutil.which("vpython3"):
         cmd = [str(twister_script)]
     else:
-        # When vpython3 is not available (e.g., inside Docker container),
-        # use Python directly.
+        # When vpython3 is not available, use Python directly.
         cmd = [sys.executable, str(twister_script)]
 
     cmd.extend(twister_args)
     print(f"Running command: {' '.join(cmd)}")
 
     try:
+        os.chdir(ec_root)
         os.execvp(cmd[0], cmd)
     except OSError as e:
         print(f"Error executing {cmd[0]}: {e}", file=sys.stderr)

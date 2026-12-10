@@ -8,7 +8,6 @@
 #include "builtin/assert.h"
 #include "chipset.h"
 #include "common.h"
-#include "console.h"
 #include "fan.h"
 #include "gpio.h"
 #include "hooks.h"
@@ -16,6 +15,8 @@
 #include "printf.h"
 #include "system.h"
 #include "util.h"
+
+#include <zephyr/shell/shell.h>
 
 /* True if we're listening to the thermal control task. False if we're setting
  * things manually. */
@@ -198,28 +199,30 @@ static void set_duty_cycle(int fan, int percent)
 /*****************************************************************************/
 /* Console commands */
 
-static int cc_fanauto(int argc, const char **argv)
+static int cc_fanauto(const struct shell *sh, size_t argc, char **argv)
 {
 	char *e;
 	int fan = 0;
 
 	if (fan_count > 1) {
 		if (argc < 2) {
-			ccprintf("fan number is required as the first arg\n");
-			return EC_ERROR_PARAM_COUNT;
+			shell_print(sh,
+				    "fan number is required as the first arg");
+			return -EINVAL;
 		}
 		fan = strtoi(argv[1], &e, 0);
 		if (*e || fan >= fan_count)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		argc--;
 		argv++;
 	}
 
 	set_thermal_control_enabled(fan, 1);
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(fanauto, cc_fanauto, "{fan}",
-			"Enable thermal fan control");
+SHELL_CMD_ARG_REGISTER(fanauto, NULL,
+		       SHELL_HELP("Enable thermal fan control", "{fan}"),
+		       cc_fanauto, 1, 1);
 
 /* Return 0 for off, 1 for on, -1 for unknown */
 static int is_powered(int fan)
@@ -236,7 +239,7 @@ static int is_powered(int fan)
 	return is_pgood;
 }
 
-static int cc_faninfo(int argc, const char **argv)
+static int cc_faninfo(const struct shell *sh, size_t argc, char **argv)
 {
 	static const char *const human_status[] = { "not spinning", "changing",
 						    "locked", "frustrated" };
@@ -249,31 +252,33 @@ static int cc_faninfo(int argc, const char **argv)
 			    0)
 				leader[0] = '\0';
 		if (fan)
-			ccprintf("\n");
-		ccprintf("%sActual: %4d rpm\n", leader,
-			 fan_get_rpm_actual(FAN_CH(fan)));
-		ccprintf("%sTarget: %4d rpm\n", leader,
-			 fan_get_rpm_target(FAN_CH(fan)));
-		ccprintf("%sDuty:   %d%%\n", leader, fan_get_duty(FAN_CH(fan)));
+			shell_fprintf(sh, SHELL_NORMAL, "\n");
+		shell_print(sh, "%sActual: %4d rpm", leader,
+			    fan_get_rpm_actual(FAN_CH(fan)));
+		shell_print(sh, "%sTarget: %4d rpm", leader,
+			    fan_get_rpm_target(FAN_CH(fan)));
+		shell_print(sh, "%sDuty:   %d%%", leader,
+			    fan_get_duty(FAN_CH(fan)));
 		tmp = fan_get_status(FAN_CH(fan));
-		ccprintf("%sStatus: %d (%s)\n", leader, tmp, human_status[tmp]);
-		ccprintf("%sMode:   %s\n", leader,
-			 fan_get_rpm_mode(FAN_CH(fan)) ? "rpm" : "duty");
-		ccprintf("%sAuto:   %s\n", leader,
-			 is_thermal_control_enabled(fan) ? "yes" : "no");
-		ccprintf("%sEnable: %s\n", leader,
-			 fan_get_enabled(FAN_CH(fan)) ? "yes" : "no");
+		shell_print(sh, "%sStatus: %d (%s)", leader, tmp,
+			    human_status[tmp]);
+		shell_print(sh, "%sMode:   %s", leader,
+			    fan_get_rpm_mode(FAN_CH(fan)) ? "rpm" : "duty");
+		shell_print(sh, "%sAuto:   %s", leader,
+			    is_thermal_control_enabled(fan) ? "yes" : "no");
+		shell_print(sh, "%sEnable: %s", leader,
+			    fan_get_enabled(FAN_CH(fan)) ? "yes" : "no");
 		is_pgood = is_powered(fan);
 		if (is_pgood >= 0)
-			ccprintf("%sPower:  %s\n", leader,
-				 is_pgood ? "yes" : "no");
+			shell_print(sh, "%sPower:  %s", leader,
+				    is_pgood ? "yes" : "no");
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(faninfo, cc_faninfo, NULL, "Print fan info");
+SHELL_CMD_REGISTER(faninfo, NULL, "Print fan info", cc_faninfo);
 
-static int cc_fanset(int argc, const char **argv)
+static int cc_fanset(const struct shell *sh, size_t argc, char **argv)
 {
 	const char *rpm_str;
 	int rpm;
@@ -281,38 +286,37 @@ static int cc_fanset(int argc, const char **argv)
 	int fan = 0;
 
 	if (fan_count == 0) {
-		ccprintf("Fan count is zero\n");
-		return EC_ERROR_INVAL;
+		shell_print(sh, "Fan count is zero");
+		return -EINVAL;
 	}
 
 	if (fan_count > 1) {
 		if (argc < 3) {
-			ccprintf("fan number is required as the first arg\n");
-			return EC_ERROR_PARAM_COUNT;
+			shell_print(sh,
+				    "fan number is required as the first arg");
+			return -EINVAL;
 		}
 	}
 
 	if (argc == 3) {
 		fan = strtoi(argv[1], &e, 0);
 		if (*e || fan >= fan_count)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		rpm_str = argv[2];
-	} else if (argc == 2) {
-		rpm_str = argv[1];
 	} else {
-		return EC_ERROR_PARAM_COUNT;
+		rpm_str = argv[1];
 	}
 
 	rpm = strtoi(rpm_str, &e, 0);
 	if (*e == '%') { /* Wait, that's a percentage */
-		ccprintf("Fan rpm given as %d%%\n", rpm);
+		shell_print(sh, "Fan rpm given as %d%%", rpm);
 		if (rpm < 0)
 			rpm = 0;
 		else if (rpm > 100)
 			rpm = 100;
 		rpm = fan_percent_to_rpm(fan, rpm);
 	} else if (*e) {
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	}
 
 	/* Move the fan to automatic control */
@@ -326,14 +330,15 @@ static int cc_fanset(int argc, const char **argv)
 
 	fan_set_rpm_target(FAN_CH(fan), rpm);
 
-	ccprintf("Setting fan %d rpm target to %d\n", fan, rpm);
+	shell_print(sh, "Setting fan %d rpm target to %d", fan, rpm);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(fanset, cc_fanset, "[fan] (rpm | pct%)",
-			"Set fan speed");
+SHELL_CMD_ARG_REGISTER(fanset, NULL,
+		       SHELL_HELP("Set fan speed", "[fan] (rpm | pct%)"),
+		       cc_fanset, 2, 1);
 
-static int cc_fanduty(int argc, const char **argv)
+static int cc_fanduty(const struct shell *sh, size_t argc, char **argv)
 {
 	const char *percent_str;
 	int percent = 0;
@@ -341,39 +346,39 @@ static int cc_fanduty(int argc, const char **argv)
 	int fan = 0;
 
 	if (fan_count == 0) {
-		ccprintf("Fan count is zero\n");
-		return EC_ERROR_INVAL;
+		shell_print(sh, "Fan count is zero");
+		return -EINVAL;
 	}
 
 	if (fan_count > 1) {
 		if (argc < 3) {
-			ccprintf("fan number is required as the first arg\n");
-			return EC_ERROR_PARAM_COUNT;
+			shell_print(sh,
+				    "fan number is required as the first arg");
+			return -EINVAL;
 		}
 	}
 
 	if (argc == 3) {
 		fan = strtoi(argv[1], &e, 0);
 		if (*e || fan >= fan_count)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		percent_str = argv[2];
-	} else if (argc == 2) {
-		percent_str = argv[1];
 	} else {
-		return EC_ERROR_PARAM_COUNT;
+		percent_str = argv[1];
 	}
 
 	percent = strtoi(percent_str, &e, 0);
 	if (*e)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
-	ccprintf("Setting fan %d duty cycle to %d%%\n", fan, percent);
+	shell_print(sh, "Setting fan %d duty cycle to %d%%", fan, percent);
 	set_duty_cycle(fan, percent);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(fanduty, cc_fanduty, "[fan] percent",
-			"Set fan duty cycle");
+SHELL_CMD_ARG_REGISTER(fanduty, NULL,
+		       SHELL_HELP("Set fan duty cycle", "[fan] percent"),
+		       cc_fanduty, 2, 1);
 
 /*****************************************************************************/
 /* DPTF interface functions */
@@ -411,28 +416,31 @@ void dptf_set_fan_duty_target(int pct)
 /*****************************************************************************/
 /* Host commands */
 
-static enum ec_status
-hc_pwm_get_fan_target_rpm(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_pwm_get_fan_target_rpm(struct ec_host_cmd_handler_args *args)
 {
-	struct ec_response_pwm_get_fan_rpm *r = args->response;
+	struct ec_response_pwm_get_fan_rpm *r = args->output_buf;
 
 	if (fan_count == 0)
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 
 	/* TODO(crosbug.com/p/23803) */
 	r->rpm = fan_get_rpm_target(FAN_CH(0));
-	args->response_size = sizeof(*r);
+	args->output_buf_size = sizeof(*r);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_PWM_GET_FAN_TARGET_RPM, hc_pwm_get_fan_target_rpm,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_PWM_GET_FAN_TARGET_RPM,
+			      hc_pwm_get_fan_target_rpm, EC_VER_MASK(0),
+			      struct ec_response_pwm_get_fan_rpm);
 
-static enum ec_status
-hc_pwm_set_fan_target_rpm(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_pwm_set_fan_target_rpm(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_pwm_set_fan_target_rpm_v1 *p_v1 = args->params;
-	const struct ec_params_pwm_set_fan_target_rpm_v0 *p_v0 = args->params;
+	const struct ec_params_pwm_set_fan_target_rpm_v1 *p_v1 =
+		args->input_buf;
+	const struct ec_params_pwm_set_fan_target_rpm_v0 *p_v0 =
+		args->input_buf;
 	int fan;
 
 	if (args->version == 0) {
@@ -445,12 +453,16 @@ hc_pwm_set_fan_target_rpm(struct host_cmd_handler_args *args)
 			fan_set_rpm_target(FAN_CH(fan), p_v0->rpm);
 		}
 
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	}
+
+	if (args->input_buf_size <
+	    sizeof(struct ec_params_pwm_set_fan_target_rpm_v1))
+		return EC_HOST_CMD_REQUEST_TRUNCATED;
 
 	fan = p_v1->fan_idx;
 	if (fan >= fan_count)
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 
 	/* enable the fan if rpm is non-zero */
 	set_enabled(fan, (p_v1->rpm > 0) ? 1 : 0);
@@ -459,88 +471,113 @@ hc_pwm_set_fan_target_rpm(struct host_cmd_handler_args *args)
 	fan_set_rpm_mode(FAN_CH(fan), 1);
 	fan_set_rpm_target(FAN_CH(fan), p_v1->rpm);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_PWM_SET_FAN_TARGET_RPM, hc_pwm_set_fan_target_rpm,
-		     EC_VER_MASK(0) | EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER_REQ_ONLY(
+	EC_CMD_PWM_SET_FAN_TARGET_RPM, hc_pwm_set_fan_target_rpm,
+	EC_VER_MASK(0) | EC_VER_MASK(1),
+	SMALLEST_TYPE(struct ec_params_pwm_set_fan_target_rpm_v0,
+		      struct ec_params_pwm_set_fan_target_rpm_v1));
 
-static enum ec_status hc_pwm_set_fan_duty(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_pwm_set_fan_duty(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_pwm_set_fan_duty_v1 *p_v1 = args->params;
-	const struct ec_params_pwm_set_fan_duty_v0 *p_v0 = args->params;
+	const struct ec_params_pwm_set_fan_duty_v1 *p_v1 = args->input_buf;
+	const struct ec_params_pwm_set_fan_duty_v0 *p_v0 = args->input_buf;
 	int fan;
 
 	if (args->version == 0) {
 		for (fan = 0; fan < fan_count; fan++)
 			set_duty_cycle(fan, p_v0->percent);
 
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	}
+
+	if (args->input_buf_size < sizeof(struct ec_params_pwm_set_fan_duty_v1))
+		return EC_HOST_CMD_REQUEST_TRUNCATED;
 
 	fan = p_v1->fan_idx;
 	if (fan >= fan_count)
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 
 	set_duty_cycle(fan, p_v1->percent);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_PWM_SET_FAN_DUTY, hc_pwm_set_fan_duty,
-		     EC_VER_MASK(0) | EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER_REQ_ONLY(
+	EC_CMD_PWM_SET_FAN_DUTY, hc_pwm_set_fan_duty,
+	EC_VER_MASK(0) | EC_VER_MASK(1),
+	SMALLEST_TYPE(struct ec_params_pwm_set_fan_duty_v0,
+		      struct ec_params_pwm_set_fan_duty_v1));
 
-static enum ec_status hc_pwm_get_fan_duty(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_pwm_get_fan_duty(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_pwm_get_fan_duty *req = args->params;
-	struct ec_response_pwm_get_fan_duty *resp = args->response;
+	const struct ec_params_pwm_get_fan_duty *req = args->input_buf;
+	struct ec_response_pwm_get_fan_duty *resp = args->output_buf;
 
 	if (req->fan_idx >= fan_count)
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 
 	resp->percent = fan_get_duty(FAN_CH(req->fan_idx));
-	args->response_size = sizeof(*resp);
+	args->output_buf_size = sizeof(*resp);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_PWM_GET_FAN_DUTY, hc_pwm_get_fan_duty,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER(EC_CMD_PWM_GET_FAN_DUTY, hc_pwm_get_fan_duty,
+		    EC_VER_MASK(0), struct ec_params_pwm_get_fan_duty,
+		    struct ec_response_pwm_get_fan_duty);
 
-static enum ec_status
-hc_thermal_auto_fan_ctrl(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_thermal_auto_fan_ctrl(struct ec_host_cmd_handler_args *args)
 {
 	int fan;
-	const struct ec_params_auto_fan_ctrl_v2 *req = args->params;
-	struct ec_response_auto_fan_control *resp = args->response;
+	const struct ec_params_auto_fan_ctrl_v2 *req = args->input_buf;
+	struct ec_response_auto_fan_control *resp = args->output_buf;
+
+	if (args->version == 1) {
+		if (args->input_buf_size <
+		    sizeof(struct ec_params_auto_fan_ctrl_v1))
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
+	} else if (args->version == 2) {
+		if (args->input_buf_size <
+		    sizeof(struct ec_params_auto_fan_ctrl_v2))
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
+	}
 
 	if (args->version == 0) {
 		for (fan = 0; fan < fan_count; fan++)
 			set_thermal_control_enabled(fan, 1);
 
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	}
 
 	/* v1 and v2 share the same fan_idx at same byte location. */
 	fan = req->fan_idx;
 	if (fan >= fan_count)
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 
 	if (args->version == 1) {
 		set_thermal_control_enabled(fan, 1);
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	}
 
 	if (req->cmd == EC_AUTO_FAN_CONTROL_CMD_SET) {
 		set_thermal_control_enabled(fan, req->set_auto);
 	} else if (req->cmd == EC_AUTO_FAN_CONTROL_CMD_GET) {
+		if (args->output_buf_max < sizeof(*resp))
+			return EC_HOST_CMD_RESPONSE_TOO_BIG;
 		resp->is_auto = is_thermal_control_enabled(fan);
-		args->response_size = sizeof(*resp);
+		args->output_buf_size = sizeof(*resp);
 	} else {
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 	}
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_THERMAL_AUTO_FAN_CTRL, hc_thermal_auto_fan_ctrl,
-		     EC_VER_MASK(0) | EC_VER_MASK(1) | EC_VER_MASK(2));
+EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_THERMAL_AUTO_FAN_CTRL,
+			    hc_thermal_auto_fan_ctrl,
+			    EC_VER_MASK(0) | EC_VER_MASK(1) | EC_VER_MASK(2));
 
 /*****************************************************************************/
 /* Hooks */
@@ -657,9 +694,10 @@ static void pwm_fan_control(int enable)
 		set_thermal_control_enabled(fan, enable);
 		fan_set_rpm_target(
 			FAN_CH(fan),
-			enable ? fan_percent_to_rpm(FAN_CH(fan),
-						    CONFIG_FAN_INIT_SPEED) :
-				 0);
+			enable ?
+				fan_percent_to_rpm(FAN_CH(fan),
+						   fans[fan].conf->init_speed) :
+				0);
 		set_enabled(fan, enable);
 	}
 }

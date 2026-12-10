@@ -72,19 +72,33 @@ add_dependencies(crypto zephyr_generated_headers)
 # -D_POSIX_C_SOURCE=200809L is needed because BoringSSL uses strdup() function
 # is guarded by __POSIX_VISIBLE >=200809 in Newlib's string.h file.
 #
-# -Wno-implicit-function-declaration is needed because BoringSSL sources use
-# functions not defined in Zephyr: fflush(), getenv(), sscanf(). We won't get
-# any linker issues because code that uses these functions is unused and will
-# be removed by -ffunction-sections and -Wl,--gc-sections.
-#
 # -fno-common disables merging tentative definitions (uninitialized global
 # variables) into pre-existing definition (initialized global variable).
 # Recommended by BoringSSL.
 set(BORINGSSL_COMPILE_OPTIONS
 	-D_POSIX_C_SOURCE=200809L
-	-Wno-implicit-function-declaration
 	-fno-common
 )
+
+# platform/ec sets -mno-unaligned-access globally for ARM targets because
+# CONFIG_TRAP_UNALIGNED_ACCESS defaults to y:
+# https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/CMakeLists.txt;l=100-103;drc=b3d8a479398a702605cdc000b41c775e507b7cf4
+# https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/Kconfig.defaults-arm;l=7-8;drc=499e0ccc432a9851a09e8ad255a5465efff130c0
+#
+# ARMv7-M and ARMv8-M Mainline hardware supports unaligned ldr/str accesses to
+# normal memory when trapping is disabled (CONFIG_TRAP_UNALIGNED_ACCESS=n,
+# which clears SCB->CCR.UNALIGN_TRP). See:
+# https://developer.arm.com/documentation/dui0552/a/cortex-m3-peripherals/system-control-block/configuration-and-control-register
+#
+# BoringSSL operates only on normal memory (no Device/MMIO accesses), so
+# re-enable -munaligned-access here to avoid byte-by-byte expansions for
+# unaligned word accesses. On chudow (Cortex-M4, -Oz), this alone reduces
+# EC_CMD_FP_ASCP_ESTABLISH latency by ~7.9 ms (199.7 -> 191.9 ms cold,
+# 193.8 -> 185.9 ms warm) and saves 1,732 B of RW flash (b/593473829#comment6).
+if(DEFINED CONFIG_ARMV7_M_ARMV8_M_MAINLINE AND
+   NOT DEFINED CONFIG_TRAP_UNALIGNED_ACCESS)
+	list(APPEND BORINGSSL_COMPILE_OPTIONS -munaligned-access)
+endif()
 
 # Create interface library that specifies compile options required by
 # BoringSSL. This is the same trick used by zephyr_library_compile_options()

@@ -14,6 +14,8 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_CHARGER, outstr);
 #define CPRINTS(format, args...) cprints(CC_CHARGER, "SBS " format, ##args)
@@ -233,7 +235,7 @@ __overridable enum battery_present battery_is_present(void)
 		/* Require 2 consecutive failures before declaring the
 		 * battery missing.
 		 */
-		udelay(1 * MSEC);
+		k_busy_wait(1 * MSEC);
 		if (sb_read(SB_MANUFACTURE_DATE, &manufacture_date)) {
 			return BP_NOT_SURE;
 		}
@@ -372,7 +374,7 @@ test_mockable int battery_time_at_rate(int rate, int *minutes)
 			return EC_SUCCESS;
 		} else {
 			/* wait 10ms for AT_RATE_OK */
-			crec_msleep(10);
+			k_msleep(10);
 		}
 	}
 	return EC_ERROR_TIMEOUT;
@@ -591,7 +593,7 @@ int battery_wait_for_stable(void)
 	while (get_time().val < wait_timeout) {
 		/* Starting pinging battery */
 		if (battery_status(&status) != EC_SUCCESS) {
-			crec_msleep(25); /* clock stretching could hold 25ms */
+			k_msleep(25); /* clock stretching could hold 25ms */
 			continue;
 		}
 
@@ -600,7 +602,7 @@ int battery_wait_for_stable(void)
 		     CONFIG_BATT_ALARM_MASK1) ||
 		    ((status & CONFIG_BATT_ALARM_MASK2) ==
 		     CONFIG_BATT_ALARM_MASK2)) {
-			crec_msleep(25);
+			k_msleep(25);
 			continue;
 		}
 #endif
@@ -613,47 +615,46 @@ int battery_wait_for_stable(void)
 }
 
 #ifdef CONFIG_CMD_BATT_MFG_ACCESS
-static int command_batt_mfg_access_read(int argc, const char **argv)
+static int command_batt_mfg_access_read(const struct shell *sh, size_t argc,
+					char **argv)
 {
 	char *e;
 	uint8_t data[32];
 	int cmd, block, len = 6;
 	int rv;
 
-	if (argc < 3 || argc > 4)
-		return EC_ERROR_PARAM_COUNT;
-
 	cmd = strtoi(argv[1], &e, 0);
 	if (*e || cmd < 0)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	block = strtoi(argv[2], &e, 0);
 	if (*e || block < 0)
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	if (argc > 3) {
 		len = strtoi(argv[3], &e, 0);
 		len += 2;
 		if (*e || len < 3 || len > sizeof(data))
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 	}
 
 	rv = sb_read_mfgacc(cmd, block, data, len);
 	if (rv)
-		return rv;
+		return -EIO;
 
-	ccprintf("data[MSB->LSB]=0x");
+	shell_fprintf(sh, SHELL_NORMAL, "data[MSB->LSB]=0x");
 	do {
 		len--;
-		ccprintf("%02x ", data[len]);
+		shell_fprintf(sh, SHELL_NORMAL, "%02x ", data[len]);
 	} while (len > 2);
-	ccprintf("\n");
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(battmfgacc, command_batt_mfg_access_read,
-			"cmd block | len",
-			"Read battery manufacture access data");
+SHELL_CMD_ARG_REGISTER(battmfgacc, NULL,
+		       SHELL_HELP("Read battery manufacture access data",
+				  "cmd block | len"),
+		       command_batt_mfg_access_read, 3, 1);
 #endif /* CONFIG_CMD_BATT_MFG_ACCESS */
 
 #ifdef CONFIG_CMD_I2C_STRESS_TEST_BATTERY

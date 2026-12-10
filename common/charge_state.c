@@ -34,6 +34,8 @@
 #include "usb_pd.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_CHARGER, outstr)
 #define CPRINTS(format, args...) cprints(CC_CHARGER, format, ##args)
@@ -74,7 +76,6 @@ static uint8_t battery_level_shutdown;
  * State for charger_task(). Here so we can reset it on a HOOK_INIT, and
  * because stack space is more limited than .bss
  */
-test_export_static const struct battery_info *batt_info;
 static struct charge_state_data curr;
 static enum charge_state prev_state;
 static int prev_ac, prev_charge, prev_disp_charge;
@@ -82,7 +83,11 @@ static enum battery_present prev_bp;
 test_export_static unsigned int user_current_limit = -1U;
 test_export_static timestamp_t shutdown_target_time;
 test_export_static timestamp_t precharge_start_time;
-static struct sustain_soc sustain_soc;
+static struct sustain_soc sustain_soc = {
+	.lower = CHARGE_CONTROL_SUSTAINER_DISABLED,
+	.upper = CHARGE_CONTROL_SUSTAINER_DISABLED,
+	.flags = 0,
+};
 static struct current_limit {
 	uint32_t value; /* Charge limit to apply, in mA */
 	int soc; /* Minimum battery SoC at which the limit will be applied. */
@@ -163,8 +168,10 @@ void charge_problem(enum problem_type p, int v)
 	if (last_prob_val[p] != v) {
 		t_now = get_time();
 		t_diff.val = t_now.val - last_prob_time[p].val;
-		CPRINTS("charge problem: %s, 0x%x -> 0x%x after %.6" PRId64 "s",
-			prob_text[p], last_prob_val[p], v, t_diff.val);
+		CPRINTS("charge problem: %s, 0x%x -> 0x%x after %" PRId64
+			".%06" PRId64 "s",
+			prob_text[p], last_prob_val[p], v,
+			t_diff.val / USEC_PER_SEC, t_diff.val % USEC_PER_SEC);
 		last_prob_val[p] = v;
 		last_prob_time[p] = t_now;
 	}
@@ -181,18 +188,20 @@ void reset_prev_disp_charge(void)
 	prev_disp_charge = -1;
 }
 
-test_export_static bool battery_sustainer_enabled(void)
+bool battery_sustainer_enabled(void)
 {
-	return sustain_soc.lower != -1 && sustain_soc.upper != -1;
+	return sustain_soc.lower != CHARGE_CONTROL_SUSTAINER_DISABLED &&
+	       sustain_soc.upper != CHARGE_CONTROL_SUSTAINER_DISABLED;
 }
 
-static int battery_sustainer_set(int8_t lower, int8_t upper)
+int battery_sustainer_set(int8_t lower, int8_t upper, uint8_t flags)
 {
-	if (lower == -1 || upper == -1) {
+	if (lower == CHARGE_CONTROL_SUSTAINER_DISABLED ||
+	    upper == CHARGE_CONTROL_SUSTAINER_DISABLED) {
 		if (battery_sustainer_enabled()) {
 			CPRINTS("Sustainer disabled");
-			sustain_soc.lower = -1;
-			sustain_soc.upper = -1;
+			sustain_soc.lower = CHARGE_CONTROL_SUSTAINER_DISABLED;
+			sustain_soc.upper = CHARGE_CONTROL_SUSTAINER_DISABLED;
 			sustain_soc.flags = 0;
 		}
 		return EC_SUCCESS;
@@ -210,6 +219,7 @@ static int battery_sustainer_set(int8_t lower, int8_t upper)
 			CPRINTS("Sustainer enabled: %d ~ %d%%", lower, upper);
 		sustain_soc.lower = lower;
 		sustain_soc.upper = upper;
+		sustain_soc.flags = flags;
 		return EC_SUCCESS;
 	}
 
@@ -217,9 +227,20 @@ static int battery_sustainer_set(int8_t lower, int8_t upper)
 	return EC_ERROR_INVAL;
 }
 
-test_export_static void battery_sustainer_disable(void)
+void battery_sustainer_get(int8_t *lower, int8_t *upper, uint8_t *flags)
 {
-	battery_sustainer_set(-1, -1);
+	if (lower)
+		*lower = sustain_soc.lower;
+	if (upper)
+		*upper = sustain_soc.upper;
+	if (flags)
+		*flags = sustain_soc.flags;
+}
+
+void battery_sustainer_disable(void)
+{
+	battery_sustainer_set(CHARGE_CONTROL_SUSTAINER_DISABLED,
+			      CHARGE_CONTROL_SUSTAINER_DISABLED, 0);
 }
 
 static const char *const state_list[] = { "idle", "discharge", "charge",
@@ -234,19 +255,26 @@ static const char *const batt_pres[] = {
 const char *mode_text[] = EC_CHARGE_MODE_TEXT;
 BUILD_ASSERT(ARRAY_SIZE(mode_text) == CHARGE_CONTROL_COUNT);
 
-static void dump_charge_state(void)
+#define chgstate_print(sh, fmt, ...) shell_print(sh, fmt, ##__VA_ARGS__)
+
+static void dump_charge_state(const struct shell *sh)
 {
-#define DUMP(FLD, FMT) ccprintf(#FLD " = " FMT "\n", curr.FLD)
-#define DUMP_CHG(FLD, FMT) ccprintf("\t" #FLD " = " FMT "\n", curr.chg.FLD)
-#define DUMP_BATT(FLD, FMT) ccprintf("\t" #FLD " = " FMT "\n", curr.batt.FLD)
-#define DUMP_OCPC(FLD, FMT) ccprintf("\t" #FLD " = " FMT "\n", curr.ocpc.FLD)
+#define DUMP(FLD, FMT) chgstate_print(sh, #FLD " = " FMT, curr.FLD)
+#define DUMP_CHG(FLD, FMT) chgstate_print(sh, "\t" #FLD " = " FMT, curr.chg.FLD)
+#define DUMP_BATT(FLD, FMT) \
+	chgstate_print(sh, "\t" #FLD " = " FMT, curr.batt.FLD)
+#define DUMP_OCPC(FLD, FMT) \
+	chgstate_print(sh, "\t" #FLD " = " FMT, curr.ocpc.FLD)
 
 	enum ec_charge_control_mode cmode = get_chg_ctrl_mode();
 
-	ccprintf("state = %s\n", state_list[curr.state]);
+	if (!sh)
+		sh = get_ec_shell();
+
+	chgstate_print(sh, "state = %s", state_list[curr.state]);
 	DUMP(ac, "%d");
 	DUMP(batt_is_charging, "%d");
-	ccprintf("chg.*:\n");
+	chgstate_print(sh, "chg.*:");
 	DUMP_CHG(voltage, "%dmV");
 	DUMP_CHG(current, "%dmA");
 	DUMP_CHG(input_current, "%dmA");
@@ -254,9 +282,9 @@ static void dump_charge_state(void)
 	DUMP_CHG(option, "0x%x");
 	DUMP_CHG(flags, "0x%x");
 	cflush();
-	ccprintf("batt.*:\n");
-	ccprintf("\ttemperature = %dC\n",
-		 DECI_KELVIN_TO_CELSIUS(curr.batt.temperature));
+	chgstate_print(sh, "batt.*:");
+	chgstate_print(sh, "\ttemperature = %dC",
+		       DECI_KELVIN_TO_CELSIUS(curr.batt.temperature));
 	DUMP_BATT(state_of_charge, "%d%%");
 	DUMP_BATT(voltage, "%dmV");
 	DUMP_BATT(current, "%dmA");
@@ -265,10 +293,11 @@ static void dump_charge_state(void)
 	DUMP_BATT(flags, "0x%x");
 	DUMP_BATT(remaining_capacity, "%dmAh");
 	DUMP_BATT(full_capacity, "%dmAh");
-	ccprintf("\tis_present = %s\n", batt_pres[curr.batt.is_present]);
+	chgstate_print(sh, "\tis_present = %s",
+		       batt_pres[curr.batt.is_present]);
 	cflush();
 #ifdef CONFIG_OCPC
-	ccprintf("ocpc.*:\n");
+	chgstate_print(sh, "ocpc.*:");
 	DUMP_OCPC(active_chg_chip, "%d");
 	DUMP_OCPC(combined_rsys_rbatt_mo, "%dmOhm");
 	if ((curr.ocpc.active_chg_chip != -1) &&
@@ -295,22 +324,23 @@ static void dump_charge_state(void)
 	DUMP(output_current, "%dmA");
 #endif
 	if (IS_ENABLED(CONFIG_EC_EC_COMM_BATTERY_CLIENT)) {
-		ccprintf("input_voltage = %dmV\n",
-			 charger_base_get_input_voltage(&curr));
+		chgstate_print(sh, "input_voltage = %dmV",
+			       charger_base_get_input_voltage(&curr));
 	}
-	ccprintf("chg_ctl_mode = %s (%d)\n",
-		 cmode < CHARGE_CONTROL_COUNT ? mode_text[cmode] : "UNDEF",
-		 cmode);
-	ccprintf("manual_voltage = %d\n", local_state.manual_voltage);
-	ccprintf("manual_current = %d\n", local_state.manual_current);
-	ccprintf("user_current_limit = %dmA\n", user_current_limit);
-	ccprintf("battery_seems_dead = %d\n", battery_seems_dead);
-	ccprintf("battery_seems_disconnected = %d\n",
-		 battery_seems_disconnected);
-	ccprintf("debug output = %s\n", debugging() ? "on" : "off");
-	ccprintf("Battery sustainer = %s (%d%% ~ %d%%)\n",
-		 battery_sustainer_enabled() ? "on" : "off", sustain_soc.lower,
-		 sustain_soc.upper);
+	chgstate_print(sh, "chg_ctl_mode = %s (%d)",
+		       cmode < CHARGE_CONTROL_COUNT ? mode_text[cmode] :
+						      "UNDEF",
+		       cmode);
+	chgstate_print(sh, "manual_voltage = %d", local_state.manual_voltage);
+	chgstate_print(sh, "manual_current = %d", local_state.manual_current);
+	chgstate_print(sh, "user_current_limit = %dmA", user_current_limit);
+	chgstate_print(sh, "battery_seems_dead = %d", battery_seems_dead);
+	chgstate_print(sh, "battery_seems_disconnected = %d",
+		       battery_seems_disconnected);
+	chgstate_print(sh, "debug output = %s", debugging() ? "on" : "off");
+	chgstate_print(sh, "Battery sustainer = %s (%d%% ~ %d%%)",
+		       battery_sustainer_enabled() ? "on" : "off",
+		       sustain_soc.lower, sustain_soc.upper);
 #undef DUMP
 }
 
@@ -379,20 +409,31 @@ static void show_charging_progress(bool is_full)
 		charger_base_show_charge();
 
 	if (debugging()) {
-		ccprintf("battery:\n");
+		CPRINTF("battery:\n");
 		print_battery_debug();
-		ccprintf("charger:\n");
+		CPRINTF("charger:\n");
 		if (IS_ENABLED(CONFIG_OCPC))
 			chgnum = charge_get_active_chg_chip();
 		print_charger_debug(chgnum);
-		ccprintf("chg:\n");
-		dump_charge_state();
+		CPRINTF("chg:\n");
+		dump_charge_state(NULL);
 	}
 }
 
 __overridable int board_should_charger_bypass(void)
 {
 	return false;
+}
+
+static int clamp_charge_voltage(int voltage)
+{
+	int v_max = battery_get_info()->voltage_max;
+
+	if (voltage > v_max) {
+		voltage = v_max;
+	}
+
+	return charger_closest_voltage(voltage);
 }
 
 int charge_request(bool use_curr, bool is_full)
@@ -414,7 +455,7 @@ int charge_request(bool use_curr, bool is_full)
 		 * otherwise the BGATE FET body diode would conduct and
 		 * discharge the battery.
 		 */
-		voltage = charger_closest_voltage(
+		voltage = clamp_charge_voltage(
 			curr.batt.voltage + charger_get_info()->voltage_step);
 		/* If the battery is full, request the max voltage. */
 		if (is_full)
@@ -526,7 +567,7 @@ void chgstate_set_manual_voltage(int volt_mv)
 }
 
 /* Force charging off before the battery is full. */
-test_export_static int set_chg_ctrl_mode(enum ec_charge_control_mode mode)
+int set_chg_ctrl_mode(enum ec_charge_control_mode mode)
 {
 	bool discharge_on_ac = false;
 	int current, voltage;
@@ -557,7 +598,10 @@ test_export_static int set_chg_ctrl_mode(enum ec_charge_control_mode mode)
 	}
 
 	if (IS_ENABLED(CONFIG_CHARGER_DISCHARGE_ON_AC)) {
-		rv = charger_discharge_on_ac(discharge_on_ac);
+		if (IS_ENABLED(CONFIG_CHARGER_DISCHARGE_ON_AC_CUSTOM))
+			rv = board_discharge_on_ac(discharge_on_ac);
+		else
+			rv = charger_discharge_on_ac(discharge_on_ac);
 		if (rv != EC_SUCCESS)
 			return rv;
 	}
@@ -573,13 +617,13 @@ test_export_static int set_chg_ctrl_mode(enum ec_charge_control_mode mode)
 static inline int battery_too_hot(int batt_temp_c)
 {
 	return (!(curr.batt.flags & BATT_FLAG_BAD_TEMPERATURE) &&
-		(batt_temp_c > batt_info->discharging_max_c));
+		(batt_temp_c > battery_get_info()->discharging_max_c));
 }
 
 static inline int battery_too_cold_for_discharge(int batt_temp_c)
 {
 	return (!(curr.batt.flags & BATT_FLAG_BAD_TEMPERATURE) &&
-		(batt_temp_c < batt_info->discharging_min_c));
+		(batt_temp_c < battery_get_info()->discharging_min_c));
 }
 
 __attribute__((weak)) uint8_t board_set_battery_level_shutdown(void)
@@ -593,7 +637,7 @@ static inline int battery_too_low(void)
 	return ((!(curr.batt.flags & BATT_FLAG_BAD_STATE_OF_CHARGE) &&
 		 curr.batt.state_of_charge < battery_level_shutdown) ||
 		(!(curr.batt.flags & BATT_FLAG_BAD_VOLTAGE) &&
-		 curr.batt.voltage <= batt_info->voltage_min));
+		 curr.batt.voltage <= battery_get_info()->voltage_min));
 }
 
 __attribute__((weak)) enum critical_shutdown
@@ -676,7 +720,7 @@ test_export_static int shutdown_on_critical_battery(void)
 				 * get there.
 				 */
 				if (!chipset_in_state(CHIPSET_STATE_ANY_OFF))
-					crec_sleep(1);
+					k_sleep(K_SECONDS(1));
 				CPRINTS("Hibernate due to critical battery");
 				cflush();
 				system_enter_hibernate(0, 0);
@@ -688,7 +732,7 @@ test_export_static int shutdown_on_critical_battery(void)
 			 * it's trying.
 			 */
 			if (!chipset_in_state(CHIPSET_STATE_ANY_OFF))
-				crec_sleep(1);
+				k_sleep(K_SECONDS(1));
 			CPRINTS("Cutoff due to critical battery");
 			cflush();
 			board_cut_off_battery();
@@ -901,10 +945,25 @@ test_export_static void sustain_battery_soc(void)
 	enum ec_charge_control_mode new_mode;
 	int rv;
 
-	/* If either AC or battery is not present, nothing to do. */
-	if (!curr.ac || curr.batt.is_present != BP_YES ||
-	    !battery_sustainer_enabled())
+	if (!curr.ac || !battery_sustainer_enabled())
 		return;
+
+	/*
+	 * Reset to normal charge control when the battery is absent, cut off,
+	 * unresponsive, or reporting a bad SoC so we neither discharge AC
+	 * (Hi-Z) nor stay in IDLE (skipping battery wakeup).
+	 */
+	if (!battery_is_ready() ||
+	    (curr.batt.flags & BATT_FLAG_BAD_STATE_OF_CHARGE)) {
+		if (mode != CHARGE_CONTROL_NORMAL) {
+			rv = set_chg_ctrl_mode(CHARGE_CONTROL_NORMAL);
+			CPRINTS("%s: %s control mode to %s", __func__,
+				rv == EC_SUCCESS ? "Switched" :
+						   "Failed to switch",
+				mode_text[CHARGE_CONTROL_NORMAL]);
+		}
+		return;
+	}
 
 	new_mode = sustain_switch_mode(mode);
 
@@ -942,7 +1001,25 @@ void charger_init(void)
 	 */
 	battery_get_params(&curr.batt);
 
+#if defined(CONFIG_CHARGE_CONTROL_PERSIST_TO_BBRAM)
+	{
+		int8_t lower, upper;
+		uint8_t flags;
+
+		if (charge_control_load_from_bbram(&lower, &upper, &flags) ==
+			    EC_SUCCESS &&
+		    lower != CHARGE_CONTROL_SUSTAINER_DISABLED &&
+		    upper != CHARGE_CONTROL_SUSTAINER_DISABLED) {
+			if (battery_sustainer_set(lower, upper, flags) !=
+			    EC_SUCCESS)
+				battery_sustainer_disable();
+		} else {
+			battery_sustainer_disable();
+		}
+	}
+#else
 	battery_sustainer_disable();
+#endif
 }
 DECLARE_HOOK(HOOK_INIT, charger_init, HOOK_PRIO_DEFAULT);
 
@@ -1013,6 +1090,9 @@ test_export_static void wakeup_battery(int *need_static)
 
 		if (timestamp.val >=
 		    precharge_start_time.val + precharge_delay) {
+			const struct battery_info *batt_info =
+				battery_get_info();
+
 			curr.requested_voltage = batt_info->voltage_max;
 			curr.requested_current = batt_info->precharge_current;
 		}
@@ -1041,6 +1121,8 @@ test_export_static void deep_charge_battery(int *need_static)
 		curr.requested_voltage = 0;
 		curr.requested_current = 0;
 	} else {
+		const struct battery_info *batt_info = battery_get_info();
+
 		/* See if we can wake it up */
 		if (curr.state != ST_PRECHARGE) {
 			CPRINTS("Start precharge for low voltage");
@@ -1056,6 +1138,8 @@ test_export_static void deep_charge_battery(int *need_static)
 
 test_export_static void revive_battery(int *need_static)
 {
+	const struct battery_info *batt_info = battery_get_info();
+
 	if (IS_ENABLED(CONFIG_BATTERY_REQUESTS_NIL_WHEN_DEAD) &&
 	    curr.requested_voltage == 0 && curr.requested_current == 0 &&
 	    curr.batt.state_of_charge == 0) {
@@ -1078,23 +1162,11 @@ test_export_static void revive_battery(int *need_static)
 		curr.requested_current = batt_info->precharge_current;
 	} else if (curr.state == ST_PRECHARGE || battery_seems_dead) {
 		CPRINTS("battery woke up");
-		/* Update the battery-specific values */
-		batt_info = battery_get_info();
 		*need_static = 1;
 	}
 
 	battery_seems_dead = 0;
 }
-
-/*
- * Initial batt_info for all batt_info parameter that can be used in some
- * functions start in HOOK_PRIO_DEFAULT.
- */
-static void init_battery_info(void)
-{
-	batt_info = battery_get_info();
-}
-DECLARE_HOOK(HOOK_INIT, init_battery_info, HOOK_PRIO_POST_BATTERY_INIT);
 
 /* Set up the initial state of the charger task */
 static void charger_setup(const struct charger_info *info)
@@ -1199,8 +1271,6 @@ static void process_battery_present_change(const struct charger_info *info,
 		init_battery_type();
 	}
 
-	batt_info = battery_get_info();
-
 	curr.desired_input_current = get_desired_input_current(info);
 	if (curr.desired_input_current != CHARGE_CURRENT_UNINITIALIZED)
 		charger_set_input_current_limit(chgnum,
@@ -1292,7 +1362,7 @@ test_export_static void decide_charge_state(int *need_staticp,
 	 */
 	if (IS_ENABLED(CONFIG_BATTERY_LOW_VOLTAGE_PROTECTION)) {
 		if (!(curr.batt.flags & BATT_FLAG_BAD_VOLTAGE) &&
-		    curr.batt.voltage <= batt_info->voltage_min) {
+		    curr.batt.voltage <= battery_get_info()->voltage_min) {
 			deep_charge_battery(need_staticp);
 			return;
 		}
@@ -1327,9 +1397,9 @@ adjust_requested_vi(const struct charger_info *const info, bool is_full)
 	if (curr.requested_current > user_current_limit)
 		curr.requested_current = user_current_limit;
 
-	/* Round to valid values */
-	curr.requested_voltage =
-		charger_closest_voltage(curr.requested_voltage);
+	/* Clamp to battery chemistry maximum voltage and round to valid value
+	 */
+	curr.requested_voltage = clamp_charge_voltage(curr.requested_voltage);
 	curr.requested_current =
 		charger_closest_current(curr.requested_current);
 
@@ -1358,7 +1428,7 @@ adjust_requested_vi(const struct charger_info *const info, bool is_full)
 					local_state.manual_current;
 		}
 	} else if (!IS_ENABLED(CONFIG_CHARGER_MAINTAIN_VBAT)) {
-		curr.requested_voltage = charger_closest_voltage(
+		curr.requested_voltage = clamp_charge_voltage(
 			curr.batt.voltage + info->voltage_step);
 		curr.requested_current = -1;
 		/*
@@ -1779,7 +1849,7 @@ enum led_pwr_state led_pwr_get_state(void)
 	case ST_CHARGE:
 		/* The only difference here is what the LEDs display. */
 		if (IS_ENABLED(CONFIG_CHARGE_MANAGER) &&
-		    charge_manager_get_active_charge_port() ==
+		    charge_manager_get_active_charge_port_no_lock() ==
 			    CHARGE_PORT_NONE) {
 			return LED_PWRS_DISCHARGE;
 		} else if (battery_near_full()) {
@@ -1996,62 +2066,6 @@ void trigger_ocpc_reset(void)
 
 /*****************************************************************************/
 /* Host commands */
-
-static enum ec_host_cmd_status
-charge_command_charge_control(struct ec_host_cmd_handler_args *args)
-{
-	const struct ec_params_charge_control *p = args->input_buf;
-	struct ec_response_charge_control *r = args->output_buf;
-	int rv;
-
-	if (p->cmd == EC_CHARGE_CONTROL_CMD_SET) {
-		if (p->mode == CHARGE_CONTROL_NORMAL) {
-			rv = battery_sustainer_set(p->sustain_soc.lower,
-						   p->sustain_soc.upper);
-			if (rv == EC_RES_UNAVAILABLE)
-				return EC_HOST_CMD_UNAVAILABLE;
-			if (rv)
-				return EC_HOST_CMD_INVALID_PARAM;
-			if (args->version == 2) {
-				/*
-				 * V2 uses lower == upper to indicate NO_IDLE.
-				 * TODO: Remove this if-branch once all OS-side
-				 * components are updated to v3.
-				 */
-				if (sustain_soc.lower < sustain_soc.upper)
-					sustain_soc.flags =
-						EC_CHARGE_CONTROL_FLAG_NO_IDLE;
-			} else {
-				sustain_soc.flags = p->flags;
-			}
-		} else {
-			battery_sustainer_disable();
-		}
-	} else if (p->cmd == EC_CHARGE_CONTROL_CMD_GET) {
-		if (args->output_buf_max < sizeof(*r)) {
-			return EC_HOST_CMD_RESPONSE_TOO_BIG;
-		}
-		r->mode = get_chg_ctrl_mode();
-		r->sustain_soc.lower = sustain_soc.lower;
-		r->sustain_soc.upper = sustain_soc.upper;
-		if (args->version > 2)
-			r->flags = sustain_soc.flags;
-		args->output_buf_size = sizeof(*r);
-		return EC_HOST_CMD_SUCCESS;
-	} else {
-		return EC_HOST_CMD_INVALID_PARAM;
-	}
-
-	rv = set_chg_ctrl_mode(p->mode);
-	if (rv != EC_SUCCESS)
-		return EC_HOST_CMD_ERROR;
-
-	return EC_HOST_CMD_SUCCESS;
-}
-EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_CHARGE_CONTROL,
-			     charge_command_charge_control,
-			     EC_VER_MASK(2) | EC_VER_MASK(3),
-			     struct ec_params_charge_control);
 
 static enum ec_host_cmd_status
 charge_command_current_limit(struct ec_host_cmd_handler_args *args)
@@ -2322,92 +2336,116 @@ EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_CHARGE_STATE, charge_command_charge_state,
 
 #ifdef CONFIG_CMD_PWR_AVG
 
-static int command_pwr_avg(int argc, const char **argv)
+static int command_pwr_avg(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	int avg_mv;
 	int avg_ma;
 	int avg_mw;
 
-	if (argc != 1)
-		return EC_ERROR_PARAM_COUNT;
-
 	avg_mv = battery_get_avg_voltage();
 	if (avg_mv < 0)
-		return EC_ERROR_UNKNOWN;
+		return -EIO;
 	avg_ma = battery_get_avg_current();
 	avg_mw = avg_mv * avg_ma / 1000;
 
-	ccprintf("mv = %d\nma = %d\nmw = %d\n", avg_mv, avg_ma, avg_mw);
-	return EC_SUCCESS;
+	shell_print(sh, "mv = %d\nma = %d\nmw = %d", avg_mv, avg_ma, avg_mw);
+	return 0;
 }
 
-DECLARE_CONSOLE_COMMAND(pwr_avg, command_pwr_avg, NULL,
-			"Get 1 min power average");
+SHELL_CMD_ARG_REGISTER(pwr_avg, NULL, "Get 1 min power average",
+		       command_pwr_avg, 1, 0);
 
 #endif /* CONFIG_CMD_PWR_AVG */
 
-static int command_chgstate(int argc, const char **argv)
+static int cmd_chgstate_idle(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
-	int rv;
+	int val, rv;
+
+	if (!parse_bool(argv[1], &val))
+		return -EINVAL;
+	rv = set_chg_ctrl_mode(val ? CHARGE_CONTROL_IDLE :
+				     CHARGE_CONTROL_NORMAL);
+	if (rv)
+		return -EINVAL;
+
+	dump_charge_state(sh);
+	return 0;
+}
+
+static int cmd_chgstate_discharge(const struct shell *sh, size_t argc,
+				  const char **argv)
+{
+	int val, rv;
+
+	if (!parse_bool(argv[1], &val))
+		return -EINVAL;
+	rv = set_chg_ctrl_mode(val ? CHARGE_CONTROL_DISCHARGE :
+				     CHARGE_CONTROL_NORMAL);
+	if (rv)
+		return -EINVAL;
+
+	dump_charge_state(sh);
+	return 0;
+}
+
+static int cmd_chgstate_debug(const struct shell *sh, size_t argc,
+			      const char **argv)
+{
 	int val;
+
+	if (!parse_bool(argv[1], &val))
+		return -EINVAL;
+	set_debugging(val);
+
+	dump_charge_state(sh);
+	return 0;
+}
+
+static int cmd_chgstate_sustain(const struct shell *sh, size_t argc,
+				const char **argv)
+{
+	int lower, upper, rv;
 	char *e;
 
-	if (argc > 1) {
-		if (!strcasecmp(argv[1], "idle")) {
-			if (argc <= 2)
-				return EC_ERROR_PARAM_COUNT;
-			if (!parse_bool(argv[2], &val))
-				return EC_ERROR_PARAM2;
-			rv = set_chg_ctrl_mode(val ? CHARGE_CONTROL_IDLE :
-						     CHARGE_CONTROL_NORMAL);
-			if (rv)
-				return rv;
-		} else if (!strcasecmp(argv[1], "discharge")) {
-			if (argc <= 2)
-				return EC_ERROR_PARAM_COUNT;
-			if (!parse_bool(argv[2], &val))
-				return EC_ERROR_PARAM2;
-			rv = set_chg_ctrl_mode(val ? CHARGE_CONTROL_DISCHARGE :
-						     CHARGE_CONTROL_NORMAL);
-			if (rv)
-				return rv;
-		} else if (IS_ENABLED(CONFIG_CHARGE_DEBUG) &&
-			   !strcasecmp(argv[1], "debug")) {
-			int val;
-
-			if (argc <= 2)
-				return EC_ERROR_PARAM_COUNT;
-			if (!parse_bool(argv[2], &val))
-				return EC_ERROR_PARAM2;
-			set_debugging(val);
-		} else if (!strcasecmp(argv[1], "sustain")) {
-			int lower, upper;
-
-			if (argc <= 3)
-				return EC_ERROR_PARAM_COUNT;
-			lower = strtoi(argv[2], &e, 0);
-			if (*e)
-				return EC_ERROR_PARAM2;
-			upper = strtoi(argv[3], &e, 0);
-			if (*e)
-				return EC_ERROR_PARAM3;
-			rv = battery_sustainer_set(lower, upper);
-			if (rv)
-				return EC_ERROR_INVAL;
-		} else {
-			return EC_ERROR_PARAM1;
-		}
-	}
-
-	dump_charge_state();
-	return EC_SUCCESS;
-}
-#ifdef CONFIG_CHARGE_DEBUG
-#define CHGSTATE_DEBUG_HELP "|debug on|off"
-#else
-#define CHGSTATE_DEBUG_HELP ""
+	lower = strtoi(argv[1], &e, 0);
+	if (*e)
+		return -EINVAL;
+	upper = strtoi(argv[2], &e, 0);
+	if (*e)
+		return -EINVAL;
+	rv = battery_sustainer_set(lower, upper, 0);
+	if (rv)
+		return -EINVAL;
+#if defined(CONFIG_CHARGE_CONTROL_PERSIST_TO_BBRAM)
+	charge_control_save_to_bbram(sustain_soc.lower, sustain_soc.upper,
+				     sustain_soc.flags);
 #endif
-DECLARE_CONSOLE_COMMAND(chgstate, command_chgstate,
-			"[idle|discharge" CHGSTATE_DEBUG_HELP "]"
-			"\n[sustain <lower> <upper>]",
-			"Get/set charge state machine status");
+
+	dump_charge_state(sh);
+	return 0;
+}
+
+static int cmd_chgstate(const struct shell *sh, size_t argc, const char **argv)
+{
+	if (argc > 1)
+		return -EINVAL;
+
+	dump_charge_state(sh);
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	sub_chgstate_cmds,
+	SHELL_CMD_ARG(idle, NULL, "<on|off>", cmd_chgstate_idle, 2, 0),
+	SHELL_CMD_ARG(discharge, NULL, "<on|off>", cmd_chgstate_discharge, 2,
+		      0),
+	SHELL_COND_CMD_ARG(IS_ENABLED(CONFIG_CHARGE_DEBUG), debug, NULL,
+			   "<on|off>", cmd_chgstate_debug, 2, 0),
+	SHELL_CMD_ARG(sustain, NULL, "<lower> <upper>", cmd_chgstate_sustain, 3,
+		      0),
+	SHELL_SUBCMD_SET_END);
+
+SHELL_CMD_REGISTER(chgstate, &sub_chgstate_cmds,
+		   "Get/set charge state machine status", cmd_chgstate);

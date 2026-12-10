@@ -45,8 +45,9 @@ be disabled with [Servo] or [SuzyQ](["CCD open"]) and corresponds to
 [`OverrideWP`] in ccd. Disabling this write protect disables it for everything
 connected to this signal.
 
-In the case of the FPMCU, the hardware write protect GPIO is tied to the STM32
-`BOOT0` pin, which is what tells the MCU to enter the STM32 bootloader mode.
+In the case of SPI/UART FPMCUs on STM32, the hardware write protect GPIO is tied
+to the STM32 `BOOT0` pin, which is what tells the MCU to enter the STM32
+bootloader mode.
 
 You may see various references to a
 [write protect screw in documentation][wp_screw]. Older Chrome OS devices had a
@@ -55,6 +56,15 @@ history can be found here: http://go/cros-wp-status.
 
 Another way of disabling hardware write protection is to remove the battery;
 this method is mainly used during bringup.
+
+### USB FPMCU External Write Protection {#usb-external-wp}
+
+USB-connected FPMCUs (see the
+[FPMCU hardware table](fingerprint/fingerprint.md#hardware)) do not have a
+physical hardware write-protect GPIO. Instead, they enable
+`CONFIG_PLATFORM_EC_WP_EXTERNAL` ([`zephyr/drivers/wp/wp_external.c`]), which
+treats write protection as asserted in RAM on every boot until cleared by an
+authenticated `EC_CMD_FP_UNLOCK_DEV_OPTIONS` command.
 
 Additional reference:
 https://chromium.googlesource.com/chromiumos/docs/+/HEAD/write_protection.md
@@ -156,6 +166,11 @@ Flags:
 *   `ro_at_boot` - Whether the EC will write protect the RO firmware on the next
     boot of the EC.
 
+*   `all_at_boot` - Request protecting the entire flash on boot (used as a
+    fallback if `all_now` fails). On USB FPMCUs, `all_at_boot` is also reported
+    as set while `all_now` is active in RW; on USB FPMCUs and NPCX99FP, it does
+    not survive reset.
+
 *   `ro_now` - Protect the read-only portion of flash immediately. Requires
     hardware WP be enabled.
 
@@ -170,8 +185,11 @@ Flags:
 
 #### ectool flashprotect enable
 
-Set `ro_at_boot` flag. The next time the EC is reset it will protect the flash.
-Note that this requires a cold reset.
+Set `ro_at_boot` flag. A cold reset is required to finish locking the device
+(applying `all_now`, latching STM32 option bytes and [RDP1](#rdp1), and
+refreshing cached `system_is_locked()`). Note that some chips (including
+STM32, NPCX99FP, and USB FPMCUs) already report `ro_now` immediately once
+`ro_at_boot` is written while HWWP is asserted.
 
 #### ectool flashprotect enable now
 
@@ -180,18 +198,45 @@ that this will fail if hardware write protect is disabled.
 
 #### ectool flashprotect disable
 
-Clear `ro_at_boot` flag. This can only be cleared if the EC booted without
-hardware write protect enabled.
+Clear `ro_at_boot` flag. This can only be cleared when hardware write protect is
+disabled (and not latched by the chip driver).
 
-Note that you must reset the EC to clear write protect after removing the screw.
-If the `ro_at_boot` flag set, and the EC resets with the HW gpio disabled, the
-EC will leave the flash unprotected (`ro_now` and `all_now` flags are not set)
-but leave `ro_at_boot` flag set.
+Note that you must reset the EC to clear write protect after removing the screw
+or deasserting HWWP. On many chips, if `ro_at_boot` is set and the EC resets
+with HWWP disabled, the EC leaves flash unprotected (`ro_now` and `all_now`
+clear) while leaving `ro_at_boot` set until explicitly cleared. Chip-specific
+caveats:
+
+*   **STM32 with RDP1 (`CONFIG_CROS_FLASH_READOUT_PROTECTION=y`):** `ro_at_boot`
+    is backed by [RDP1](#rdp1), which is a one-way latch in firmware and cannot
+    be cleared via `EC_CMD_FLASH_PROTECT` even when HWWP is off. Dropping HWWP
+    only lets RO clear the sector write-protect bits (`nWRP` on STM32F412,
+    `WRPSn` on STM32H743) at boot; returning to RDP0 requires the ROM
+    bootloader (e.g., `stm32mon -U`), which triggers a mass erase.
+*   **NPCX99FP:** `ro_now` reflects the flash status-register `BP` range
+    regardless of HWWP, and `WP_IF` stays latched until reset. Clearing
+    `ro_at_boot` requires deasserting HWWP, resetting so `WP_IF` is not
+    asserted, and then running `ectool flashprotect disable`.
+*   **USB FPMCUs (`CONFIG_PLATFORM_EC_WP_EXTERNAL`):** First clear the RAM
+    external WP flag in RW via `EC_CMD_FP_UNLOCK_DEV_OPTIONS`, then clear SWWP
+    **in the same boot before resetting** (resetting re-asserts external WP in
+    RAM). Because locked USB FPMCUs report `all_at_boot` as set while in RW,
+    `ectool flashprotect disable` alone (which only masks `ro_at_boot`) leaves
+    `all_at_boot` set and is a no-op; clearing `ro_at_boot` from locked RW
+    requires `EC_CMD_FLASH_PROTECT` with both `EC_FLASH_PROTECT_RO_AT_BOOT` and
+    `EC_FLASH_PROTECT_ALL_AT_BOOT` masked to `0` (which immediately clears
+    `*_at_boot` and `*_now`), followed by a reset to refresh cached
+    `system_is_locked()`.
 
 ## system_is_locked()
 
 The [`system_is_locked()`] function in the EC code returns false if the HW write
 protect GPIO is disabled, or the read-only firmware is not protected.
+
+`system_is_locked()` caches its result in a `static` variable on first call
+(`common/system.c`), so it does not reflect later write-protect changes within
+the same boot until a reset (for example, after `EC_CMD_FP_UNLOCK_DEV_OPTIONS`
+clears external WP on USB FPMCUs).
 
 One way this is used in the FPMCU source is to compile test or debug
 functionality into the firmware. Guarding the test functionality with
@@ -232,3 +277,4 @@ etc.) return an error if `EC_FLASH_PROTECT_ALL_NOW` is set.
 [wp_screw]: https://www.chromium.org/chromium-os/firmware-porting-guide/firmware-ec-write-protection
 [write_protect_gpio]: https://chromium.googlesource.com/chromiumos/platform/ec/+/aaba1d5efd51082d143ce2ac64e6caf9cb14d5e5/include/ec_commands.h#1599
 [SuzyQ]: https://chromium.googlesource.com/chromiumos/third_party/hdctools/+/HEAD/docs/ccd.md#SuzyQ-SuzyQable
+[`zephyr/drivers/wp/wp_external.c`]: ../zephyr/drivers/wp/wp_external.c

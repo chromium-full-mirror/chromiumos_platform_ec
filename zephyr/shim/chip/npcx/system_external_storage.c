@@ -5,12 +5,15 @@
 
 #include "clock_chip.h"
 #include "common.h"
+#include "cpu.h"
 #include "rom_chip.h"
 #include "system.h"
 #include "system_chip.h"
 
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/syscon.h>
+
+#include <soc.h>
 
 /* TODO (b:179900857) Make this implementation not npcx specific. */
 
@@ -59,6 +62,13 @@ void system_jump_to_booter(void)
 	static uint32_t flash_offset;
 	static uint32_t flash_used;
 	static uint32_t addr_entry;
+
+	/*
+	 * Mask all interrupts (PRIMASK = 1) before the Boot ROM overwrites
+	 * code RAM, and clear BASEPRI so interrupts are not priority-masked
+	 * in the target image.
+	 */
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	/*
 	 * Get memory offset and size for RO/RW regions.

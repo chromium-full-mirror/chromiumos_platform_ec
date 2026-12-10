@@ -21,6 +21,8 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_SWITCH, outstr)
 #define CPRINTS(format, args...) cprints(CC_SWITCH, format, ##args)
@@ -115,7 +117,7 @@ int power_button_wait_for_release(int timeout_us)
 			return EC_ERROR_TIMEOUT;
 		}
 		/*
-		 * We use task_wait_event() instead of crec_usleep() here. It
+		 * We use task_wait_event() instead of k_usleep() here. It
 		 * will be woken up immediately if the power button is debouned
 		 * and changed. However, it is not guaranteed, like the cases
 		 * that the power button is debounced but not changed, or the
@@ -233,6 +235,7 @@ test_export_static void power_button_change_deferred(void)
 	int new_pressed = raw_power_button_pressed();
 
 #ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+	update_pb_suppress_state();
 	if (pb_suppress_active) {
 		/*
 		 * S0 Tablet Mode active:
@@ -311,7 +314,7 @@ test_export_static void power_button_change_deferred(void)
 
 static void power_button_simulate_deferred(void)
 {
-	ccprintf("Simulating %s release.\n", power_button.name);
+	CPRINTS("Simulating %s release.", power_button.name);
 	simulate_power_pressed = 0;
 	power_button_is_stable = 0;
 	power_button_change_deferred();
@@ -347,7 +350,7 @@ void power_button_interrupt(enum gpio_signal signal)
 
 void power_button_simulate_press(unsigned int duration)
 {
-	ccprintf("Simulating %d ms %s press.\n", duration, power_button.name);
+	CPRINTS("Simulating %d ms %s press.", duration, power_button.name);
 	simulate_power_pressed = 1;
 	power_button_is_stable = 0;
 	power_button_change_deferred();
@@ -365,22 +368,25 @@ __overridable int power_button_is_eating_release(void)
 /*****************************************************************************/
 /* Console commands */
 
-static int command_powerbtn(int argc, const char **argv)
+static int command_powerbtn(const struct shell *sh, size_t argc, char **argv)
 {
 	int ms = POWER_BUTTON_SHORTPRESS; /* Press duration in ms */
 	char *e;
 
+	ARG_UNUSED(sh);
+
 	if (argc > 1) {
 		ms = strtoi(argv[1], &e, 0);
 		if (*e || ms < 0)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	}
 
 	power_button_simulate_press(ms);
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(powerbtn, command_powerbtn, "[msec]",
-			"Simulate power button press");
+SHELL_CMD_ARG_REGISTER(powerbtn, NULL,
+		       SHELL_HELP("Simulate power button press", "[msec]"),
+		       command_powerbtn, 1, 1);
 
 /*****************************************************************************/
 /* Host commands */
@@ -454,6 +460,11 @@ EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_POWER_BUTTON_PRESS, hc_power_button_press,
 #endif
 
 #ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+#define PB_KEYBOARD_NODE \
+	DT_COMPAT_GET_ANY_STATUS_OKAY(cros_ec_power_button_keyboard)
+#define PB_SUPPRESS_EN_GPIO \
+	GPIO_DT_FROM_NODE(DT_PHANDLE(PB_KEYBOARD_NODE, suppress_enable_pin))
+
 /*
  * Monitor the power button state during suspend transition.
  *
@@ -476,7 +487,8 @@ DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, power_button_suspend, HOOK_PRIO_DEFAULT);
 static void update_pb_suppress_state(void)
 {
 	bool new_state = chipset_in_state(CHIPSET_STATE_ON) &&
-			 tablet_get_mode();
+			 tablet_get_mode() &&
+			 (gpio_pin_get_dt(PB_SUPPRESS_EN_GPIO) == 1);
 
 	if (eat_next_release && !power_button_signal_asserted()) {
 		CPRINTS("PB release missed during suspend, clearing eat_next_release");

@@ -191,25 +191,18 @@ static void tcpci_src_emul_source_capability_timeout(struct k_work *work)
 	struct tcpci_src_emul_data *data = CONTAINER_OF(
 		dwork, struct tcpci_src_emul_data, source_capability_timeout);
 	struct tcpci_partner_data *common_data = data->common_data;
+	struct i2c_common_emul_data *common_i2c = common_data->common_i2c;
 
-	if (k_mutex_lock(&common_data->transmit_mutex, K_NO_WAIT) != 0) {
-		/*
-		 * Emulator is probably handling received message,
-		 * try later if timer wasn't stopped.
-		 */
-		k_work_submit(work);
-		return;
-	}
+	i2c_common_emul_lock_data(common_i2c, K_FOREVER);
 
 	/* Make sure that timer isn't stopped */
 	if (k_work_busy_get(work) & K_WORK_CANCELING) {
-		k_mutex_unlock(&common_data->transmit_mutex);
+		i2c_common_emul_unlock_data(common_i2c);
 		return;
 	}
 
 	tcpci_src_emul_send_capability_msg_with_timer(data, common_data, 0);
-
-	k_mutex_unlock(&common_data->transmit_mutex);
+	i2c_common_emul_unlock_data(common_i2c);
 }
 
 /**

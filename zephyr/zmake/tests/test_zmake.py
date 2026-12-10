@@ -4,6 +4,7 @@
 
 """Do a run of 'zmake build' and check the output"""
 
+import json
 import logging
 import os
 import pathlib
@@ -53,9 +54,9 @@ class FakeProject:
         yield "rw", zmake.build_config.BuildConfig()
 
     @staticmethod
-    def prune_modules(_):
+    def prune_modules(module_paths):
         """Fake implementation of prune_modules."""
-        return {}  # pathlib.Path('path')]
+        return module_paths
 
     @staticmethod
     def find_dts_overlays(_):
@@ -146,6 +147,7 @@ def do_test_with_log_level(zmake_factory_from_dir, log_level, fnames=None):
         }
 
     zmk = zmake_factory_from_dir(jobserver=FakeJobserver(fnames))
+    multiproc.LogWriter.set_job_name_logging(True)
     with LogCapture(level=log_level) as cap:
         with unittest.mock.patch(
             "zmake.version.get_version_string", return_value="123"
@@ -443,6 +445,7 @@ def test_find_projects(zmake_factory_from_dir):
 def test_failed_builds_sorting(monkeypatch):
     """Test that failed projects are sorted alphabetically when logged."""
     monkeypatch.delenv("MAKEFLAGS", raising=False)
+    monkeypatch.setenv("ZMAKE_WORKSPACE_PREPARED", "1")
     # Mock maybe_reexec and find_toolchains to do nothing
     monkeypatch.setattr(main, "maybe_reexec", lambda argv: None)
     monkeypatch.setattr(main, "find_toolchains", lambda: None)
@@ -482,3 +485,17 @@ def test_failed_builds_sorting(monkeypatch):
         "Failed projects by diff in config: bear, cat, dog",
         "All failed projects: apple bear cat dog monkey zebra",
     ]
+
+
+def test_configure_default_build_dir(
+    zmake_factory_from_dir, tmp_path, monkeypatch
+):
+    """Test configure defaults to get_default_build_dir and sets USER_CACHE_DIR."""
+    build_dir = tmp_path / "custom_build"
+    monkeypatch.setattr(zm.util, "get_default_build_dir", lambda _: build_dir)
+    do_test_with_log_level(zmake_factory_from_dir, logging.ERROR)
+
+    cfg = json.loads(
+        (build_dir / "fakeproject/cfg-ro.json").read_text(encoding="utf-8")
+    )
+    assert cfg["cmake_defs"]["USER_CACHE_DIR"] == str(build_dir / "user-cache")

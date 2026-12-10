@@ -18,10 +18,12 @@
 
 #include <stdint.h>
 
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/drivers/uart/serial_test.h>
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell_dummy.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest_assert.h>
 #include <zephyr/ztest_test.h>
 
@@ -156,6 +158,20 @@ static const struct device *uart_shell_dev =
 	DEVICE_DT_GET(DT_CHOSEN(zephyr_shell_uart));
 static const struct device *gpio_dev =
 	DEVICE_DT_GET(DT_GPIO_CTLR(PACKET_MODE_GPIO, gpios));
+static struct gpio_callback packet_mode_cb;
+static int packet_mode_edge_count;
+
+static void packet_mode_gpio_cb(const struct device *port,
+				struct gpio_callback *cb, gpio_port_pins_t pins)
+{
+	ARG_UNUSED(port);
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+
+	zassert_false(shell_ready(get_ec_shell()),
+		      "Packet mode active while shell active");
+	packet_mode_edge_count++;
+}
 
 static void reply_cr50_payload(const struct device *dev, void *user_data)
 {
@@ -163,6 +179,9 @@ static void reply_cr50_payload(const struct device *dev, void *user_data)
 				 DT_GPIO_PIN(PACKET_MODE_GPIO, gpios))) {
 		struct cr50_comm_request req;
 		uint32_t bytes_read;
+
+		zassert_false(shell_ready(get_ec_shell()),
+			      "Shell must be stopped before packet mode");
 
 		bytes_read = serial_vnd_peek_out_data(
 			uart_shell_dev, (void *)&req, sizeof(req));
@@ -301,13 +320,20 @@ ZTEST(vboot_efs2, test_vboot_main_jump_success)
 	zassert_equal(show_power_shortage_called, 0, NULL);
 	zassert_equal(show_critical_error_called, 1, NULL);
 	zassert_equal(system_get_reset_flags(), 0, NULL);
+	zassert_true(packet_mode_edge_count >= 4,
+		     "Expected wakeup and packet-mode edges, got %d",
+		     packet_mode_edge_count);
 }
 
 void *vboot_efs2_setup(void)
 {
 	/* Wait for the shell to start. */
 	k_sleep(K_MSEC(1));
-	zassert_equal(get_ec_shell()->ctx->state, SHELL_STATE_ACTIVE, NULL);
+	zassert_true(shell_ready(get_ec_shell()), NULL);
+
+	gpio_init_callback(&packet_mode_cb, packet_mode_gpio_cb,
+			   BIT(DT_GPIO_PIN(PACKET_MODE_GPIO, gpios)));
+	zassert_ok(gpio_add_callback(gpio_dev, &packet_mode_cb));
 
 	system_common_pre_init();
 
@@ -321,6 +347,7 @@ void vboot_efs2_cleanup(void *fixture)
 	system_set_shrspi_image_copy(EC_IMAGE_RO);
 	show_power_shortage_called = 0;
 	show_critical_error_called = 0;
+	packet_mode_edge_count = 0;
 	system_exit_manual_recovery();
 	system_clear_reset_flags(EC_RESET_FLAG_STAY_IN_RO | EC_RESET_FLAG_EFS |
 				 EC_RESET_FLAG_AP_IDLE);
@@ -328,9 +355,19 @@ void vboot_efs2_cleanup(void *fixture)
 	serial_vnd_set_callback(uart_shell_dev, NULL, NULL);
 	serial_vnd_read_out_data(uart_shell_dev, discard_buf,
 				 SERIAL_BUFFER_SIZE);
+	zassert_true(WAIT_FOR(shell_ready(get_ec_shell()), 100 * USEC_PER_MSEC,
+			      k_msleep(1)));
 }
 
-ZTEST_SUITE(vboot_efs2, NULL, vboot_efs2_setup, NULL, vboot_efs2_cleanup, NULL);
+static void vboot_efs2_teardown(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	gpio_remove_callback(gpio_dev, &packet_mode_cb);
+}
+
+ZTEST_SUITE(vboot_efs2, NULL, vboot_efs2_setup, NULL, vboot_efs2_cleanup,
+	    vboot_efs2_teardown);
 
 int board_set_active_charge_port(int port)
 {

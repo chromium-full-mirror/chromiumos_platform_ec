@@ -17,6 +17,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 #define CPRINTF(format, args...) cprintf(CC_PORT80, format, ##args)
 
 #ifdef CONFIG_PORT80_4_BYTE
@@ -97,12 +99,12 @@ test_mockable void port_80_write(int data)
 	writes++;
 }
 
-static void port80_dump_buffer(void)
+static void port80_dump_buffer_sh(const struct shell *sh)
 {
 	int printed = 0;
 	int i;
 	int head, tail;
-	int last_e = 0;
+	int last_e = -1;
 	char buffer[PORT80_LINE_LENGTH];
 	int buf_offset = 0;
 
@@ -120,33 +122,32 @@ static void port80_dump_buffer(void)
 	else
 		tail = 0;
 
-	ccputs("Port 80 writes:\n");
+	shell_print(sh, "Port 80 writes:");
 	for (i = tail; i < head; i++) {
 		int e = history[i % ARRAY_SIZE(history)];
 		switch (e) {
 		case PORT_80_EVENT_RESUME:
 			if (buf_offset != 0) {
-				ccprintf("%s\n", buffer);
+				shell_print(sh, "%s", buffer);
 				printed = 0;
 				buf_offset = 0;
 			}
-			ccputs("(S3->S0)\n");
+			shell_print(sh, "(S3->S0)");
 			break;
 		case PORT_80_EVENT_RESET:
 			if (buf_offset != 0) {
-				ccprintf("%s\n", buffer);
+				shell_print(sh, "%s", buffer);
 				printed = 0;
 				buf_offset = 0;
 			}
-			ccputs("(RESET)\n");
+			shell_print(sh, "(RESET)");
 			break;
 		default:
 			buf_offset += snprintf(&buffer[buf_offset],
 					       sizeof(buffer) - buf_offset,
 					       " %02x", e);
 			if (++printed >= PORT80_CODES_PER_LINE) {
-				ccprintf("%s\n", buffer);
-				cflush();
+				shell_print(sh, "%s", buffer);
 				printed = 0;
 				buf_offset = 0;
 			}
@@ -155,20 +156,26 @@ static void port80_dump_buffer(void)
 	}
 
 	if (buf_offset != 0) {
-		ccprintf("%s <--new\n", buffer);
+		shell_print(sh, "%s <--new", buffer);
 	} else {
-		ccputs(" <--new\n");
+		shell_print(sh, " <--new");
 	}
 
 	/* Displaying last port80 msg on 7-segment if it is enabled */
-	if (IS_ENABLED(CONFIG_SEVEN_SEG_DISPLAY) && buf_offset)
+	if (IS_ENABLED(CONFIG_SEVEN_SEG_DISPLAY) && last_e >= 0)
 		display_7seg_write(SEVEN_SEG_PORT80_DISPLAY, last_e);
+}
+
+static void port80_dump_buffer(void)
+{
+	port80_dump_buffer_sh(get_ec_shell());
 }
 
 /*****************************************************************************/
 /* Console commands */
 
-static int command_port80(int argc, const char **argv)
+static int command_port80(const struct shell *sh, size_t argc,
+			  const char **argv)
 {
 	/*
 	 * 'port80 scroll' toggles whether port 80 output begins with a newline
@@ -177,58 +184,69 @@ static int command_port80(int argc, const char **argv)
 	if (argc > 1) {
 		if (!strcasecmp(argv[1], "scroll")) {
 			scroll = !scroll;
-			ccprintf("scroll %sabled\n", scroll ? "en" : "dis");
-			return EC_SUCCESS;
+			shell_print(sh, "scroll %sabled",
+				    scroll ? "en" : "dis");
+			return 0;
 		} else if (!strcasecmp(argv[1], "intprint")) {
 			print_in_int = !print_in_int;
-			ccprintf("printing in interrupt %sabled\n",
-				 print_in_int ? "en" : "dis");
-			return EC_SUCCESS;
+			shell_print(sh, "printing in interrupt %sabled",
+				    print_in_int ? "en" : "dis");
+			return 0;
 		} else if (!strcasecmp(argv[1], "flush")) {
 			writes = 0;
-			return EC_SUCCESS;
+			return 0;
 		} else {
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		}
 	}
 
-	port80_dump_buffer();
-	return EC_SUCCESS;
+	port80_dump_buffer_sh(sh);
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(port80, command_port80, "[scroll | intprint | flush]",
-			"Print port80 writes or toggle port80 scrolling");
+SHELL_CMD_ARG_REGISTER(port80, NULL,
+		       "Print port80 writes or toggle port80 scrolling\n"
+		       "Usage: port80 [scroll | intprint | flush]",
+		       command_port80, 1, 1);
 
-enum ec_status port80_last_boot(struct host_cmd_handler_args *args)
+enum ec_host_cmd_status port80_last_boot(struct ec_host_cmd_handler_args *args)
 {
-	struct ec_response_port80_last_boot *r = args->response;
+	struct ec_response_port80_last_boot *r = args->output_buf;
 
-	args->response_size = sizeof(*r);
+	args->output_buf_size = sizeof(*r);
 	r->code = last_boot;
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
 
-static enum ec_status port80_command_read(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+port80_command_read(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_port80_read *p = args->params;
+	const struct ec_params_port80_read *p = args->input_buf;
 	uint32_t offset = p->read_buffer.offset;
 	uint32_t entries = p->read_buffer.num_entries;
 	int i;
-	struct ec_response_port80_read *rsp = args->response;
+	struct ec_response_port80_read *rsp = args->output_buf;
 
 	if (args->version == 0)
 		return port80_last_boot(args);
 
+	if (args->input_buf_size < sizeof(struct ec_params_port80_read))
+		return EC_HOST_CMD_REQUEST_TRUNCATED;
+
 	if (p->subcmd == EC_PORT80_GET_INFO) {
+		if (args->output_buf_max < sizeof(rsp->get_info))
+			return EC_HOST_CMD_RESPONSE_TOO_BIG;
+
 		rsp->get_info.writes = writes;
 		rsp->get_info.history_size = ARRAY_SIZE(history);
-		args->response_size = sizeof(rsp->get_info);
-		return EC_RES_SUCCESS;
+		rsp->get_info.last_boot = last_boot;
+		args->output_buf_size = sizeof(rsp->get_info);
+		return EC_HOST_CMD_SUCCESS;
 	} else if (p->subcmd == EC_PORT80_READ_BUFFER) {
-		/* do not allow bad offset or size */
+		/* do not allow bad offset or size, prevent integer overflow */
 		if (offset >= ARRAY_SIZE(history) || entries == 0 ||
-		    entries * sizeof(uint16_t) > args->response_max)
-			return EC_RES_INVALID_PARAM;
+		    entries > args->output_buf_max / sizeof(uint16_t))
+			return EC_HOST_CMD_INVALID_PARAM;
 
 		for (i = 0; i < entries; i++) {
 			uint16_t e =
@@ -236,14 +254,16 @@ static enum ec_status port80_command_read(struct host_cmd_handler_args *args)
 			rsp->data.codes[i] = e;
 		}
 
-		args->response_size = entries * sizeof(uint16_t);
-		return EC_RES_SUCCESS;
+		args->output_buf_size = entries * sizeof(uint16_t);
+		return EC_HOST_CMD_SUCCESS;
 	}
 
-	return EC_RES_INVALID_PARAM;
+	return EC_HOST_CMD_INVALID_PARAM;
 }
-DECLARE_HOST_COMMAND(EC_CMD_PORT80_READ, port80_command_read,
-		     EC_VER_MASK(0) | EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_PORT80_READ, port80_command_read,
+			      EC_VER_MASK(0) | EC_VER_MASK(1),
+			      SMALLEST_TYPE(struct ec_response_port80_last_boot,
+					    struct ec_response_port80_read));
 
 static void port80_log_resume(void)
 {

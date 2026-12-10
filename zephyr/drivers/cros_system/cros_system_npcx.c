@@ -4,6 +4,7 @@
  */
 
 #include "bbram.h"
+#include "cpu.h"
 #include "drivers/cros_system.h"
 #include "gpio/gpio_int.h"
 #include "rom_chip.h"
@@ -249,6 +250,12 @@ system_npcx_hibernate_by_lfw_in_last_ram(uint32_t pd_ram_mask)
 
 	/* Set deep idle mode */
 	inst_pmc->PMCSR = BIT(NPCX_PMCSR_IDLE) | BIT(NPCX_PMCSR_DHF);
+
+	/*
+	 * Set PRIMASK = 1 so on wake the CPU will not vector to any ISR.
+	 * Set BASEPRI = 0 to allow any priority to wake.
+	 */
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	/* Enter system sleep mode */
 	__asm__ volatile("wfi");
@@ -501,12 +508,11 @@ int cros_system_get_reset_cause(void)
  * Match PSL node with a known wake source label.
  */
 #define MATCH_PSL_WAKE_SOURCE(node_id, prop, idx, label, source, wake_source) \
-	COND_CODE_1(DT_NODE_EXISTS(DT_NODELABEL(label)),                      \
-		    (if (DT_SAME_NODE(DT_PHANDLE_BY_IDX(node_id, prop, idx),  \
-				      DT_NODELABEL(label))) {                 \
-			    wake_source = source;                             \
-		    }),                                                       \
-		    ())
+	IF_ENABLED(DT_NODE_EXISTS(DT_NODELABEL(label)),                       \
+		   (if (DT_SAME_NODE(DT_PHANDLE_BY_IDX(node_id, prop, idx),   \
+				     DT_NODELABEL(label))) {                  \
+			   wake_source = source;                              \
+		   }))
 
 /**
  * Check if the PSL wake source matches one of the known signals (lid, power
@@ -592,7 +598,7 @@ int cros_system_soc_reset(void)
 	struct twd_reg *const inst_twd = HAL_TWD_INST();
 
 	/* Disable interrupts to avoid task swaps during reboot */
-	interrupt_disable_all();
+	irq_lock();
 
 	/*
 	 * NPCX chip doesn't have the specific system reset functionality. Use
@@ -635,7 +641,7 @@ int cros_system_soc_reset(void)
 int cros_system_hibernate(uint32_t seconds, uint32_t microseconds)
 {
 	/* Disable interrupt first */
-	interrupt_disable_all();
+	irq_lock();
 
 	/* Stop the watchdog */
 	system_npcx_watchdog_stop();

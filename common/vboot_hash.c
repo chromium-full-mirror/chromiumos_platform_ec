@@ -23,6 +23,8 @@
 #include "util.h"
 #include "watchdog.h"
 
+#include <zephyr/shell/shell.h>
+
 /* Console output macros */
 #define CPUTS(outstr) cputs(CC_VBOOT, outstr)
 #define CPRINTS(format, args...) cprints(CC_VBOOT, format, ##args)
@@ -35,9 +37,6 @@ struct vboot_hash_tag {
 
 #define CHUNK_SIZE 1024 /* Bytes to hash per deferred call */
 #define WORK_INTERVAL_US 100 /* Delay between deferred calls */
-
-/* Check that CHUNK_SIZE fits in shared memory. */
-SHARED_MEM_CHECK_SIZE(CHUNK_SIZE);
 
 static uint32_t data_offset;
 static uint32_t data_size;
@@ -363,75 +362,81 @@ static int get_offset(int offset)
 /****************************************************************************/
 /* Console commands */
 #ifdef CONFIG_CMD_HASH
-static int command_hash(int argc, const char **argv)
+static int command_hash(const struct shell *sh, size_t argc, char **argv)
 {
 	uint32_t offset =
 		CONFIG_EC_WRITABLE_STORAGE_OFF + CONFIG_RW_STORAGE_OFF;
 	uint32_t size = CONFIG_RW_SIZE;
 	char *e;
+	int rv;
 
 	if (argc == 1) {
-		ccprintf("Offset: 0x%08x\n", data_offset);
-		ccprintf("Size:   0x%08x (%d)\n", data_size, data_size);
-		ccprintf("Digest: ");
+		shell_print(sh, "Offset: 0x%08x", data_offset);
+		shell_print(sh, "Size:   0x%08x (%d)", data_size, data_size);
+		shell_fprintf(sh, SHELL_NORMAL, "Digest: ");
 		if (want_abort)
-			ccprintf("(aborting)\n");
+			shell_print(sh, "(aborting)");
 		else if (in_progress)
-			ccprintf("(in progress)\n");
+			shell_print(sh, "(in progress)");
 		else if (hash) {
 			char str_buf[hex_str_buf_size(SHA256_DIGEST_SIZE)];
 
 			snprintf_hex_buffer(str_buf, sizeof(str_buf),
 					    HEX_BUF(hash, SHA256_DIGEST_SIZE));
-			ccprintf("%s\n", str_buf);
+			shell_print(sh, "%s", str_buf);
 		} else
-			ccprintf("(invalid)\n");
+			shell_print(sh, "(invalid)");
 
-		return EC_SUCCESS;
+		return 0;
 	}
 
 	if (argc == 2) {
 		if (!strcasecmp(argv[1], "abort")) {
 			vboot_hash_abort();
-			return EC_SUCCESS;
+			return 0;
 		} else if (!strcasecmp(argv[1], "rw")) {
-			return vboot_hash_start(
+			rv = vboot_hash_start(
 				get_offset(EC_VBOOT_HASH_OFFSET_ACTIVE),
 				get_rw_size(), NULL, 0, VBOOT_HASH_DEFERRED);
+			return rv ? -EINVAL : 0;
 		} else if (!strcasecmp(argv[1], "ro")) {
-			return vboot_hash_start(
+			rv = vboot_hash_start(
 				CONFIG_EC_PROTECTED_STORAGE_OFF +
 					CONFIG_RO_STORAGE_OFF,
 				system_get_image_used(EC_IMAGE_RO), NULL, 0,
 				VBOOT_HASH_DEFERRED);
+			return rv ? -EINVAL : 0;
 		}
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 	}
 
 	if (argc >= 3) {
 		offset = strtoi(argv[1], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		size = strtoi(argv[2], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 	}
 
 	if (argc == 4) {
 		int nonce = strtoi(argv[3], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 
-		return vboot_hash_start(offset, size, (const uint8_t *)&nonce,
-					sizeof(nonce), VBOOT_HASH_DEFERRED);
+		rv = vboot_hash_start(offset, size, (const uint8_t *)&nonce,
+				      sizeof(nonce), VBOOT_HASH_DEFERRED);
 	} else
-		return vboot_hash_start(offset, size, NULL, 0,
-					VBOOT_HASH_DEFERRED);
+		rv = vboot_hash_start(offset, size, NULL, 0,
+				      VBOOT_HASH_DEFERRED);
+	return rv ? -EINVAL : 0;
 }
-DECLARE_CONSOLE_COMMAND(hash, command_hash,
-			"[abort | ro | rw] | [<offset> <size> [<nonce>]]",
-			"Request hash recomputation");
+SHELL_CMD_ARG_REGISTER(
+	hash, NULL,
+	"Request hash recomputation\n"
+	"Usage: hash [abort | ro | rw] | [<offset> <size> [<nonce>]]",
+	command_hash, 1, 3);
 #endif /* CONFIG_CMD_HASH */
 /****************************************************************************/
 /* Host commands */
@@ -460,7 +465,8 @@ static void fill_response(struct ec_response_vboot_hash *r, int request_offset)
  *
  * @return EC_RES_SUCCESS if success, or other result code on error.
  */
-static int host_start_hash(const struct ec_params_vboot_hash *p)
+static enum ec_host_cmd_status
+host_start_hash(const struct ec_params_vboot_hash *p)
 {
 	int offset = p->offset;
 	int size = p->size;
@@ -468,9 +474,9 @@ static int host_start_hash(const struct ec_params_vboot_hash *p)
 
 	/* Validity-check input params */
 	if (p->hash_type != EC_VBOOT_HASH_TYPE_SHA256)
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 	if (p->nonce_size > sizeof(p->nonce_data))
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 
 	/* Handle special offset values */
 	if (offset == EC_VBOOT_HASH_OFFSET_RO)
@@ -483,19 +489,19 @@ static int host_start_hash(const struct ec_params_vboot_hash *p)
 			      VBOOT_HASH_DEFERRED);
 
 	if (rv == EC_SUCCESS)
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	else if (rv == EC_ERROR_INVAL)
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 	else
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 }
 
-static enum ec_status
-host_command_vboot_hash(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+host_command_vboot_hash(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_vboot_hash *p = args->params;
-	struct ec_response_vboot_hash *r = args->response;
-	int rv;
+	const struct ec_params_vboot_hash *p = args->input_buf;
+	struct ec_response_vboot_hash *r = args->output_buf;
+	enum ec_host_cmd_status rv;
 
 	switch (p->cmd) {
 	case EC_VBOOT_HASH_GET:
@@ -504,31 +510,31 @@ host_command_vboot_hash(struct host_cmd_handler_args *args)
 		else
 			fill_response(r, data_offset);
 
-		args->response_size = sizeof(*r);
-		return EC_RES_SUCCESS;
+		args->output_buf_size = sizeof(*r);
+		return EC_HOST_CMD_SUCCESS;
 
 	case EC_VBOOT_HASH_ABORT:
 		vboot_hash_abort();
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 
 	case EC_VBOOT_HASH_START:
 	case EC_VBOOT_HASH_RECALC:
 		rv = host_start_hash(p);
-		if (rv != EC_RES_SUCCESS)
+		if (rv != EC_HOST_CMD_SUCCESS)
 			return rv;
 
 		/* Wait for hash to finish if command is RECALC */
 		if (p->cmd == EC_VBOOT_HASH_RECALC)
 			while (in_progress)
-				crec_usleep(1000);
+				k_usleep(1000);
 
 		fill_response(r, p->offset);
-		args->response_size = sizeof(*r);
-		return EC_RES_SUCCESS;
+		args->output_buf_size = sizeof(*r);
+		return EC_HOST_CMD_SUCCESS;
 
 	default:
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 	}
 }
-DECLARE_HOST_COMMAND(EC_CMD_VBOOT_HASH, host_command_vboot_hash,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER(EC_CMD_VBOOT_HASH, host_command_vboot_hash, EC_VER_MASK(0),
+		    struct ec_params_vboot_hash, struct ec_response_vboot_hash);

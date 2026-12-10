@@ -5,7 +5,6 @@
 
 /* USB mux high-level driver. */
 
-#include "atomic.h"
 #include "builtin/assert.h"
 #include "chipset.h"
 #include "common.h"
@@ -19,6 +18,9 @@
 #include "usb_mux.h"
 #include "usbc_ppc.h"
 #include "util.h"
+
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 
 #ifdef CONFIG_COMMON_RUNTIME
 #define CPRINTS(format, args...) cprints(CC_USBCHARGE, format, ##args)
@@ -43,7 +45,7 @@ static atomic_t flags[CONFIG_USB_PD_PORT_MAX_COUNT];
 #define USB_MUX_FLAG_INIT BIT(1)
 
 /* Coordinate mux accesses by-port among the tasks */
-static mutex_t mux_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
+static struct k_mutex mux_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
 
 /* Coordinate which task requires an ACK event */
 static task_id_t ack_task[CONFIG_USB_PD_PORT_MAX_COUNT] = {
@@ -117,13 +119,12 @@ __maybe_unused static struct queue_state
 	queue_states[CONFIG_USB_PD_PORT_MAX_COUNT];
 __maybe_unused static struct mux_queue_entry
 	queue_buffers[CONFIG_USB_PD_PORT_MAX_COUNT][MUX_QUEUE_DEPTH];
-static mutex_t queue_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
+static struct k_mutex queue_lock[CONFIG_USB_PD_PORT_MAX_COUNT];
 #else
 extern struct queue const mux_queue[];
-extern mutex_t queue_lock[];
+extern struct k_mutex queue_lock[];
 #endif
 
-#ifdef CONFIG_ZEPHYR
 static int init_mux_mutex(void)
 {
 	int port;
@@ -140,7 +141,6 @@ static int init_mux_mutex(void)
 SYS_INIT(init_mux_mutex, POST_KERNEL,
 	 COND_CODE_1(IS_ENABLED(CONFIG_PDC_POWER_MGMT_USB_MUX),
 		     (CONFIG_USB_MUX_SYS_INIT_PRIORITY), (50)));
-#endif /* CONFIG_ZEPHYR */
 
 __maybe_unused static void
 mux_task_enqueue(int port, int index, enum mux_config_type type,
@@ -160,14 +160,14 @@ mux_task_enqueue(int port, int index, enum mux_config_type type,
 	new_entry.enqueued_time = get_time();
 #endif
 
-	mutex_lock(&queue_lock[port]);
+	k_mutex_lock(&queue_lock[port], K_FOREVER);
 
 	if (queue_add_unit(&mux_queue[port], &new_entry) == 0)
 		CPRINTS("Error: Dropping port %d mux %d", port, type);
 	else
 		task_wake(TASK_ID_USB_MUX);
 
-	mutex_unlock(&queue_lock[port]);
+	k_mutex_unlock(&queue_lock[port]);
 }
 
 #ifdef HAS_TASK_USB_MUX
@@ -259,9 +259,9 @@ __maybe_unused void usb_mux_task(void *u)
 				 * Lock since the tail is changing, which would
 				 * disrupt any calls iterating the queue.
 				 */
-				mutex_lock(&queue_lock[port]);
+				k_mutex_lock(&queue_lock[port], K_FOREVER);
 				queue_advance_head(&mux_queue[port], 1);
-				mutex_unlock(&queue_lock[port]);
+				k_mutex_unlock(&queue_lock[port]);
 
 				/*
 				 * Force the task to run again if this queue has
@@ -307,7 +307,7 @@ static int configure_mux(int port, int index, enum mux_config_type config,
 			continue;
 
 		/* Action time!  Lock this mux */
-		mutex_lock(&mux_lock[port]);
+		k_mutex_lock(&mux_lock[port], K_FOREVER);
 
 		switch (config) {
 		case USB_MUX_INIT:
@@ -406,7 +406,7 @@ static int configure_mux(int port, int index, enum mux_config_type config,
 		}
 
 		/* Unlock before any host command waits */
-		mutex_unlock(&mux_lock[port]);
+		k_mutex_unlock(&mux_lock[port]);
 
 		if (ack_required) {
 			ack_task[port] = task_get_current();
@@ -418,7 +418,7 @@ static int configure_mux(int port, int index, enum mux_config_type config,
 			if (IS_ENABLED(HAS_TASK_USB_MUX)) {
 				assert(task_get_current() == TASK_ID_USB_MUX);
 			} else {
-#if defined(CONFIG_ZEPHYR) && defined(TEST_BUILD)
+#ifdef TEST_BUILD
 				assert(port == TASK_ID_TO_PD_PORT(
 						       task_get_current()) ||
 				       task_get_current() ==
@@ -426,7 +426,7 @@ static int configure_mux(int port, int index, enum mux_config_type config,
 #else
 				assert(port ==
 				       TASK_ID_TO_PD_PORT(task_get_current()));
-#endif /* defined(CONFIG_ZEPHYR) && defined(TEST_BUILD) */
+#endif /* TEST_BUILD */
 			}
 
 			/*
@@ -439,7 +439,7 @@ static int configure_mux(int port, int index, enum mux_config_type config,
 			task_wait_event_mask(PD_EVENT_AP_MUX_DONE, 100 * MSEC);
 			ack_task[port] = TASK_ID_INVALID;
 
-			crec_usleep(12.5 * MSEC);
+			k_usleep(12.5 * MSEC);
 		}
 	}
 
@@ -505,7 +505,7 @@ static void perform_mux_init(int port)
 	if (rv == EC_ERROR_NOT_POWERED)
 		atomic_or(&flags[port], USB_MUX_FLAG_IN_LPM);
 	else
-		atomic_clear_bits(&flags[port], USB_MUX_FLAG_IN_LPM);
+		atomic_and(&flags[port], ~USB_MUX_FLAG_IN_LPM);
 }
 
 void usb_mux_init(int port)
@@ -522,13 +522,13 @@ void usb_mux_init(int port)
 		new_entry.enqueued_time = get_time();
 #endif
 
-		mutex_lock(&queue_lock[port]);
+		k_mutex_lock(&queue_lock[port], K_FOREVER);
 		if (queue_add_unit(&mux_queue[port], &new_entry) == 0)
 			CPRINTS("Error: Dropping port %d mux init", port);
 		else
 			task_wake(TASK_ID_USB_MUX);
 
-		mutex_unlock(&queue_lock[port]);
+		k_mutex_unlock(&queue_lock[port]);
 	} else {
 		perform_mux_init(port);
 	}
@@ -621,7 +621,7 @@ bool usb_mux_set_completed(int port)
 		return true;
 
 	/* Lock the queue so we can scroll through the items left to do */
-	mutex_lock(&queue_lock[port]);
+	k_mutex_lock(&queue_lock[port], K_FOREVER);
 
 	for (queue_begin(&mux_queue[port], &it); it.ptr != NULL;
 	     queue_next(&mux_queue[port], &it)) {
@@ -634,7 +634,7 @@ bool usb_mux_set_completed(int port)
 		}
 	}
 
-	mutex_unlock(&queue_lock[port]);
+	k_mutex_unlock(&queue_lock[port]);
 
 	return !sets_pending;
 }
@@ -823,9 +823,9 @@ static void usb_mux_reset_in_g3(void)
 		while (mux_chain && mux_chain->mux) {
 			mux_ptr = mux_chain->mux;
 			if (mux_ptr->flags & USB_MUX_FLAG_RESETS_IN_G3) {
-				atomic_clear_bits(&flags[port],
-						  USB_MUX_FLAG_INIT |
-							  USB_MUX_FLAG_IN_LPM);
+				atomic_and(&flags[port],
+					   ~(USB_MUX_FLAG_INIT |
+					     USB_MUX_FLAG_IN_LPM));
 			}
 			mux_chain = mux_chain->next;
 		}
@@ -834,7 +834,7 @@ static void usb_mux_reset_in_g3(void)
 DECLARE_HOOK(HOOK_CHIPSET_HARD_OFF, usb_mux_reset_in_g3, HOOK_PRIO_DEFAULT);
 
 #ifdef CONFIG_CMD_TYPEC
-static int command_typec(int argc, const char **argv)
+static int command_typec(const struct shell *sh, size_t argc, char **argv)
 {
 	const char *const mux_name[] = { "none", "usb", "dp", "dock" };
 	char *e;
@@ -844,33 +844,32 @@ static int command_typec(int argc, const char **argv)
 
 	if (argc == 2 && !strcasecmp(argv[1], "debug")) {
 		enable_debug_prints = 1;
-		return EC_SUCCESS;
+		return 0;
 	}
-
-	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
 
 	port = strtoi(argv[1], &e, 10);
 	if (*e || port >= board_get_usb_pd_port_count())
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (argc < 3) {
 		mux_state_t mux_state;
 
 		mux_state = usb_mux_get(port);
-		ccprintf("Port %d: USB=%d DP=%d POLARITY=%s HPD_IRQ=%d "
-			 "HPD_LVL=%d SAFE=%d TBT=%d USB4=%d\n",
-			 port, !!(mux_state & USB_PD_MUX_USB_ENABLED),
-			 !!(mux_state & USB_PD_MUX_DP_ENABLED),
-			 mux_state & USB_PD_MUX_POLARITY_INVERTED ? "INVERTED" :
-								    "NORMAL",
-			 !!(mux_state & USB_PD_MUX_HPD_IRQ),
-			 !!(mux_state & USB_PD_MUX_HPD_LVL),
-			 !!(mux_state & USB_PD_MUX_SAFE_MODE),
-			 !!(mux_state & USB_PD_MUX_TBT_COMPAT_ENABLED),
-			 !!(mux_state & USB_PD_MUX_USB4_ENABLED));
+		shell_print(sh,
+			    "Port %d: USB=%d DP=%d POLARITY=%s HPD_IRQ=%d "
+			    "HPD_LVL=%d SAFE=%d TBT=%d USB4=%d",
+			    port, !!(mux_state & USB_PD_MUX_USB_ENABLED),
+			    !!(mux_state & USB_PD_MUX_DP_ENABLED),
+			    mux_state & USB_PD_MUX_POLARITY_INVERTED ?
+				    "INVERTED" :
+				    "NORMAL",
+			    !!(mux_state & USB_PD_MUX_HPD_IRQ),
+			    !!(mux_state & USB_PD_MUX_HPD_LVL),
+			    !!(mux_state & USB_PD_MUX_SAFE_MODE),
+			    !!(mux_state & USB_PD_MUX_TBT_COMPAT_ENABLED),
+			    !!(mux_state & USB_PD_MUX_USB4_ENABLED));
 
-		return EC_SUCCESS;
+		return 0;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(mux_name); i++)
@@ -880,10 +879,12 @@ static int command_typec(int argc, const char **argv)
 		    mux == USB_PD_MUX_NONE ? USB_SWITCH_DISCONNECT :
 					     USB_SWITCH_CONNECT,
 		    polarity_rm_dts(pd_get_polarity(port)));
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(typec, command_typec, "[port|debug] [none|usb|dp|dock]",
-			"Control type-C connector muxing");
+SHELL_CMD_ARG_REGISTER(typec, NULL,
+		       "Control type-C connector muxing\n"
+		       "Usage: typec [port|debug] [none|usb|dp|dock]",
+		       command_typec, 2, 1);
 #endif
 
 #ifdef CONFIG_PLATFORM_EC_HOSTCMD_USB_PD_MUX_INFO
@@ -949,41 +950,39 @@ EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_USB_PD_MUX_ACK, hc_usb_pd_mux_ack,
 			     EC_VER_MASK(0), struct ec_params_usb_pd_mux_ack);
 
 #ifdef CONFIG_CMD_RETIMER
-static int console_command_retimer(int argc, const char **argv)
+static int console_command_retimer(const struct shell *sh, size_t argc,
+				   char **argv)
 {
 	char rw, *e;
 	uint32_t reg, data, val = 0;
-	int port, rv = EC_ERROR_UNIMPLEMENTED;
+	int port, rv = -ENOTSUP;
 	const struct usb_mux *mux;
 	const struct usb_mux_chain *mux_chain;
-
-	if (argc < 4 || argc > 5)
-		return EC_ERROR_PARAM_COUNT;
 
 	/* Get port number */
 	port = strtoi(argv[1], &e, 0);
 	if (*e || !board_is_usb_pd_port_present(port))
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	mux_chain = &usb_muxes[port];
 	if (!mux_chain)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	/* Validate r/w selection */
 	rw = argv[2][0];
 	if (rw != 'w' && rw != 'r')
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	/* Get register address */
 	reg = strtoull(argv[3], &e, 0);
 	if (*e)
-		return EC_ERROR_PARAM3;
+		return -EINVAL;
 
 	/* Get value to be written */
 	if (rw == 'w') {
 		val = strtoull(argv[4], &e, 0);
 		if (*e)
-			return EC_ERROR_PARAM4;
+			return -EINVAL;
 	}
 
 	/*
@@ -1003,13 +1002,15 @@ static int console_command_retimer(int argc, const char **argv)
 			} else {
 				rv = mux->driver->retimer_write(mux, reg, val);
 			}
+			rv = rv ? -EIO : 0;
 		}
 	}
 
 	return rv;
 }
-DECLARE_CONSOLE_COMMAND(retimer, console_command_retimer,
-			"<port> r <reg>"
-			"\n<port> w <reg> <val>",
-			"Read or write to retimer register");
+SHELL_CMD_ARG_REGISTER(retimer, NULL,
+		       "Read or write to retimer register\n"
+		       "Usage: retimer <port> r <reg>\n"
+		       "<port> w <reg> <val>",
+		       console_command_retimer, 4, 1);
 #endif /* CONFIG_CMD_RETIMER */

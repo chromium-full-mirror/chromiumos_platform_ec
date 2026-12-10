@@ -14,7 +14,6 @@
 #include "ec_version.h"
 #include "ectool.h"
 #include "i2c.h"
-#include "lightbar.h"
 #include "lock/gec_lock.h"
 #include "misc_util.h"
 #include "panic.h"
@@ -3784,6 +3783,7 @@ int cmd_fanduty(int argc, char *argv[])
 #include "lightbar_msg_list.h"
 static const char *const lightbar_cmds[] = { LIGHTBAR_MSG_LIST };
 #undef LBMSG
+BUILD_ASSERT(ARRAY_SIZE(lightbar_cmds) <= UINT8_MAX);
 
 /* Size of field <FLD> in structure <ST> */
 #define ST_FLD_SIZE(ST, FLD) sizeof(((struct ST *)0)->FLD)
@@ -3870,11 +3870,11 @@ static int lb_help(const char *cmd)
 static uint8_t lb_find_msg_by_name(const char *str)
 {
 	uint8_t i;
-	for (i = 0; i < LIGHTBAR_NUM_SEQUENCES; i++)
+	for (i = 0; i < ARRAY_SIZE(lightbar_cmds); i++)
 		if (!strcasecmp(str, lightbar_cmds[i]))
 			return i;
 
-	return LIGHTBAR_NUM_SEQUENCES;
+	return ARRAY_SIZE(lightbar_cmds);
 }
 
 static int lb_do_cmd(enum lightbar_command cmd, struct ec_params_lightbar *in,
@@ -3890,20 +3890,23 @@ static int lb_do_cmd(enum lightbar_command cmd, struct ec_params_lightbar *in,
 
 static int lb_show_msg_names(void)
 {
-	int i, current_state;
+	int rv;
+	uint8_t current_state;
 	struct ec_params_lightbar param;
 	struct ec_response_lightbar resp;
 
-	i = lb_do_cmd(LIGHTBAR_CMD_GET_SEQ, &param, &resp);
-	if (i < 0)
-		return i;
+	rv = lb_do_cmd(LIGHTBAR_CMD_GET_SEQ, &param, &resp);
+	if (rv < 0)
+		return rv;
 	current_state = resp.get_seq.num;
 
 	printf("sequence names:");
-	for (i = 0; i < LIGHTBAR_NUM_SEQUENCES; i++)
+	for (size_t i = 0; i < ARRAY_SIZE(lightbar_cmds); i++)
 		printf(" %s", lightbar_cmds[i]);
 	printf("\nCurrent = 0x%x %s\n", current_state,
-	       lightbar_cmds[current_state]);
+	       current_state < ARRAY_SIZE(lightbar_cmds) ?
+		       lightbar_cmds[current_state] :
+		       "unknown");
 
 	return 0;
 }
@@ -5010,7 +5013,7 @@ static int cmd_lightbar(int argc, char **argv)
 		num = 0xff & strtoull(argv[2], &e, 16);
 		if (e && *e)
 			num = lb_find_msg_by_name(argv[2]);
-		if (num >= LIGHTBAR_NUM_SEQUENCES) {
+		if (num >= ARRAY_SIZE(lightbar_cmds)) {
 			fprintf(stderr, "Invalid arg\n");
 			return -1;
 		}
@@ -7066,7 +7069,7 @@ int cmd_panic_log(int argc, char *argv[])
 	} else if (!strcmp(argv[1], "dump")) {
 		char *response = (char *)ec_inbuf;
 		int response_max;
-		struct ec_params_panic_log_read read_params;
+		struct ec_params_panic_log_read read_params = {};
 		struct ec_response_get_protocol_info protocol_info_response;
 
 		/* Determine the max response packet size */
@@ -7078,6 +7081,12 @@ int cmd_panic_log(int argc, char *argv[])
 			return rv;
 		}
 		response_max = protocol_info_response.max_response_packet_size;
+		/*
+		 * ec_inbuf was sized from an earlier GET_PROTOCOL_INFO query;
+		 * never let the EC's second answer exceed that allocation.
+		 */
+		if (response_max > ec_max_insize)
+			response_max = ec_max_insize;
 
 		info_params.freeze = 1;
 		rv = ec_command(EC_CMD_PANIC_LOG_INFO, 0, &info_params,
@@ -7088,21 +7097,17 @@ int cmd_panic_log(int argc, char *argv[])
 			return rv;
 		}
 		while (read_params.offset < info_response.length) {
-			/* Limit response size by one byte for null terminator
-			 */
-			int response_size =
-				ec_command(EC_CMD_PANIC_LOG_READ, 0,
-					   &read_params, sizeof(read_params),
-					   response, response_max - 1);
-			if (response_size < 0) {
+			rv = ec_command(EC_CMD_PANIC_LOG_READ, 0, &read_params,
+					sizeof(read_params), response,
+					response_max);
+			if (rv < 0) {
 				fprintf(stderr, "Error reading panic log\n");
 				return rv;
 			}
-			if (response_size == 0)
+			int response_size = rv;
+			if (response_size == 0 || response_size > response_max)
 				break;
-			/* Ensure null terminated */
-			response[response_size] = '\0';
-			fputs(response, stdout);
+			fwrite(response, 1, response_size, stdout);
 			read_params.offset += response_size;
 		}
 		fputs("\n", stdout);
@@ -7741,6 +7746,7 @@ static void cmd_locate_chip_help(const char *const cmd)
 		"  <type> is one of:\n"
 		"    0: CBI_EEPROM\n"
 		"    1: TCPCs\n"
+		"    2: PDCs\n"
 		"  <index> instance # of <type>\n",
 		cmd);
 }
@@ -9534,10 +9540,49 @@ static void cmd_cbi_help(char *cmd)
 		"    <value/string> is an integer or a string to be set\n"
 		"    <*> is unused but must be present (e.g. '0')\n"
 		"    <hex> is a hex string\n"
-		"    [get_flag] is combination of:\n"
-		"      01b: Invalidate cache and reload data from EEPROM\n"
-		"    [set_flag] is combination of:\n"
-		"      10b: Set all fields to defaults first\n");
+		"    [get_flag] is one of (or numeric value):\n"
+		"      none (0): Do not reload from EEPROM\n"
+		"      reload (01b): Invalidate cache and reload data from EEPROM\n"
+		"    [set_flag] is one of (or numeric value):\n"
+		"      none (0): Default\n"
+		"      nosync (01b): Obsolete no-sync flag\n"
+		"      init (10b): Set all fields to defaults first\n");
+}
+
+static int parse_cbi_get_flag(const char *arg, uint32_t *flag)
+{
+	char *e;
+
+	if (!strcasecmp(arg, "none")) {
+		*flag = 0;
+		return 0;
+	}
+	if (!strcasecmp(arg, "reload")) {
+		*flag = CBI_GET_RELOAD;
+		return 0;
+	}
+	*flag = strtol(arg, &e, 0);
+	return (e && *e) ? -1 : 0;
+}
+
+static int parse_cbi_set_flag(const char *arg, uint32_t *flag)
+{
+	char *e;
+
+	if (!strcasecmp(arg, "none")) {
+		*flag = 0;
+		return 0;
+	}
+	if (!strcasecmp(arg, "nosync")) {
+		*flag = CBI_SET_NO_SYNC;
+		return 0;
+	}
+	if (!strcasecmp(arg, "init")) {
+		*flag = CBI_SET_INIT;
+		return 0;
+	}
+	*flag = strtol(arg, &e, 0);
+	return (e && *e) ? -1 : 0;
 }
 
 /*
@@ -9569,12 +9614,9 @@ static int cmd_cbi(int argc, char *argv[])
 		struct ec_params_get_cbi p = { 0 };
 
 		p.tag = tag;
-		if (argc > 3) {
-			p.flag = strtol(argv[3], &e, 0);
-			if (e && *e) {
-				fprintf(stderr, "Bad flag\n");
-				return -1;
-			}
+		if (argc > 3 && parse_cbi_get_flag(argv[3], &p.flag)) {
+			fprintf(stderr, "Bad flag\n");
+			return -1;
 		}
 		rv = ec_command(EC_CMD_GET_CROS_BOARD_INFO, 0, &p, sizeof(p),
 				ec_inbuf, ec_max_insize);
@@ -9702,12 +9744,9 @@ static int cmd_cbi(int argc, char *argv[])
 		free(buf);
 		val_ptr = NULL;
 		p->size = size;
-		if (argc > 5) {
-			p->flag = strtol(argv[5], &e, 0);
-			if (e && *e) {
-				fprintf(stderr, "Bad flag\n");
-				return -1;
-			}
+		if (argc > 5 && parse_cbi_set_flag(argv[5], &p->flag)) {
+			fprintf(stderr, "Bad flag\n");
+			return -1;
 		}
 		rv = ec_command(EC_CMD_SET_CROS_BOARD_INFO, 0, p,
 				sizeof(*p) + size, NULL, 0);
@@ -9727,12 +9766,9 @@ static int cmd_cbi(int argc, char *argv[])
 
 		p.tag = tag;
 		p.size = 0;
-		if (argc > 3) {
-			p.flag = strtol(argv[3], &e, 0);
-			if (e && *e) {
-				fprintf(stderr, "Bad flag\n");
-				return -1;
-			}
+		if (argc > 3 && parse_cbi_set_flag(argv[3], &p.flag)) {
+			fprintf(stderr, "Bad flag\n");
+			return -1;
 		}
 		rv = ec_command(EC_CMD_SET_CROS_BOARD_INFO, 0, &p, sizeof(p),
 				NULL, 0);
@@ -10820,199 +10856,6 @@ static int cmd_mkbp_wake_mask(int argc, char *argv[])
 	return 0;
 }
 
-/* Index is already checked. argv[0] is first param value */
-static int cmd_tmp006cal_v0(int idx, int argc, char *argv[])
-{
-	struct ec_params_tmp006_get_calibration pg;
-	struct ec_response_tmp006_get_calibration_v0 rg;
-	struct ec_params_tmp006_set_calibration_v0 ps;
-	float val;
-	char *e;
-	int i, rv;
-
-	/* Get current values */
-	pg.index = idx;
-	rv = ec_command(EC_CMD_TMP006_GET_CALIBRATION, 0, &pg, sizeof(pg), &rg,
-			sizeof(rg));
-	if (rv < 0)
-		return rv;
-
-	if (!argc) {
-		/* If no new values are given, just print what we have */
-		printf("S0: %e\n", rg.s0);
-		printf("b0: %e\n", rg.b0);
-		printf("b1: %e\n", rg.b1);
-		printf("b2: %e\n", rg.b2);
-		return EC_SUCCESS;
-	}
-
-	/* Prepare to reuse the current values */
-	memset(&ps, 0, sizeof(ps));
-	ps.index = idx;
-	ps.s0 = rg.s0;
-	ps.b0 = rg.b0;
-	ps.b1 = rg.b1;
-	ps.b2 = rg.b2;
-
-	/* Parse up to four args, skipping any that are just "-" */
-	for (i = 0; i < argc && i < 4; i++) {
-		if (!strcmp(argv[i], "-"))
-			continue;
-		val = strtod(argv[i], &e);
-		if (e && *e) {
-			fprintf(stderr,
-				"Bad arg \"%s\". Use \"-\" to skip a param.\n",
-				argv[i]);
-			return -1;
-		}
-		switch (i) {
-		case 0:
-			ps.s0 = val;
-			break;
-		case 1:
-			ps.b0 = val;
-			break;
-		case 2:
-			ps.b1 = val;
-			break;
-		case 3:
-			ps.b2 = val;
-			break;
-		}
-	}
-
-	/* Set 'em */
-	return ec_command(EC_CMD_TMP006_SET_CALIBRATION, 0, &ps, sizeof(ps),
-			  NULL, 0);
-}
-
-/* Index is already checked. argv[0] is first param value */
-static int cmd_tmp006cal_v1(int idx, int argc, char *argv[])
-{
-	struct ec_params_tmp006_get_calibration pg;
-	struct ec_response_tmp006_get_calibration_v1 *rg =
-		(struct ec_response_tmp006_get_calibration_v1 *)(ec_inbuf);
-	struct ec_params_tmp006_set_calibration_v1 *ps =
-		(struct ec_params_tmp006_set_calibration_v1 *)(ec_outbuf);
-	float val;
-	char *e;
-	int i, rv, cmdsize;
-
-	/* Algorithm 1 parameter names */
-	static const char *const alg1_pname[] = {
-		"s0", "a1", "a2", "b0", "b1", "b2",
-		"c2", "d0", "d1", "ds", "e0", "e1",
-	};
-
-	/* Get current values */
-	pg.index = idx;
-	rv = ec_command(EC_CMD_TMP006_GET_CALIBRATION, 1, &pg, sizeof(pg), rg,
-			ec_max_insize);
-	if (rv < 0)
-		return rv;
-
-	if (!argc) {
-		/* If no new values are given, just print what we have */
-		printf("algorithm:  %d\n", rg->algorithm);
-		printf("params:\n");
-		/* We only know about alg 1 at the moment */
-		if (rg->algorithm == 1)
-			for (i = 0; i < rg->num_params; i++)
-				printf("  %s  %e\n", alg1_pname[i], rg->val[i]);
-		else
-			for (i = 0; i < rg->num_params; i++)
-				printf("  param%d  %e\n", i, rg->val[i]);
-		return EC_SUCCESS;
-	}
-
-	/* Prepare to reuse the current values */
-	memset(ps, 0, ec_max_outsize);
-	ps->index = idx;
-	ps->algorithm = rg->algorithm;
-	ps->num_params = rg->num_params;
-	for (i = 0; i < rg->num_params; i++)
-		ps->val[i] = rg->val[i];
-
-	/* Parse the args, skipping any that are just "-" */
-	for (i = 0; i < argc && i < rg->num_params; i++) {
-		if (!strcmp(argv[i], "-"))
-			continue;
-		val = strtod(argv[i], &e);
-		if (e && *e) {
-			fprintf(stderr,
-				"Bad arg \"%s\". Use \"-\" to skip a param.\n",
-				argv[i]);
-			return -1;
-		}
-		ps->val[i] = val;
-	}
-
-	/* Set 'em */
-	cmdsize = sizeof(*ps) + ps->num_params * sizeof(ps->val[0]);
-	return ec_command(EC_CMD_TMP006_SET_CALIBRATION, 1, ps, cmdsize, NULL,
-			  0);
-}
-
-int cmd_tmp006cal(int argc, char *argv[])
-{
-	char *e;
-	int idx;
-
-	if (argc < 2) {
-		fprintf(stderr, "Must specify tmp006 index.\n");
-		return -1;
-	}
-
-	idx = strtol(argv[1], &e, 0);
-	if ((e && *e) || idx < 0 || idx > 255) {
-		fprintf(stderr, "Bad index.\n");
-		return -1;
-	}
-
-	/* Pass just the params (if any) to the helper function */
-	argc -= 2;
-	argv += 2;
-
-	if (ec_cmd_version_supported(EC_CMD_TMP006_GET_CALIBRATION, 1))
-		return cmd_tmp006cal_v1(idx, argc, argv);
-
-	if (ec_cmd_version_supported(EC_CMD_TMP006_GET_CALIBRATION, 0))
-		return cmd_tmp006cal_v0(idx, argc, argv);
-
-	printf("The EC is being stupid\n");
-	return -1;
-}
-
-int cmd_tmp006raw(int argc, char *argv[])
-{
-	struct ec_params_tmp006_get_raw p;
-	struct ec_response_tmp006_get_raw r;
-	char *e;
-	int idx;
-	int rv;
-
-	if (argc != 2) {
-		fprintf(stderr, "Must specify tmp006 index.\n");
-		return -1;
-	}
-
-	idx = strtol(argv[1], &e, 0);
-	if ((e && *e) || idx < 0 || idx > 255) {
-		fprintf(stderr, "Bad index.\n");
-		return -1;
-	}
-
-	p.index = idx;
-
-	rv = ec_command(EC_CMD_TMP006_GET_RAW, 0, &p, sizeof(p), &r, sizeof(r));
-	if (rv < 0)
-		return rv;
-
-	printf("T: %d.%02d K\n", r.t / 100, r.t % 100);
-	printf("V: %d nV\n", r.v);
-	return EC_SUCCESS;
-}
-
 static int cmd_hang_detect(int argc, char *argv[])
 {
 	struct ec_params_hang_detect req;
@@ -11882,6 +11725,97 @@ int cmd_pd_write_log(int argc, char *argv[])
 	return ec_command(EC_CMD_PD_WRITE_LOG_ENTRY, 0, &p, sizeof(p), NULL, 0);
 }
 
+static int parse_typec_control_command(const char *arg, uint8_t *cmd)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "exitmodes")) {
+		*cmd = TYPEC_CONTROL_COMMAND_EXIT_MODES;
+		return 0;
+	}
+	if (!strcasecmp(arg, "clearevents")) {
+		*cmd = TYPEC_CONTROL_COMMAND_CLEAR_EVENTS;
+		return 0;
+	}
+	if (!strcasecmp(arg, "entermode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_ENTER_MODE;
+		return 0;
+	}
+	if (!strcasecmp(arg, "tbtufpreply")) {
+		*cmd = TYPEC_CONTROL_COMMAND_TBT_UFP_REPLY;
+		return 0;
+	}
+	if (!strcasecmp(arg, "usbmuxmode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_USB_MUX_SET;
+		return 0;
+	}
+	if (!strcasecmp(arg, "bistsharemode")) {
+		*cmd = TYPEC_CONTROL_COMMAND_BIST_SHARE_MODE;
+		return 0;
+	}
+	if (!strcasecmp(arg, "vdmreq")) {
+		*cmd = TYPEC_CONTROL_COMMAND_SEND_VDM_REQ;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*cmd = val;
+	return 0;
+}
+
+static int parse_typec_enter_mode(const char *arg, uint8_t *mode)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "dp")) {
+		*mode = TYPEC_MODE_DP;
+		return 0;
+	}
+	if (!strcasecmp(arg, "tbt")) {
+		*mode = TYPEC_MODE_TBT;
+		return 0;
+	}
+	if (!strcasecmp(arg, "usb4")) {
+		*mode = TYPEC_MODE_USB4;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*mode = val;
+	return 0;
+}
+
+static int parse_typec_partner_type(const char *arg, uint8_t *partner_type)
+{
+	char *endptr;
+	long val;
+
+	if (!strcasecmp(arg, "sop")) {
+		*partner_type = TYPEC_PARTNER_SOP;
+		return 0;
+	}
+	if (!strcasecmp(arg, "sop-prime")) {
+		*partner_type = TYPEC_PARTNER_SOP_PRIME;
+		return 0;
+	}
+	if (!strcasecmp(arg, "sop-prime-prime")) {
+		*partner_type = TYPEC_PARTNER_SOP_PRIME_PRIME;
+		return 0;
+	}
+
+	val = strtol(arg, &endptr, 0);
+	if (!*arg || (endptr && *endptr) || val < 0 || val > UINT8_MAX)
+		return -1;
+	*partner_type = val;
+	return 0;
+}
+
 int cmd_typec_control(int argc, char *argv[])
 {
 	struct ec_params_typec_control p;
@@ -11894,22 +11828,23 @@ int cmd_typec_control(int argc, char *argv[])
 			"Usage: %s <port> <command> [args]\n"
 			"  <port> is the type-c port to query\n"
 			"  <command> is one of:\n"
-			"    0: Exit modes\n"
-			"    1: Clear events\n"
+			"    exitmodes (0): Exit modes\n"
+			"    clearevents (1): Clear events\n"
 			"        args: <event mask>\n"
-			"    2: Enter mode\n"
-			"        args: <0: DP, 1:TBT, 2:USB4>\n"
-			"    3: Set TBT UFP Reply\n"
+			"    entermode (2): Enter mode\n"
+			"        args: <dp (0), tbt (1), usb4 (2)>\n"
+			"    tbtufpreply (3): Set TBT UFP Reply\n"
 			"        args: <0: NAK, 1: ACK>\n"
-			"    4: Set USB mux mode\n"
+			"    usbmuxmode (4): Set USB mux mode\n"
 			"        args: <mux_index> <mux_mode>\n"
 			"        <mux_mode> is one of: dp, dock, usb, tbt,\n"
 			"                              usb4, none, safe\n"
-			"    5: Enable bist share mode\n"
+			"    bistsharemode (5): Enable bist share mode\n"
 			"        args: <0: DISABLE, 1: ENABLE>\n"
-			"    6: Send VDM REQ\n"
+			"    vdmreq (6): Send VDM REQ\n"
 			"        args: <tx_type vdm_hdr [vdo...]>\n"
-			"        <tx_type> is 0 - SOP, 1 - SOP', 2 - SOP''\n",
+			"        <tx_type> is sop (0), sop-prime (1),\n"
+			"                     sop-prime-prime (2)\n",
 			argv[0]);
 		return -1;
 	}
@@ -11920,8 +11855,7 @@ int cmd_typec_control(int argc, char *argv[])
 		return -1;
 	}
 
-	p.command = strtol(argv[2], &endptr, 0);
-	if (endptr && *endptr) {
+	if (parse_typec_control_command(argv[2], &p.command)) {
 		fprintf(stderr, "Bad command\n");
 		return -1;
 	}
@@ -11945,13 +11879,10 @@ int cmd_typec_control(int argc, char *argv[])
 			return -1;
 		}
 
-		conversion_result = strtol(argv[3], &endptr, 0);
-		if ((endptr && *endptr) || conversion_result > UINT8_MAX ||
-		    conversion_result < 0) {
+		if (parse_typec_enter_mode(argv[3], &p.mode_to_enter)) {
 			fprintf(stderr, "Bad mode\n");
 			return -1;
 		}
-		p.mode_to_enter = conversion_result;
 		break;
 	case TYPEC_CONTROL_COMMAND_TBT_UFP_REPLY:
 		if (argc < 4) {
@@ -12023,13 +11954,11 @@ int cmd_typec_control(int argc, char *argv[])
 			return -1;
 		}
 
-		conversion_result = strtol(argv[3], &endptr, 0);
-		if ((endptr && *endptr) || conversion_result > UINT8_MAX ||
-		    conversion_result < 0) {
+		if (parse_typec_partner_type(argv[3],
+					     &p.vdm_req_params.partner_type)) {
 			fprintf(stderr, "Bad SOP* type\n");
 			return -1;
 		}
-		p.vdm_req_params.partner_type = conversion_result;
 
 		int vdm_index;
 		for (vdm_index = 0; vdm_index < argc - 4; vdm_index++) {
@@ -12065,8 +11994,9 @@ int cmd_typec_discovery(int argc, char *argv[])
 			"Usage: %s <port> <type>\n"
 			"  <port> is the type-c port to query\n"
 			"  <type> is one of:\n"
-			"    0: SOP\n"
-			"    1: SOP prime\n",
+			"    sop (0): SOP\n"
+			"    sop-prime (1): SOP prime\n"
+			"    sop-prime-prime (2): SOP prime prime\n",
 			argv[0]);
 		return -1;
 	}
@@ -12077,8 +12007,7 @@ int cmd_typec_discovery(int argc, char *argv[])
 		return -1;
 	}
 
-	p.partner_type = strtol(argv[2], &e, 0);
-	if (e && *e) {
+	if (parse_typec_partner_type(argv[2], &p.partner_type)) {
 		fprintf(stderr, "Bad type\n");
 		return -1;
 	}
@@ -12406,6 +12335,16 @@ int cmd_tp_frame_get(int argc, char *argv[])
 		goto err;
 	}
 
+	if (r->n_frames > ec_max_insize / sizeof(r->frame_sizes[0]) ||
+	    (size_t)rv != sizeof(r->n_frames) +
+				  r->n_frames * sizeof(r->frame_sizes[0])) {
+		fprintf(stderr,
+			"Malformed touchpad frame info (n_frames=%u, %d bytes).\n",
+			r->n_frames, rv);
+		rv = -1;
+		goto err;
+	}
+
 	rv = ec_command(EC_CMD_TP_FRAME_SNAPSHOT, 0, NULL, 0, NULL, 0);
 	if (rv < 0) {
 		fprintf(stderr, "Failed to snapshot frame.\n");
@@ -12447,6 +12386,13 @@ err:
 	return rv < 0;
 }
 
+static long timespec_diff_ms(const struct timespec *t1,
+			     const struct timespec *t2)
+{
+	return ((t1->tv_sec - t2->tv_sec) * 1000 +
+		(t1->tv_nsec - t2->tv_nsec) / 1000000);
+}
+
 int cmd_wait_event(int argc, char *argv[])
 {
 	static const char *const mkbp_event_text[] = EC_MKBP_EVENT_TEXT;
@@ -12456,6 +12402,13 @@ int cmd_wait_event(int argc, char *argv[])
 	ec_response_get_next_event_v1 buffer = { 0 };
 	long timeout = 5000;
 	long event_type;
+	/* All FINGERPRINT sub-events that --sub-event can select. */
+	constexpr uint32_t kFpSubEventAny =
+		EC_MKBP_FP_ENROLL | EC_MKBP_FP_MATCH | EC_MKBP_FP_FINGER_DOWN |
+		EC_MKBP_FP_FINGER_UP | EC_MKBP_FP_IMAGE_READY;
+	uint32_t fp_sub_event = kFpSubEventAny;
+	bool sub_event_given = false;
+	struct timespec start, now;
 	char *e;
 
 	BUILD_ASSERT(ARRAY_SIZE(mkbp_event_text) == EC_MKBP_EVENT_COUNT);
@@ -12473,7 +12426,8 @@ int cmd_wait_event(int argc, char *argv[])
 
 	if (argc < 2) {
 		fprintf(stderr,
-			"Usage: %s <type> [timeout [cmd [cmd_args...]]]\n",
+			"Usage: %s <type> [--sub-event=<name>] "
+			"[timeout [cmd [cmd_args...]]]\n",
 			argv[0]);
 		fprintf(stderr, "\n");
 		fprintf(stderr, "type: MKBP event number or name.\n");
@@ -12484,6 +12438,11 @@ int cmd_wait_event(int argc, char *argv[])
 				fprintf(stderr, "      %s or %d\n", name, i);
 			}
 		}
+		fprintf(stderr,
+			"--sub-event: FINGERPRINT sub-event to wait for: image-ready,\n"
+			"      finger-down, finger-up, enroll, match. Defaults to\n"
+			"      image-ready if cmd is 'fpmode ... capture ...',\n"
+			"      otherwise any FINGERPRINT event.\n");
 		fprintf(stderr, "timeout: "
 				"Timeout in milliseconds (default 5000).\n");
 		fprintf(stderr,
@@ -12509,11 +12468,63 @@ int cmd_wait_event(int argc, char *argv[])
 		fprintf(stderr, "Bad event type '%s'.\n", argv[1]);
 		return -1;
 	}
+
+	/* Optional --sub-event=<name> for FINGERPRINT. */
+	if (argc >= 3 && !strncmp(argv[2], "--sub-event=", 12)) {
+		const char *name = argv[2] + 12;
+
+		if (event_type != EC_MKBP_EVENT_FINGERPRINT) {
+			fprintf(stderr,
+				"--sub-event is only for FINGERPRINT.\n");
+			return -1;
+		}
+
+		if (!strcmp(name, "image-ready"))
+			fp_sub_event = EC_MKBP_FP_IMAGE_READY;
+		else if (!strcmp(name, "finger-down"))
+			fp_sub_event = EC_MKBP_FP_FINGER_DOWN;
+		else if (!strcmp(name, "finger-up"))
+			fp_sub_event = EC_MKBP_FP_FINGER_UP;
+		else if (!strcmp(name, "enroll"))
+			fp_sub_event = EC_MKBP_FP_ENROLL;
+		else if (!strcmp(name, "match"))
+			fp_sub_event = EC_MKBP_FP_MATCH;
+		else {
+			fprintf(stderr, "Bad sub-event '%s'.\n", name);
+			return -1;
+		}
+
+		sub_event_given = true;
+
+		/* Drop the option so the positional arguments are unchanged. */
+		for (i = 2; i + 1 < argc; i++)
+			argv[i] = argv[i + 1];
+		argc--;
+	}
+
 	if (argc >= 3) {
 		timeout = strtol(argv[2], &e, 0);
 		if (e && *e) {
 			fprintf(stderr, "Bad timeout value '%s'.\n", argv[2]);
 			return -1;
+		}
+	}
+
+	/*
+	 * Without --sub-event, any FINGERPRINT sub-event ends the wait,
+	 * preserving the previous behavior for existing callers (e.g.
+	 * "waitevent FINGERPRINT <timeout>" paired with "fpmode fingerup").
+	 * If the inline command starts a capture (e.g. "fpmode capture
+	 * vendor"), wait for image-ready instead so intermediate finger-down
+	 * events are skipped.
+	 */
+	if (event_type == EC_MKBP_EVENT_FINGERPRINT && !sub_event_given &&
+	    argc >= 5 && !strcmp(argv[3], "fpmode")) {
+		for (i = 4; i < argc; i++) {
+			if (!strcmp(argv[i], "capture")) {
+				fp_sub_event = EC_MKBP_FP_IMAGE_READY;
+				break;
+			}
 		}
 	}
 
@@ -12530,17 +12541,42 @@ int cmd_wait_event(int argc, char *argv[])
 		rv = cmd->handler(argc - 3, argv + 3);
 	}
 
-	rv = events.Wait(timeout);
-	if (rv == 0) {
-		fprintf(stderr, "Timeout waiting for MKBP event\n");
-		return -ETIMEDOUT;
-	} else if (rv < 0) {
-		perror("Error polling for MKBP event\n");
-		return -EIO;
+	/*
+	 * For FINGERPRINT events, keep waiting until the requested sub-event
+	 * arrives, skipping other events. The timeout covers the whole wait,
+	 * not each individual event.
+	 */
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	for (;;) {
+		long remaining;
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		remaining = timeout - timespec_diff_ms(&now, &start);
+		if (remaining <= 0) {
+			fprintf(stderr, "Timeout waiting for MKBP event\n");
+			return -ETIMEDOUT;
+		}
+
+		rv = events.Wait(remaining);
+		if (rv == 0) {
+			fprintf(stderr, "Timeout waiting for MKBP event\n");
+			return -ETIMEDOUT;
+		} else if (rv < 0) {
+			perror("Error polling for MKBP event\n");
+			return -EIO;
+		}
+
+		buffer = {};
+		rv = read(comm_get_fd(), &buffer, sizeof(buffer));
+		if (rv < 0)
+			return rv;
+
+		if (event_type != EC_MKBP_EVENT_FINGERPRINT)
+			break;
+
+		if (buffer.data.fp_events & fp_sub_event)
+			break;
 	}
-	rv = read(comm_get_fd(), &buffer, sizeof(buffer));
-	if (rv < 0)
-		return rv;
 
 	printf("MKBP event %d data: ", buffer.event_type);
 	for (i = 0; i < rv - 1; ++i)
@@ -12577,13 +12613,6 @@ static void cmd_cec_help(void)
 			"        <val> is the new CEC address\n"
 			"      enable: Enable or disable CEC\n"
 			"        <val> is 1 to enable, 0 to disable\n");
-}
-
-static long timespec_diff_ms(const struct timespec *t1,
-			     const struct timespec *t2)
-{
-	return ((t1->tv_sec - t2->tv_sec) * 1000 +
-		(t1->tv_nsec - t2->tv_nsec) / 1000000);
 }
 
 static int cmd_cec_write(int port, int argc, char *argv[])
@@ -13368,12 +13397,6 @@ const struct command commands[] = {
 	{ "thermalset", cmd_thermal_set_threshold,
 	  "<platform-specific args>\n"
 	  "\tSet the threshold temperature values for the thermal engine." },
-	{ "tmp006cal", cmd_tmp006cal,
-	  "<tmp006_index> [params...]\n"
-	  "\tGet/set TMP006 calibration." },
-	{ "tmp006raw", cmd_tmp006raw,
-	  "<tmp006_index>\n"
-	  "\tGet raw TMP006 data." },
 	{ "tpframeget", cmd_tp_frame_get, "\n\tGet touchpad frame data." },
 	{ "tpselftest", cmd_tp_self_test, "\n\tRun touchpad self test." },
 	{ "typeccontrol", cmd_typec_control,
@@ -13420,7 +13443,7 @@ const struct command commands[] = {
 	  "\tGet USB PD power information." },
 	{ "version", cmd_version, "\n\tPrints EC version." },
 	{ "waitevent", cmd_wait_event,
-	  "<type> [timeout [command [command_args...]]]\n"
+	  "<type> [--sub-event=<name>] [timeout [command [command_args...]]]\n"
 	  "\tWait for the MKBP event of type and display it.\n"
 	  "\tOptionaly, run the command and wait for the mkbp event.\n"
 	  "\tRun with no arguments for more information." },
@@ -13485,7 +13508,7 @@ int main(int argc, char *argv[])
 {
 	const struct command *cmd;
 	int dev = 0;
-	int interfaces = COMM_ALL;
+	enum comm_interface interface = COMM_NONE;
 	int i2c_bus = -1;
 	char device_name[41] = CROS_EC_DEV_NAME;
 	uint16_t vid = USB_VID_GOOGLE, pid = USB_PID_HAMMER;
@@ -13513,13 +13536,13 @@ int main(int argc, char *argv[])
 
 		case OPT_INTERFACE:
 			if (!strcasecmp(optarg, "dev")) {
-				interfaces = COMM_DEV;
+				interface = COMM_DEV;
 			} else if (!strcasecmp(optarg, "lpc")) {
-				interfaces = COMM_LPC;
+				interface = COMM_LPC;
 			} else if (!strcasecmp(optarg, "i2c")) {
-				interfaces = COMM_I2C;
+				interface = COMM_I2C;
 			} else if (!strcasecmp(optarg, "servo")) {
-				interfaces = COMM_SERVO;
+				interface = COMM_SERVO;
 			} else {
 				fprintf(stderr, "Invalid --interface\n");
 				parse_error = 1;
@@ -13527,7 +13550,7 @@ int main(int argc, char *argv[])
 			break;
 		case OPT_DEVICE:
 			if (parse_vidpid(optarg, &vid, &pid)) {
-				interfaces = COMM_USB;
+				interface = COMM_USB;
 			} else {
 				fprintf(stderr, "Invalid --device\n");
 				parse_error = 1;
@@ -13556,14 +13579,17 @@ int main(int argc, char *argv[])
 	}
 
 	if (i2c_bus != -1) {
-		if (!(interfaces & COMM_I2C)) {
+		if (interface != COMM_NONE && interface != COMM_I2C) {
 			fprintf(stderr,
 				"--i2c_bus is specified, but --interface is set to something other than I2C\n");
 			parse_error = 1;
 		} else {
-			interfaces = COMM_I2C;
+			interface = COMM_I2C;
 		}
 	}
+
+	if (interface == COMM_NONE)
+		interface = COMM_DEV;
 
 	/* Must specify a command */
 	if (!parse_error && optind == argc)
@@ -13591,22 +13617,22 @@ int main(int argc, char *argv[])
 		exit(1);
 	}
 
-	/* Prefer /dev method, which supports built-in mutex */
-	if (!(interfaces & COMM_DEV) || comm_init_dev(device_name)) {
-		/* If dev is excluded or isn't supported, find alternative */
-
-		/* Lock is not needed for COMM_USB */
-		if (!(interfaces & COMM_USB) &&
-		    acquire_gec_lock(GEC_LOCK_TIMEOUT_SECS) < 0) {
+	if (interface == COMM_DEV) {
+		if (comm_init_dev(device_name)) {
+			fprintf(stderr, "Couldn't find EC\n");
+			goto out;
+		}
+	} else if (interface == COMM_USB) {
+		if (comm_init_usb(vid, pid)) {
+			fprintf(stderr, "Couldn't find EC on USB.\n");
+			goto out;
+		}
+	} else {
+		if (acquire_gec_lock(GEC_LOCK_TIMEOUT_SECS) < 0) {
 			fprintf(stderr, "Could not acquire GEC lock.\n");
 			exit(1);
 		}
-		if (interfaces == COMM_USB) {
-			if (comm_init_usb(vid, pid)) {
-				fprintf(stderr, "Couldn't find EC on USB.\n");
-				goto out;
-			}
-		} else if (comm_init_alt(interfaces, device_name, i2c_bus)) {
+		if (comm_init_alt(interface, device_name, i2c_bus)) {
 			fprintf(stderr, "Couldn't find EC\n");
 			goto out;
 		}
@@ -13629,7 +13655,7 @@ int main(int argc, char *argv[])
 out:
 	release_gec_lock();
 
-	if (interfaces == COMM_USB)
+	if (interface == COMM_USB)
 		comm_usb_exit();
 
 	/* Negative values from the command handler should be treated as errors

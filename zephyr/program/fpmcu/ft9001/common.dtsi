@@ -9,7 +9,6 @@
 #include "gpio.dtsi"
 #include "rwsig.dtsi"
 #include "ascp.dtsi"
-#include "btn_ign.dtsi"
 
 #include <cros/integrated_fwid.dtsi>
 #include <cros/integrated_ro_frid.dtsi>
@@ -157,8 +156,7 @@
 };
 
 &spi2 {
-	fp_sensor: ft98xx@0 {
-		compatible = "focaltech,ft98xx";
+	fp_sensor: fp_sensor@0 {
 		reg = <0>;
 		spi-max-frequency = <4000000>;
 

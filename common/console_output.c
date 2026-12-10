@@ -14,11 +14,16 @@
 
 #include <stdarg.h>
 
+#include <zephyr/devicetree.h>
+#include <zephyr/init.h>
+#include <zephyr/shell/shell.h>
+
 /* Default to all channels active */
 #ifndef CC_DEFAULT
 #define CC_DEFAULT CC_ALL
 #endif
 static uint32_t channel_mask = CC_DEFAULT;
+static uint32_t channel_mask_default = CC_DEFAULT;
 static uint32_t channel_mask_saved = CC_DEFAULT;
 
 /*
@@ -74,87 +79,27 @@ bool console_channel_is_disabled(int channel)
 	return false;
 }
 
-#ifndef CONFIG_ZEPHYR
-/*****************************************************************************/
-/* Channel-based console output */
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(ec_console) <= 1,
+	     "at most one ec-console compatible node may be present");
 
-int cputs(enum console_channel channel, const char *outstr)
+#define EC_CONSOLE_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(ec_console)
+
+#if DT_NODE_EXISTS(EC_CONSOLE_NODE)
+static int init_ec_console(void)
 {
-	int rv1, rv2;
+	static const char *const disabled_channels[] =
+		DT_PROP(EC_CONSOLE_NODE, disabled);
 
-	/* Filter out inactive channels */
-	if (console_channel_is_disabled(channel))
-		return EC_SUCCESS;
+	for (size_t i = 0; i < ARRAY_SIZE(disabled_channels); i++) {
+		console_channel_disable(disabled_channels[i]);
+	}
+	channel_mask_default = channel_mask;
 
-	rv1 = usb_puts(outstr);
-	rv2 = uart_puts(outstr);
-
-	return rv1 == EC_SUCCESS ? rv2 : rv1;
+	return 0;
 }
-
-int cvprintf(enum console_channel channel, const char *format, va_list args)
-{
-	int rv1, rv2;
-	va_list temp_args;
-
-	/* Filter out inactive channels */
-	if (console_channel_is_disabled(channel))
-		return EC_SUCCESS;
-
-	va_copy(temp_args, args);
-	rv1 = usb_vprintf(format, temp_args);
-	va_end(temp_args);
-
-	va_copy(temp_args, args);
-	rv2 = uart_vprintf(format, temp_args);
-	va_end(temp_args);
-
-	return rv1 == EC_SUCCESS ? rv2 : rv1;
-}
-
-int cprintf(enum console_channel channel, const char *format, ...)
-{
-	int rv;
-	va_list args;
-
-	va_start(args, format);
-	rv = cvprintf(channel, format, args);
-	va_end(args);
-
-	return rv;
-}
-
-int cvprints(enum console_channel channel, const char *format, va_list args)
-{
-	int r, rv;
-	char ts_str[PRINTF_TIMESTAMP_BUF_SIZE];
-
-	/* Filter out inactive channels */
-	if (console_channel_is_disabled(channel))
-		return EC_SUCCESS;
-
-	snprintf_timestamp_now(ts_str, sizeof(ts_str));
-	rv = cprintf(channel, "[%s ", ts_str);
-
-	r = cvprintf(channel, format, args);
-	rv = r ? r : rv;
-
-	r = cputs(channel, "]\n");
-	return r ? r : rv;
-}
-
-int cprints(enum console_channel channel, const char *format, ...)
-{
-	int rv;
-	va_list args;
-
-	va_start(args, format);
-	rv = cvprints(channel, format, args);
-	va_end(args);
-
-	return rv;
-}
-#endif /* CONFIG_ZEPHYR */
+SYS_INIT(init_ec_console, PRE_KERNEL_1,
+	 CONFIG_PLATFORM_EC_CONSOLE_INIT_PRIORITY);
+#endif /* DT_NODE_EXISTS(EC_CONSOLE_NODE) */
 
 void cflush(void)
 {
@@ -165,20 +110,22 @@ void cflush(void)
 /* Console commands */
 
 /* Set active channels */
-static int command_ch(int argc, const char **argv)
+static int command_ch(const struct shell *sh, size_t argc, char **argv)
 {
 	int i;
 	char *e;
 
-	/* If one arg, save / restore, or set the mask */
+	/* If one arg, save / restore / reset, or set the mask */
 	if (argc == 2) {
 		if (strcasecmp(argv[1], "save") == 0) {
 			channel_mask_saved = channel_mask;
-			return EC_SUCCESS;
+			return 0;
 		} else if (strcasecmp(argv[1], "restore") == 0) {
 			channel_mask = channel_mask_saved;
-			return EC_SUCCESS;
-
+			return 0;
+		} else if (strcasecmp(argv[1], "reset") == 0) {
+			channel_mask = channel_mask_default;
+			return 0;
 		} else {
 			/* Set the mask */
 			int index = console_channel_name_to_index(argv[1]);
@@ -186,54 +133,58 @@ static int command_ch(int argc, const char **argv)
 			if (index >= 0) {
 				if (console_channel_is_disabled(index)) {
 					console_channel_enable(argv[1]);
-					ccprintf("chan %s enabled\n", argv[1]);
+					shell_print(sh, "chan %s enabled",
+						    argv[1]);
 				} else {
 					console_channel_disable(argv[1]);
-					ccprintf("chan %s disabled\n", argv[1]);
+					shell_print(sh, "chan %s disabled",
+						    argv[1]);
 				}
 			} else {
 				int m = strtoi(argv[1], &e, 0);
 				if (*e) {
-					return EC_ERROR_PARAM1;
+					return -EINVAL;
 				}
 				/* No disabling the command output channel */
 				channel_mask = m | CC_MASK(CC_COMMAND);
 			}
 
-			return EC_SUCCESS;
+			return 0;
 		}
 	}
 
 	/* Print the list of channels */
-	ccputs(" # Mask     E Channel\n");
+	shell_print(sh, " # Mask     E Channel");
 	for (i = 0; i < CC_CHANNEL_COUNT; i++) {
-		ccprintf("%2d %08x %c %s\n", i, CC_MASK(i),
-			 (channel_mask & CC_MASK(i)) ? '*' : ' ',
-			 channel_names[i]);
+		shell_print(sh, "%2d %08x %c %s", i, CC_MASK(i),
+			    (channel_mask & CC_MASK(i)) ? '*' : ' ',
+			    channel_names[i]);
 		cflush();
 	}
-	return EC_SUCCESS;
-};
-DECLARE_SAFE_CONSOLE_COMMAND(chan, command_ch,
-			     "[ save | restore | <mask> | <name> ]",
-			     "Save, restore, get or set console channel mask");
+	return 0;
+}
+SHELL_CMD_ARG_REGISTER(
+	chan, NULL,
+	SHELL_HELP("Save, restore, reset, get or set console channel mask",
+		   "[ save | restore | reset | <mask> | <name> ]"),
+	command_ch, 1, 1);
 
 #ifdef CONFIG_HOSTCMD_CONSOLE_PRINT
-static enum ec_status
-host_command_console_print(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+host_command_console_print(struct ec_host_cmd_handler_args *args)
 {
-	char *msg = (char *)args->params;
+	char *msg = (char *)(uintptr_t)args->input_buf;
 
-	if (args->params_size <= 0)
-		return EC_RES_INVALID_PARAM;
+	if (args->input_buf_size <= 0)
+		return EC_HOST_CMD_INVALID_PARAM;
 	/* Ensure message is null terminated */
-	msg[args->params_size - 1] = '\0';
+	msg[args->input_buf_size - 1] = '\0';
 	/* No response */
-	args->response_size = 0;
+	args->output_buf_size = 0;
 	/* Print message to console */
 	ccprints("Host: %s", msg);
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_CONSOLE_PRINT, host_command_console_print,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_UNBOUND(EC_CMD_CONSOLE_PRINT, host_command_console_print,
+			    EC_VER_MASK(0));
 #endif

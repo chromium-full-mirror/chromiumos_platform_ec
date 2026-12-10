@@ -24,6 +24,7 @@ rsource "chip/Kconfig"
 rsource "drivers/Kconfig"
 rsource "emul/Kconfig"
 rsource "fake/Kconfig"
+rsource "lib/Kconfig"
 rsource "libc/Kconfig"
 rsource "mock/Kconfig"
 rsource "subsys/Kconfig"
@@ -43,6 +44,7 @@ endif # ZTEST
 menuconfig PLATFORM_EC
 	bool "Chromium OS EC shim"
 	imply CRC
+	imply EVENTS
 	imply PRINTK
 	imply SHELL
     imply POLL # k_poll used in shim/src/console.c
@@ -73,7 +75,6 @@ rsource "Kconfig.cec"
 rsource "Kconfig.cme"
 rsource "Kconfig.console"
 rsource "Kconfig.console_cmd_mem"
-rsource "Kconfig.debug_assert"
 rsource "Kconfig.defaults"
 rsource "Kconfig.detachable_base"
 rsource "Kconfig.espi"
@@ -180,14 +181,6 @@ config PLATFORM_EC_BACKLIGHT_LID_ACTIVE_LOW
 	  Support controlling the backlight with an active low GPIO signal.
           This config option expects a GPIO_ENABLE_BACKLIGHT_L defined.
 
-config PLATFORM_EC_BOARD_RESET_AFTER_POWER_ON
-	bool "Work around H1 reset issue"
-	help
-	  Enable this if H1 resets the EC after power-on. This is needed so the EC
-	  can delay its start-up until the reset happens. Without this option
-	  the EC starts up, performs some amount of processing and then gets a
-	  reset that it is not expecting.
-
 config PLATFORM_EC_BOOT_NO_SLEEP
 	bool "Disable deep sleep after boot"
 	default y if !ZTEST
@@ -199,22 +192,6 @@ config PLATFORM_EC_BOOT_NO_SLEEP_MS
 	default 15000
 	help
 	  Duration for PLATFORM_EC_BOOT_NO_SLEEP in ms.
-
-config PLATFORM_EC_WAIT_RESET_CYCLES_PER_ITERATION
-	int "CPU execution cycle per iteration for waiting the H1 reset"
-	default 4
-	depends on PLATFORM_EC_BOARD_RESET_AFTER_POWER_ON
-	help
-	  This options specifies the number of CPU execution cycles per delay
-	  loop iteration, while waiting for the H1 to reset.
-
-config PLATFORM_EC_PREINIT_HW_CYCLES_PER_SEC
-	int "CPU power up clock cycle per second"
-	default 100000000
-	depends on PLATFORM_EC_BOARD_RESET_AFTER_POWER_ON
-	help
-	  This option specifies the frequency (in Hz) of the CPU core when
-	  coming out of a power on reset.
 
 config PLATFORM_EC_BRINGUP
 	bool "Enable early bringup debugging features"
@@ -355,23 +332,6 @@ config PLATFORM_EC_CROS_FWID_VERSION
 	help
 	  Include Chrome OS FWID in version output. The CrOS FWID will
 	  be common across OS, AP firmware and EC firmware when built together.
-
-config PLATFORM_EC_DEBUG_ASSERT
-	bool "Enable assertion failures"
-	default y
-	select ASSERT
-	help
-	  Assertion failures are used to flag conditions which should not occur
-	  and thus indicate the software is unable to continue execution. This
-	  option can be disabled so that the assert() macro becomes a NOP. In
-	  this case, execution will continue but the results are unpredictable.
-
-	  Messages are of the form:
-
-	     ASSERTION FAILURE '<expr>' in function() at file:line
-
-	  Note: There is also ASSERT() which is an alias of assert(), used in
-	  host code where cstdlib is used.
 
 config PLATFORM_EC_DP_REDRIVER_TDP142
 	bool "Include TDP142 DisplayPort redriver driver"
@@ -690,7 +650,7 @@ config PLATFORM_EC_NOINIT_END_OF_RAM_SECTION_OFFSET
 	   RO ram overlaps with RW noinit_end_of_ram section.
 
 config PLATFORM_EC_PANIC
-	bool "Panic output"
+	bool "Panic output" if TEST
 	default y
 	help
 	  Enable support for collecting and reporting panic information,
@@ -716,7 +676,7 @@ config PLATFORM_EC_PORT80
 
 config PLATFORM_EC_POWER_BUTTON
 	bool "Power-button support"
-	depends on HAS_HOSTCMD && !INPUT_GPIO_KEYS
+	depends on HAS_HOSTCMD
 	help
 	  Enable shimming the power button implementation and related
 	  commands in platform/ec.  This is used to implement the Chromium OS
@@ -931,34 +891,6 @@ config PLATFORM_EC_SYSTEM_UNLOCKED
 	  OEM ID)
 
 	  Also, this enables PD in RO for TCPMv2.
-
-config PLATFORM_EC_THROTTLE_AP
-	bool "CPU throttling"
-	help
-	  Enable throttling the CPU. When triggered this reduces the CPU's
-	  power output and eventually results in a lower temperature.
-
-if PLATFORM_EC_THROTTLE_AP
-
-config PLATFORM_EC_THROTTLE_AP_SINGLE_PIN
-	bool "CPU throttling and interrupt detection on a single pin"
-	help
-	  Enable detection of throttling interrupts on the same pin used to
-	  trigger throttling. The GPIO should be configured as an output by
-	  default. throttle_ap_config_prochot will configure the GPIO as
-	  an interrupt. Chipset specific functions are responsible for
-	  handling any subsequent changes.
-
-config PLATFORM_EC_THROTTLE_AP_NO_FAN
-	bool "No automatic fan control for AP throttling"
-	help
-	  Disable automatic fan control when an AP throttling interrupt occurs
-
-config PLATFORM_EC_CONSOLE_CMD_APTHROTTLE
-	bool "Enable apthrottle command to disable throttling state"
-	default n
-
-endif #PLATFORM_EC_THROTTLE_AP
 
 menuconfig PLATFORM_EC_TIMER
 	bool "Timer module"

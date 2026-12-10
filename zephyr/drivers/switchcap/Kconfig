@@ -1,0 +1,33 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+config CROS_SWITCHCAP
+	bool "ChromiumOS Switchcap drivers"
+	default y
+	depends on DT_HAS_CROS_EC_SWITCHCAP_ENABLED || \
+		   DT_HAS_CROS_EC_SWITCHCAP_COMPARATOR_ENABLED
+	help
+	  Enables the switchcap drivers for ChromiumOS.
+
+if CROS_SWITCHCAP
+
+config CROS_SWITCHCAP_GPIO
+	bool "ChromiumOS GPIO Switchcap driver"
+	default y
+	depends on DT_HAS_CROS_EC_SWITCHCAP_ENABLED
+	depends on GPIO
+	help
+	  Enables the GPIO-controlled switchcap driver for ChromiumOS.
+
+config CROS_SWITCHCAP_COMPARATOR
+	bool "ChromiumOS Comparator Switchcap driver"
+	default y
+	depends on DT_HAS_CROS_EC_SWITCHCAP_COMPARATOR_ENABLED
+	depends on GPIO
+	depends on COMPARATOR
+	help
+	  Enables the switchcap driver with comparator power-good monitoring
+	  for ChromiumOS.
+
+endif # CROS_SWITCHCAP

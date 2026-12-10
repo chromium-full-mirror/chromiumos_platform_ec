@@ -8,6 +8,7 @@
  */
 #include "drivers/ucsi_v3.h"
 #include "pdc_rts54xx.h"
+#include "task_id.h"
 
 #include <assert.h>
 #include <string.h>
@@ -963,10 +964,11 @@ static bool any_irq_gpio_asserted(void)
 /**
  * @brief Called from the main thread to handle interrupts
  */
-static void handle_irqs(struct pdc_data_t *data)
+static bool handle_irqs(struct pdc_data_t *data)
 {
 	uint8_t ara;
 	int rv;
+	int limit = RTS54XX_MAX_IRQ_LOOP_COUNT;
 
 	/*
 	 * Since we use edge triggered interrupts, we need to check ARA for all
@@ -984,7 +986,7 @@ static void handle_irqs(struct pdc_data_t *data)
 		 */
 		rv = get_ara(data->dev, &ara);
 		if (rv) {
-			return;
+			return any_irq_gpio_asserted();
 		}
 
 		/* Search for port with matching I2C address */
@@ -1021,7 +1023,14 @@ static void handle_irqs(struct pdc_data_t *data)
 				break;
 			}
 		}
-	} while (any_irq_gpio_asserted());
+	} while (any_irq_gpio_asserted() && --limit > 0);
+
+	if (limit == 0) {
+		LOG_WRN("PDC IRQ loop limit reached, IRQ still asserted!");
+		return true;
+	}
+
+	return false;
 }
 
 static void st_idle_entry(void *o)
@@ -1569,8 +1578,9 @@ static void st_disable_entry(void *o)
 	struct pdc_data_t *data = (struct pdc_data_t *)o;
 
 	print_current_state(data);
-	/* If entering from ST_INIT state */
-	data->init_done = true;
+	/* Port is disabled. pdc_is_init_done() returns FAILED so the upper
+	 * layer stops polling GET_CONNECTOR_STATUS on this dead port.
+	 */
 	data->error_status.port_disabled = 1;
 }
 
@@ -2691,11 +2701,16 @@ static void rts54_start_thread(const struct device *dev)
 	k_thread_start(data->thread);
 }
 
-static bool rts54_is_init_done(const struct device *dev)
+static enum pdc_driver_init_state_t rts54_is_init_done(const struct device *dev)
 {
 	struct pdc_data_t *data = dev->data;
 
-	return data->init_done;
+	if (get_state(data) == ST_DISABLE) {
+		return PDC_DRIVER_INIT_STATE_FAILED;
+	}
+
+	return data->init_done ? PDC_DRIVER_INIT_STATE_SUCCESS :
+				 PDC_DRIVER_INIT_STATE_WAIT;
 }
 
 static int rts54_get_vdo(const struct device *dev, union get_vdo_t vdo_req,
@@ -3289,7 +3304,7 @@ static void rts54xx_thread(void *dev, void *unused1, void *unused2)
 					cfg->connector_number);
 				continue;
 			}
-			handle_irqs(data);
+			irq_pending_for_idle = handle_irqs(data);
 		}
 	}
 }

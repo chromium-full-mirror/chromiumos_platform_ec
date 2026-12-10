@@ -17,10 +17,13 @@
 #include <zephyr/drivers/smbus.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/shell/shell.h>
 #include <zephyr/smf.h>
 #include <zephyr/sys/minmax.h>
 LOG_MODULE_REGISTER(tps6699x, CONFIG_USBC_LOG_LEVEL);
 #include "builtin/endian.h"
+#include "system.h"
+#include "task_id.h"
 #include "tps6699x_cmd.h"
 #include "tps6699x_reg.h"
 #include "usbc/pdc_utils.h"
@@ -65,10 +68,10 @@ LOG_MODULE_REGISTER(tps6699x, CONFIG_USBC_LOG_LEVEL);
  */
 #define PDC_TI_SET_SINK_PATH_DELAY_MS (1000)
 
-/* When initializing, delay entering error recovery to give PDC time to fully
- * init and be responsive on i2c.
+/* When initializing fails, delay retrying. This may be needed if the PDC is
+ * still booting.
  */
-#define PDC_INIT_ERROR_RECOVERY_DELAY_MS (250)
+#define PDC_INIT_RETRY_DELAY_MS (50)
 
 /* After executing GAID, the system is typically unavailable for 1s as the
  * system resets according to the reference manual. However, it has been seen to
@@ -213,6 +216,8 @@ enum state_t {
 	ST_TASK_WAIT,
 	/** ST_SUSPENDED */
 	ST_SUSPENDED,
+	/** ST_DISABLE - permanent disable on init failure */
+	ST_DISABLE,
 };
 
 /**
@@ -259,6 +264,8 @@ struct pdc_data_t {
 	bool init_done;
 	/* Init attempt counter */
 	int init_attempt;
+	/** Cached error status */
+	union error_status_t error_status;
 	/** Callback data */
 	void *cb_data;
 	/** CCI Event */
@@ -323,16 +330,14 @@ struct pdc_data_t {
 	struct k_event pdc_event;
 	/* Events to be processed */
 	uint32_t events;
-	/* Deferred handler to trigger event to check if data is ready */
-	struct k_work_delayable data_ready;
+	/* Timer to trigger event to check if data is ready */
+	struct k_timer data_ready;
 	/* Deferred handler to trigger event when new contract has been stable
 	 * long enough that PDC should accept SRDY.
 	 */
 	struct k_work_delayable new_power_contract;
-	/* Deferred handler to trigger internal event. Used by
-	 * set_state_delayed_post.
-	 * */
-	struct k_work_delayable delayed_post;
+	/* Timer to trigger internal event after a delay */
+	struct k_timer delayed_post;
 	/* Set when aNEG may be used. */
 	atomic_t set_rdo_possible;
 	/* Set when SRDY may be used. */
@@ -370,6 +375,7 @@ static const char *const state_names[] = {
 	[ST_ERROR_RECOVERY] = "ERROR RECOVERY",
 	[ST_TASK_WAIT] = "TASK_WAIT",
 	[ST_SUSPENDED] = "SUSPENDED",
+	[ST_DISABLE] = "PDC_DISABLED",
 };
 
 static const struct smf_state states[];
@@ -430,6 +436,8 @@ static enum state_t get_state(struct pdc_data_t *data)
 
 static void set_state(struct pdc_data_t *data, const enum state_t next_state)
 {
+	k_timer_stop(&data->delayed_post);
+
 	/* Make sure the run functions are executed for these states
 	 * on transitions.
 	 */
@@ -452,15 +460,23 @@ static void set_state_delayed_post(struct pdc_data_t *data,
 				   const enum state_t next_state,
 				   const int delay_ms)
 {
+	k_timer_stop(&data->delayed_post);
 	smf_set_state(SMF_CTX(data), &states[next_state]);
-	k_work_reschedule(&data->delayed_post, K_MSEC(delay_ms));
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
 }
 
-static void tps_delayed_post(struct k_work *work)
+/* Run the current state again after a given delay.
+ */
+static void rerun_state_delayed_post(struct pdc_data_t *data,
+				     const int delay_ms)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	k_timer_start(&data->delayed_post, K_MSEC(delay_ms), K_NO_WAIT);
+}
+
+static void tps_delayed_post(struct k_timer *timer)
+{
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, delayed_post);
+		CONTAINER_OF(timer, struct pdc_data_t, delayed_post);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -743,9 +759,12 @@ static void st_init_entry(void *o)
 {
 	struct pdc_data_t *data = (struct pdc_data_t *)o;
 
-	/* Init is restarted. */
+	/* Init is restarted. Do not reset data->init_attempt here because
+	 * ST_INIT can be re-entered from ST_TASK_WAIT / ST_ERROR_RECOVERY if
+	 * CMD_SET_NOTIFICATION_ENABLE fails during init. Callers starting a
+	 * fresh init sequence zero data->init_attempt beforehand.
+	 */
 	data->init_done = false;
-	data->init_attempt++;
 
 	print_current_state(data);
 }
@@ -763,10 +782,13 @@ static enum smf_state_result st_init_run(void *o)
 		return SMF_EVENT_HANDLED;
 	}
 
-	/* If we've attempted init too many times, suspend instead. */
+	data->init_attempt++;
+
+	/* If we've attempted init too many times, disable instead. */
 	if (data->init_attempt > PDC_INIT_RETRY_MAX) {
-		suspend_comms();
-		set_state(data, ST_SUSPENDED);
+		LOG_ERR("TI%d: Init attempts exhausted. Disabling port.",
+			cfg->connector_number);
+		set_state(data, ST_DISABLE);
 		return SMF_EVENT_HANDLED;
 	}
 
@@ -800,6 +822,8 @@ static enum smf_state_result st_init_run(void *o)
 	 * should go into a suspended state if it can't initialize.
 	 */
 	if (!data->info.is_running_flash_code) {
+		LOG_ERR("TI%d: PDC is in bootloader mode",
+			cfg->connector_number);
 		goto error;
 	}
 
@@ -831,13 +855,15 @@ static enum smf_state_result st_init_run(void *o)
 	 */
 	k_event_post(&data->pdc_event, PDC_CMD_EVENT);
 
-	/* Transition to the idle state */
+	/* Successful init! Transition to the idle state */
 	set_state(data, ST_IDLE);
 	return SMF_EVENT_HANDLED;
 
 error:
-	set_state_delayed_post(data, ST_ERROR_RECOVERY,
-			       PDC_INIT_ERROR_RECOVERY_DELAY_MS);
+	/* Remain in current state and retry after a delay */
+	LOG_ERR("TI%d: Init failed. Retrying (%d)", cfg->connector_number,
+		data->init_attempt);
+	rerun_state_delayed_post(data, PDC_INIT_RETRY_DELAY_MS);
 	return SMF_EVENT_HANDLED;
 }
 
@@ -1093,6 +1119,90 @@ static enum smf_state_result st_suspended_run(void *o)
 	k_event_clear(&data->pdc_event, PDC_CHIP_INFO_AVAIL_EVENT);
 
 	set_state(data, ST_INIT);
+	return SMF_EVENT_HANDLED;
+}
+
+static void tps6699x_recover_from_bootloader_mode(struct pdc_data_t *data)
+{
+	static K_MUTEX_DEFINE(recovery_mutex);
+
+	/* Not in bootloader mode. Do nothing. */
+	if (data->info.is_running_flash_code) {
+		return;
+	}
+
+	uint32_t reset_flags = system_get_reset_flags();
+
+	/* Skip if not a cold boot. */
+	if (!(reset_flags &
+	      (EC_RESET_FLAG_RESET_PIN | EC_RESET_FLAG_POWER_ON))) {
+		return;
+	}
+
+	/* Grab a mutex to prevent other drivers instances from initiating
+	 * their own recovery attempts. This is never unlocked because the
+	 * system will be rebooted.
+	 */
+	k_mutex_lock(&recovery_mutex, K_FOREVER);
+
+	LOG_INF("TI: Begin PDC recovery sequence");
+
+	for (int i = 0; i < ARRAY_SIZE(pdc_data); i++) {
+		struct pdc_config_t const *cfg = pdc_data[i]->dev->config;
+		int rv;
+
+		if (cfg->no_fw_update) {
+			/* Don't reset a chip twice */
+			continue;
+		}
+
+		/* Send GAID cold reboot command */
+		rv = write_task_cmd(cfg, COMMAND_TASK_GAID, NULL);
+
+		LOG_INF("TI%d: Sent GAID (%d)", cfg->connector_number, rv);
+	}
+
+	LOG_INF("TI: Wait for reset delay and reboot");
+	k_sleep(K_MSEC(PDC_TI_GAID_DELAY_MS));
+
+	system_reset(SYSTEM_RESET_HARD);
+}
+
+static void st_disable_entry(void *o)
+{
+	struct pdc_data_t *data = (struct pdc_data_t *)o;
+
+	print_current_state(data);
+	/* Mark the port as permanently disabled. The upper-layer state
+	 * machine will observe PDC_DRIVER_INIT_STATE_FAILED from
+	 * tps_is_init_done() in its INIT_WAIT_FOR_READY substate and
+	 * transition the port to the inert PDC_DISABLED state so the
+	 * upper layer stops polling GET_CONNECTOR_STATUS on this dead port.
+	 *
+	 * Do NOT set init_done=true here. Doing so would make
+	 * tps_is_init_done() report PDC_DRIVER_INIT_STATE_SUCCESS, causing
+	 * the upper layer to continue past INIT_WAIT_FOR_READY and issue
+	 * subsequent init subcommands (SET_SINK_PDOS, SET_SRC_PDOS, ...,
+	 * GET_CONNECTOR_STATUS) against a dead PDC.
+	 */
+	data->error_status.port_disabled = 1;
+
+	tps6699x_recover_from_bootloader_mode(data);
+}
+
+static enum smf_state_result st_disable_run(void *o)
+{
+	struct pdc_data_t *data = (struct pdc_data_t *)o;
+
+	/* Clear all events that might keep the thread busy, since the driver
+	 * will not be able to process them while disabled (mirrors
+	 * st_suspended_run). A stale event (e.g. a command posted just
+	 * before entering this state) would otherwise make the thread spin
+	 * forever.
+	 */
+	k_event_clear(&data->pdc_event, PDC_ALL_THREAD_WAKE_EVENTS);
+
+	/* Stay here until reset. */
 	return SMF_EVENT_HANDLED;
 }
 
@@ -1731,6 +1841,24 @@ static int cmd_get_ic_status_sync_internal(const struct pdc_config_t *cfg,
 
 	/* TI FW main version */
 	info->fw_version = version.version;
+
+	switch (PDC_FWVER_GET_SERIES(info->fw_version)) {
+	case 0x00:
+	case 0xF2:
+		info->fw_series = PDC_FW_SERIES_TI_PROD;
+		break;
+	case 0xC0:
+	case 0xC2:
+		info->fw_series = PDC_FW_SERIES_TI_RC;
+		break;
+	case 0xE0:
+	case 0xE2:
+		info->fw_series = PDC_FW_SERIES_TI_ENG;
+		break;
+	default:
+		info->fw_series = PDC_FW_SERIES_INVALID;
+		break;
+	}
 
 	/* TI VID (little-endian) */
 	info->vid = *(uint16_t *)tx_identity.vendor_id;
@@ -2415,11 +2543,17 @@ static void st_task_wait_entry(void *o)
 	print_current_state(data);
 }
 
-static void tps_check_data_ready(struct k_work *work)
+static void st_task_wait_exit(void *o)
 {
-	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct pdc_data_t *data = (struct pdc_data_t *)o;
+
+	k_timer_stop(&data->data_ready);
+}
+
+static void tps_check_data_ready(struct k_timer *timer)
+{
 	struct pdc_data_t *data =
-		CONTAINER_OF(dwork, struct pdc_data_t, data_ready);
+		CONTAINER_OF(timer, struct pdc_data_t, data_ready);
 
 	k_event_post(&data->pdc_event, PDC_INTERNAL_EVENT);
 }
@@ -2452,8 +2586,8 @@ static enum smf_state_result st_task_wait_run(void *o)
 		LOG_INF("TI%d: Data not ready, check again in %d ms (0x%08x)",
 			cfg->connector_number, PDC_TI_DATA_READY_TIME_MS,
 			cmd.command);
-		k_work_reschedule(&data->data_ready,
-				  K_MSEC(PDC_TI_DATA_READY_TIME_MS));
+		k_timer_start(&data->data_ready,
+			      K_MSEC(PDC_TI_DATA_READY_TIME_MS), K_NO_WAIT);
 		return SMF_EVENT_HANDLED;
 	}
 
@@ -2620,7 +2754,8 @@ data_out:
 		/* Transition to idle state */
 		set_state(data, ST_IDLE);
 	} else {
-		/* Re-try init since we didn't complete successfully. */
+		/* Re-try init since we didn't complete successfully. This path
+		 * is used for the initial CMD_SET_NOTIFICATION_ENABLE */
 		set_state(data, ST_INIT);
 	}
 	return SMF_EVENT_HANDLED;
@@ -2640,9 +2775,11 @@ static const struct smf_state states[] = {
 					       st_error_recovery_run, NULL,
 					       NULL, NULL),
 	[ST_TASK_WAIT] = SMF_CREATE_STATE(st_task_wait_entry, st_task_wait_run,
-					  NULL, NULL, NULL),
+					  st_task_wait_exit, NULL, NULL),
 	[ST_SUSPENDED] = SMF_CREATE_STATE(st_suspended_entry, st_suspended_run,
 					  NULL, NULL, NULL),
+	[ST_DISABLE] = SMF_CREATE_STATE(st_disable_entry, st_disable_run, NULL,
+					NULL, NULL),
 };
 
 static int tps_post_command_with_callback(const struct device *dev,
@@ -2652,6 +2789,15 @@ static int tps_post_command_with_callback(const struct device *dev,
 					  struct pdc_callback *callback)
 {
 	struct pdc_data_t *data = dev->data;
+
+	/* Port is permanently disabled (PDC init failed). Return -ENOSYS so
+	 * the upper-layer state machine fast-fails instead of entering
+	 * PDC_SEND_CMD_WAIT (which would block for PDC_CMD_TIMEOUT_MS=2000ms
+	 * and exceed the watchdog's 1600ms limit).
+	 */
+	if (get_state(data) == ST_DISABLE) {
+		return -ENOSYS;
+	}
 
 	/* TODO(b/345783692): Double check this logic. */
 	if (get_state(data) != ST_IDLE) {
@@ -2851,15 +2997,47 @@ static int tps_get_connector_capability(const struct device *dev,
 static int tps_get_connector_status(const struct device *dev,
 				    union connector_status_t *cs)
 {
+	struct pdc_data_t *data = dev->data;
+
+	if (cs == NULL) {
+		return -EINVAL;
+	}
+
+	/* Port is permanently disabled (init failed). Synthesize a
+	 * "not-connected" connector status and notify the upper layer via
+	 * the CCI callback so the upper-layer state machine can transition
+	 * out of PDC_INIT (INIT_GET_CONNECTOR_STATUS) into PDC_UNATTACHED
+	 * instead of looping forever waiting for a dead PDC. This isolates
+	 * the port while letting the rest of the system proceed.
+	 */
+	if (get_state(data) == ST_DISABLE) {
+		memset(cs, 0, sizeof(*cs));
+		data->cci_event.raw_value = 0;
+		data->cci_event.command_completed = 1;
+		call_cci_event_cb(data);
+		return 0;
+	}
+
 	return tps_post_command(dev, CMD_GET_CONNECTOR_STATUS, cs);
 }
 
 static int tps_get_error_status(const struct device *dev,
 				union error_status_t *es)
 {
+	struct pdc_data_t *data = dev->data;
+
 	if (es == NULL) {
 		return -EINVAL;
 	}
+
+	/* Port is permanently disabled. Return the cached error_status so
+	 * the upper layer can react.
+	 */
+	if (get_state(data) == ST_DISABLE) {
+		es->raw_value = data->error_status.raw_value;
+		return 0;
+	}
+
 	return tps_post_command(dev, CMD_GET_ERROR_STATUS, es);
 }
 
@@ -3153,11 +3331,16 @@ static void tps_start_thread(const struct device *dev)
 	k_thread_start(data->thread);
 }
 
-static bool tps_is_init_done(const struct device *dev)
+static enum pdc_driver_init_state_t tps_is_init_done(const struct device *dev)
 {
 	struct pdc_data_t *data = dev->data;
 
-	return data->init_done;
+	if (get_state(data) == ST_DISABLE) {
+		return PDC_DRIVER_INIT_STATE_FAILED;
+	}
+
+	return data->init_done ? PDC_DRIVER_INIT_STATE_SUCCESS :
+				 PDC_DRIVER_INIT_STATE_WAIT;
 }
 
 static int tps_get_pch_data_status(const struct device *dev, uint8_t port_num,
@@ -3252,13 +3435,17 @@ static int tps_execute_ucsi_cmd(const struct device *dev, uint8_t ucsi_command,
 	/* The OS will send SET_UOR to request a data role swap. Sending SET_UOR
 	 * to the PDC will not clear the "initiate swap to DFP" bit, causing the
 	 * data role swap to immediately reverse. Intercept SET_UOR here and
-	 * call tps_set_uor() to issue a data role swap based on CMD_SET_DRS.
+	 * issue a data role swap based on CMD_SET_DRS.
 	 */
 	if (ucsi_command == UCSI_SET_UOR) {
-		union uor_t uor;
+		struct pdc_data_t *data = dev->data;
 
-		memcpy(&uor, command_specific, sizeof(union uor_t));
-		return tps_set_uor(dev, uor);
+		if (command_specific == NULL)
+			return -EINVAL;
+
+		memcpy(&data->uor, command_specific, sizeof(union uor_t));
+		return tps_post_command_with_callback(dev, CMD_SET_DRS, NULL,
+						      lpm_data_out, callback);
 	}
 
 	/* The linux UCSI driver sends GET_PD_MESSAGE to request partner (SOP)
@@ -3401,13 +3588,14 @@ static int pdc_init(const struct device *dev)
 
 	k_event_init(&data->pdc_event);
 	k_mutex_init(&data->mtx);
-	k_work_init_delayable(&data->data_ready, tps_check_data_ready);
+	k_timer_init(&data->data_ready, tps_check_data_ready, NULL);
 	k_work_init_delayable(&data->new_power_contract,
 			      tps_notify_new_power_contract);
-	k_work_init_delayable(&data->delayed_post, tps_delayed_post);
+	k_timer_init(&data->delayed_post, tps_delayed_post, NULL);
 
 	data->cmd = CMD_NONE;
 	data->init_done = false;
+	data->init_attempt = 0;
 	data->info.fw_version = PDC_FWVER_INVALID;
 
 	rv = gpio_pin_configure_dt(&cfg->irq_gpios, GPIO_INPUT);
@@ -3491,6 +3679,22 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 	while (1) {
 		smf_run_state(SMF_CTX(data));
 
+		/* We only handle IRQs on idle. */
+		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
+			if (check_comms_suspended()) {
+				k_timer_stop(&data->delayed_post);
+				irq_pending_for_idle = false;
+			} else if (handle_irqs(data) < 0) {
+				k_timer_start(
+					&data->delayed_post,
+					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY),
+					K_NO_WAIT);
+			} else {
+				k_timer_stop(&data->delayed_post);
+				irq_pending_for_idle = false;
+			}
+		}
+
 		/* Wait for event to handle */
 		data->events = k_event_wait(&data->pdc_event,
 					    PDC_ALL_THREAD_WAKE_EVENTS, false,
@@ -3505,17 +3709,6 @@ static void tps_thread(void *dev, void *unused1, void *unused2)
 
 			if (!check_comms_suspended()) {
 				irq_pending_for_idle = true;
-			}
-		}
-
-		/* We only handle IRQs on idle. */
-		if (get_state(data) == ST_IDLE && irq_pending_for_idle) {
-			if (handle_irqs(data) < 0) {
-				k_work_reschedule(
-					&data->delayed_post,
-					K_MSEC(PDC_HANDLE_IRQ_RETRY_DELAY));
-			} else {
-				irq_pending_for_idle = false;
 			}
 		}
 	}
@@ -3608,6 +3801,132 @@ static struct pdc_data_t *const pdc_data[] = { DT_INST_FOREACH_STATUS_OKAY(
  */
 CHECK_ONE_CCD_PORT_COUNT_FOR_DRIVER();
 #endif /* CONFIG_USBC_PDC_DRIVEN_CCD */
+
+#ifdef CONFIG_USBC_PDC_TPS6699X_CONSOLE_CMD
+/* LCOV_EXCL_START - non-shipping code */
+static int tps_console_get_dev(const struct shell *sh, const char *dev_name,
+			       const struct device **dev_out)
+{
+	const struct device *dev;
+
+	dev = shell_device_get_binding(dev_name);
+	if (dev == NULL) {
+		shell_error(sh, "Cannot find device '%s'", dev_name);
+		return -ENODEV;
+	}
+
+	if (dev->api != &pdc_driver_api) {
+		shell_error(sh, "Device '%s' is not a PDC", dev_name);
+		return -EINVAL;
+	}
+
+	*dev_out = dev;
+	return 0;
+}
+
+static int cmd_tps6699x_gaid(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dev;
+	const struct pdc_config_t *cfg;
+	int rv;
+
+	rv = tps_console_get_dev(sh, argv[1], &dev);
+	if (rv) {
+		return rv;
+	}
+
+	cfg = dev->config;
+	rv = write_task_cmd(cfg, COMMAND_TASK_GAID, NULL);
+	if (rv) {
+		shell_error(sh, "Failed to send GAID to '%s' (%d)", argv[1],
+			    rv);
+		return rv;
+	}
+
+	shell_info(sh, "Sent GAID to '%s'", argv[1]);
+	return 0;
+}
+
+static int cmd_tps6699x_tfus(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dev;
+	const struct pdc_config_t *cfg;
+	int rv;
+
+	rv = tps_console_get_dev(sh, argv[1], &dev);
+	if (rv) {
+		return rv;
+	}
+
+	cfg = dev->config;
+	rv = write_task_cmd(cfg, COMMAND_TASK_TFUS, NULL);
+	if (rv) {
+		shell_error(sh, "Failed to send TFUs to '%s' (%d)", argv[1],
+			    rv);
+		return rv;
+	}
+
+	shell_info(sh, "Sent TFUs to '%s'", argv[1]);
+	return 0;
+}
+
+static int cmd_tps6699x_mode(const struct shell *sh, size_t argc, char **argv)
+{
+	const struct device *dev;
+	const struct pdc_config_t *cfg;
+	union reg_mode mode;
+	int rv;
+
+	rv = tps_console_get_dev(sh, argv[1], &dev);
+	if (rv) {
+		return rv;
+	}
+
+	cfg = dev->config;
+	rv = tps_rd_mode(&cfg->i2c, &mode);
+	if (rv) {
+		shell_error(sh, "Failed to read mode from '%s' (%d)", argv[1],
+			    rv);
+		return rv;
+	}
+
+	shell_info(sh, "Mode register for '%s':", argv[1]);
+	shell_hexdump(sh, mode.data, sizeof(mode.data));
+	return 0;
+}
+
+static void device_name_get(size_t idx, struct shell_static_entry *entry)
+{
+	const struct device *dev = shell_device_lookup(idx, NULL);
+
+	entry->syntax = (dev != NULL) ? dev->name : NULL;
+	entry->handler = NULL;
+	entry->help = NULL;
+	entry->subcmd = NULL;
+}
+
+SHELL_DYNAMIC_CMD_CREATE(dsub_device_name, device_name_get);
+
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	sub_tps6699x_cmds,
+	SHELL_CMD_ARG(gaid, &dsub_device_name,
+		      SHELL_HELP("Send GAID 4CC command to cold-reset the PDC",
+				 "<device>"),
+		      cmd_tps6699x_gaid, 2, 0),
+	SHELL_CMD_ARG(
+		tfus, &dsub_device_name,
+		SHELL_HELP("Send TFUs 4CC command to enter bootloader mode",
+			   "<device>"),
+		cmd_tps6699x_tfus, 2, 0),
+	SHELL_CMD_ARG(mode, &dsub_device_name,
+		      SHELL_HELP("Read the PDC mode register", "<device>"),
+		      cmd_tps6699x_mode, 2, 0),
+	SHELL_SUBCMD_SET_END);
+
+SHELL_CMD_REGISTER(tps6699x, &sub_tps6699x_cmds, "TI TPS6699x debug commands",
+		   NULL);
+/* LCOV_EXCL_STOP - non-shipping code */
+#endif /* CONFIG_USBC_PDC_TPS6699X_CONSOLE_CMD */
 
 #ifdef CONFIG_ZTEST
 /*

@@ -16,6 +16,8 @@
 #include "vb21_struct.h"
 #include "vboot.h"
 
+#include <zephyr/shell/shell.h>
+
 int vb21_is_packed_key_valid(const struct vb21_packed_key *key)
 {
 	if (key->c.magic != VB21_MAGIC_PACKED_KEY)
@@ -83,38 +85,39 @@ static void read_rwsig_info(struct ec_response_rwsig_info *r)
 	r->key_is_valid = (rv == EC_SUCCESS);
 }
 
-static int command_rwsig_info(int argc, const char **argv)
+static int command_rwsig_info(const struct shell *sh, size_t argc, char **argv)
 {
 	int i;
 	struct ec_response_rwsig_info r;
 
 	read_rwsig_info(&r);
 
-	ccprintf("sig_alg: %d\n", r.sig_alg);
-	ccprintf("key_version: %d\n", r.key_version);
-	ccprintf("hash_alg: %d\n", r.hash_alg);
-	ccprintf("key_is_valid: %d\n", r.key_is_valid);
+	shell_print(sh, "sig_alg: %d", r.sig_alg);
+	shell_print(sh, "key_version: %d", r.key_version);
+	shell_print(sh, "hash_alg: %d", r.hash_alg);
+	shell_print(sh, "key_is_valid: %d", r.key_is_valid);
 
-	ccprintf("key_id: ");
+	shell_fprintf(sh, SHELL_NORMAL, "key_id: ");
 	for (i = 0; i < sizeof(r.key_id); i++)
-		ccprintf("%x", r.key_id[i]);
-	ccprintf("\n");
+		shell_fprintf(sh, SHELL_NORMAL, "%x", r.key_id[i]);
+	shell_fprintf(sh, SHELL_NORMAL, "\n");
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(rwsiginfo, command_rwsig_info, NULL,
-			"Display rwsig info on console.");
+SHELL_CMD_ARG_REGISTER(rwsiginfo, NULL, "Display rwsig info on console.",
+		       command_rwsig_info, 1, 0);
 
-static enum ec_status
-host_command_rwsig_info(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+host_command_rwsig_info(struct ec_host_cmd_handler_args *args)
 {
-	struct ec_response_rwsig_info *r = args->response;
+	struct ec_response_rwsig_info *r = args->output_buf;
 
 	read_rwsig_info(r);
-	args->response_size = sizeof(*r);
+	args->output_buf_size = sizeof(*r);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
 
-DECLARE_HOST_COMMAND(EC_CMD_RWSIG_INFO, host_command_rwsig_info,
-		     EC_VER_MASK(EC_VER_RWSIG_INFO));
+EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_RWSIG_INFO, host_command_rwsig_info,
+			      EC_VER_MASK(EC_VER_RWSIG_INFO),
+			      struct ec_response_rwsig_info);

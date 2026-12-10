@@ -1,0 +1,42 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include "../../../../program/ec-aic/ite-aic/project.overlay"
+
+/ {
+	kbd_gpio_test: kbd-gpio-test {
+		compatible = "cros,kbd-gpio-test";
+		ksi-gpios = <&gpioksi 0 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 1 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 2 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 3 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 4 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 5 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 6 GPIO_ACTIVE_HIGH>,
+			    <&gpioksi 7 GPIO_ACTIVE_HIGH>;
+		kso-gpios = <&gpioksol 0 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 1 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 2 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 3 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 4 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 5 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 6 GPIO_ACTIVE_HIGH>,
+			    <&gpioksol 7 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 0 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 1 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 2 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 3 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 4 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 5 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 6 GPIO_ACTIVE_HIGH>,
+			    <&gpioksoh 7 GPIO_ACTIVE_HIGH>,
+			    <&gpioc 3 GPIO_ACTIVE_HIGH>,
+			    <&gpioc 5 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&kbd {
+	status = "disabled";
+};

@@ -26,6 +26,9 @@ LOG_MODULE_REGISTER(test);
 static char mock_data[64] =
 	"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@";
 
+BUILD_ASSERT(sizeof(mock_data) >= BBRAM_REGION_OFFSET(chg_limit_flags) +
+					  BBRAM_REGION_SIZE(chg_limit_flags));
+
 int system_preinitialize(const struct device *unused);
 int system_bbram_write(const struct device *dev, size_t offset, size_t size,
 		       const uint8_t *data);
@@ -33,7 +36,9 @@ int system_bbram_write(const struct device *dev, size_t offset, size_t size,
 ZTEST(system, test_invalid_bbram_index)
 {
 	zassert_equal(EC_ERROR_INVAL,
-		      system_get_bbram(SYSTEM_BBRAM_IDX_TRY_SLOT + 1, NULL));
+		      system_get_bbram(SYSTEM_BBRAM_IDX_MAX, NULL));
+	zassert_equal(EC_ERROR_INVAL,
+		      system_set_bbram(SYSTEM_BBRAM_IDX_MAX, 0));
 }
 
 ZTEST(system, test_bbram_get)
@@ -66,6 +71,41 @@ ZTEST(system, test_bbram_get)
 	zassert_ok(rc);
 	zassert_mem_equal(output, mock_data + BBRAM_REGION_OFFSET(try_slot),
 			  BBRAM_REGION_SIZE(try_slot), NULL);
+
+	rc = system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_LOWER, output);
+	zassert_ok(rc);
+	zassert_mem_equal(output,
+			  mock_data + BBRAM_REGION_OFFSET(chg_limit_lower),
+			  BBRAM_REGION_SIZE(chg_limit_lower), NULL);
+
+	rc = system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_UPPER, output);
+	zassert_ok(rc);
+	zassert_mem_equal(output,
+			  mock_data + BBRAM_REGION_OFFSET(chg_limit_upper),
+			  BBRAM_REGION_SIZE(chg_limit_upper), NULL);
+
+	rc = system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_FLAGS, output);
+	zassert_ok(rc);
+	zassert_mem_equal(output,
+			  mock_data + BBRAM_REGION_OFFSET(chg_limit_flags),
+			  BBRAM_REGION_SIZE(chg_limit_flags), NULL);
+}
+
+ZTEST(system, test_bbram_set_get)
+{
+	uint8_t val;
+
+	zassert_ok(system_set_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_LOWER, 80));
+	zassert_ok(system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_LOWER, &val));
+	zassert_equal(val, 80);
+
+	zassert_ok(system_set_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_UPPER, 85));
+	zassert_ok(system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_UPPER, &val));
+	zassert_equal(val, 85);
+
+	zassert_ok(system_set_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_FLAGS, 1));
+	zassert_ok(system_get_bbram(SYSTEM_BBRAM_IDX_CHG_LIMIT_FLAGS, &val));
+	zassert_equal(val, 1);
 }
 
 ZTEST(system, test_save_read_chip_reset_flags)
@@ -109,6 +149,7 @@ ZTEST(system, test_system_get_hibernate_wake_source)
 
 ZTEST(system, test_system_set_get_scratchpad)
 {
+	const struct shell *sh = get_ec_shell();
 	/* Arbitrary values */
 	uint32_t scratch_set = 0x1234;
 	uint32_t scratch_read;
@@ -116,6 +157,12 @@ ZTEST(system, test_system_set_get_scratchpad)
 	system_set_scratchpad(scratch_set);
 	system_get_scratchpad(&scratch_read);
 	zassert_equal(scratch_read, scratch_set);
+
+	zassert_ok(shell_execute_cmd(sh, "scratchpad"));
+	zassert_ok(shell_execute_cmd(sh, "scratchpad 0x5678"));
+	system_get_scratchpad(&scratch_read);
+	zassert_equal(scratch_read, 0x5678);
+	zassert_equal(-EINVAL, shell_execute_cmd(sh, "scratchpad invalid"));
 }
 
 #ifdef CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM
@@ -265,12 +312,6 @@ ZTEST(system, test_init_cause_vcc1_rst_pin)
 
 	zassert_ok(system_preinitialize(NULL));
 	zassert_equal(EC_RESET_FLAG_RESET_PIN, system_get_reset_flags());
-
-	chip_save_reset_flags(EC_RESET_FLAG_INITIAL_PWR);
-	zassert_ok(system_preinitialize(NULL));
-	zassert_equal(EC_RESET_FLAG_RESET_PIN | EC_RESET_FLAG_POWER_ON |
-			      EC_RESET_FLAG_POWER_ON,
-		      system_get_reset_flags());
 }
 
 ZTEST(system, test_init_cause_debug_rst)

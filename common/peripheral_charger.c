@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "chipset.h"
 #include "common.h"
 #include "extpower.h"
@@ -18,6 +17,9 @@
 #include "task.h"
 #include "timer.h"
 #include "util.h"
+
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 
 /* Peripheral Charge Manager */
 
@@ -75,7 +77,7 @@ static const char *_text_mode(enum pchg_mode mode)
 	return mode_names[mode];
 }
 
-static const char *_text_event(enum pchg_event event)
+test_export_static const char *_text_event(enum pchg_event event)
 {
 	/* TODO: Use "S%d" for normal build. */
 	static const char *const event_names[] = {
@@ -108,7 +110,7 @@ static const char *_text_event(enum pchg_event event)
 	};
 	BUILD_ASSERT(ARRAY_SIZE(event_names) == PCHG_EVENT_COUNT);
 
-	if (event >= sizeof(event_names))
+	if (event >= ARRAY_SIZE(event_names))
 		return "UNDEF";
 
 	return event_names[event];
@@ -135,7 +137,6 @@ static const char *_text_error(uint32_t error)
 
 	return "UNDEF";
 }
-#ifdef CONFIG_ZEPHYR
 static int init_pchg_mutex(void)
 {
 	for (int i = 0; i < board_get_pchg_count(); i++) {
@@ -144,16 +145,15 @@ static int init_pchg_mutex(void)
 	return 0;
 }
 SYS_INIT(init_pchg_mutex, POST_KERNEL, 50);
-#endif /* CONFIG_ZEPHYR */
 
 static void pchg_queue_event(struct pchg *ctx, enum pchg_event event)
 {
-	mutex_lock(&ctx->mtx);
+	k_mutex_lock(&ctx->mtx, K_FOREVER);
 	if (queue_add_unit(&ctx->events, &event) == 0) {
 		ctx->dropped_event_count++;
 		CPRINTS("WARN: Queue is full.");
 	}
-	mutex_unlock(&ctx->mtx);
+	k_mutex_unlock(&ctx->mtx);
 }
 
 static void pchg_queue_host_event(struct pchg *ctx, uint32_t event)
@@ -164,7 +164,7 @@ static void pchg_queue_host_event(struct pchg *ctx, uint32_t event)
 
 	event |= EC_MKBP_PCHG_PORT_TO_EVENT(PCHG_CTX_TO_PORT(ctx));
 
-	mutex_lock(&host_event_mtx);
+	k_mutex_lock(&host_event_mtx, K_FOREVER);
 	i = queue_count(&host_events);
 	if (i > 0) {
 		queue_peek_units(&host_events, &last_event, i - 1, 1);
@@ -177,7 +177,7 @@ static void pchg_queue_host_event(struct pchg *ctx, uint32_t event)
 	} else {
 		len = queue_add_unit(&host_events, &event);
 	}
-	mutex_unlock(&host_event_mtx);
+	k_mutex_unlock(&host_event_mtx);
 
 	if (len < 0) {
 		CPRINTS("INFO: Skipped back-to-back host event");
@@ -189,33 +189,33 @@ static void pchg_queue_host_event(struct pchg *ctx, uint32_t event)
 	mkbp_send_event(EC_MKBP_EVENT_PCHG);
 }
 
-static const char *_text_state(enum pchg_state state)
+test_export_static const char *_text_state(enum pchg_state state)
 {
 	/* TODO: Use "S%d" for normal build. */
 	static const char *const state_names[] = EC_PCHG_STATE_TEXT;
 
 	BUILD_ASSERT(ARRAY_SIZE(state_names) == PCHG_STATE_COUNT);
 
-	if (state >= sizeof(state_names))
+	if (state >= ARRAY_SIZE(state_names))
 		return "UNDEF";
 
 	return state_names[state];
 }
 
-static void pchg_print_status(const struct pchg *ctx)
+static void pchg_print_status(const struct shell *sh, const struct pchg *ctx)
 {
 	int port = PCHG_CTX_TO_PORT(ctx);
 	enum pchg_event event = PCHG_EVENT_NONE;
 
 	queue_peek_units(&ctx->events, &event, 0, 1);
-	ccprintf("P%d STATE_%s EVENT_%s SOC=%d%%\n", port,
-		 _text_state(ctx->state), _text_event(ctx->event),
-		 ctx->battery_percent);
-	ccprintf("mode=%s\n", _text_mode(ctx->mode));
-	ccprintf("error=0x%x dropped=%u fw_version=0x%x\n", ctx->error,
-		 ctx->dropped_event_count, ctx->fw_version);
-	ccprintf("bist_cmd=0x%02x next_event=%s\n", ctx->bist_cmd,
-		 _text_event(event));
+	shell_print(sh, "P%d STATE_%s EVENT_%s SOC=%d%%", port,
+		    _text_state(ctx->state), _text_event(ctx->event),
+		    ctx->battery_percent);
+	shell_print(sh, "mode=%s", _text_mode(ctx->mode));
+	shell_print(sh, "error=0x%x dropped=%u fw_version=0x%x", ctx->error,
+		    ctx->dropped_event_count, ctx->fw_version);
+	shell_print(sh, "bist_cmd=0x%02x next_event=%s", ctx->bist_cmd,
+		    _text_event(event));
 }
 
 int pchg_get_battery_percent(int port)
@@ -225,9 +225,9 @@ int pchg_get_battery_percent(int port)
 
 static void _clear_port(struct pchg *ctx)
 {
-	mutex_lock(&ctx->mtx);
+	k_mutex_lock(&ctx->mtx, K_FOREVER);
 	queue_init(&ctx->events);
-	mutex_unlock(&ctx->mtx);
+	k_mutex_unlock(&ctx->mtx);
 	atomic_clear(&ctx->irq);
 	ctx->battery_percent = 0;
 	ctx->error = 0;
@@ -704,13 +704,13 @@ static int pchg_run(struct pchg *ctx)
 	int port = PCHG_CTX_TO_PORT(ctx);
 	int rv;
 
-	mutex_lock(&ctx->mtx);
+	k_mutex_lock(&ctx->mtx, K_FOREVER);
 	if (!queue_remove_unit(&ctx->events, &ctx->event)) {
-		mutex_unlock(&ctx->mtx);
+		k_mutex_unlock(&ctx->mtx);
 		CPRINTS("P%d No event in queue", port);
 		return 0;
 	}
-	mutex_unlock(&ctx->mtx);
+	k_mutex_unlock(&ctx->mtx);
 
 	CPRINTS("P%d(MODE_%s) Run in STATE_%s for EVENT_%s", port,
 		_text_mode(ctx->mode), _text_state(ctx->state),
@@ -1008,7 +1008,7 @@ static enum ec_host_cmd_status hc_pchg(struct ec_host_cmd_handler_args *args)
 	}
 
 	ctx = &pchgs[port];
-	mutex_lock(&ctx->mtx);
+	k_mutex_lock(&ctx->mtx, K_FOREVER);
 
 	if (ctx->state == PCHG_STATE_CONNECTED &&
 	    ctx->battery_percent >= ctx->cfg->full_percent)
@@ -1026,7 +1026,7 @@ static enum ec_host_cmd_status hc_pchg(struct ec_host_cmd_handler_args *args)
 	if (args->version > 2)
 		ctx->error &= ~p->error;
 
-	mutex_unlock(&ctx->mtx);
+	k_mutex_unlock(&ctx->mtx);
 
 	return EC_HOST_CMD_SUCCESS;
 }
@@ -1039,9 +1039,9 @@ int pchg_get_next_event(uint8_t *out)
 	uint32_t event;
 	size_t len;
 
-	mutex_lock(&host_event_mtx);
+	k_mutex_lock(&host_event_mtx, K_FOREVER);
 	len = queue_remove_unit(&host_events, &event);
-	mutex_unlock(&host_event_mtx);
+	k_mutex_unlock(&host_event_mtx);
 	if (len == 0)
 		return 0;
 
@@ -1142,9 +1142,9 @@ hc_pchg_update(struct ec_host_cmd_handler_args *args)
 
 	case EC_PCHG_UPDATE_CMD_ENABLE_PASSTHRU:
 		HCPRINTS("Enabling passthru mode");
-		mutex_lock(&ctx->mtx);
+		k_mutex_lock(&ctx->mtx, K_FOREVER);
 		ctx->mode = PCHG_MODE_PASSTHRU;
-		mutex_unlock(&ctx->mtx);
+		k_mutex_unlock(&ctx->mtx);
 		break;
 
 	default:
@@ -1160,23 +1160,20 @@ EC_HOST_CMD_HANDLER(EC_CMD_PCHG_UPDATE, hc_pchg_update, EC_VER_MASK(0),
 		    struct ec_response_pchg_update);
 #endif /* CONFIG_PLATFORM_EC_PERIPHERAL_CHARGER_UPDATE */
 
-static int cc_pchg(int argc, const char **argv)
+static int cc_pchg(const struct shell *sh, size_t argc, const char **argv)
 {
 	int port;
 	char *end;
 	struct pchg *ctx;
 
-	if (argc < 2 || 4 < argc)
-		return EC_ERROR_PARAM_COUNT;
-
 	port = strtoi(argv[1], &end, 0);
 	if (*end || port < 0 || port >= pchg_count)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	ctx = &pchgs[port];
 
 	if (argc == 2) {
-		pchg_print_status(ctx);
-		return EC_SUCCESS;
+		pchg_print_status(sh, ctx);
+		return 0;
 	}
 
 	if (!strcasecmp(argv[2], "reset")) {
@@ -1185,7 +1182,7 @@ static int cc_pchg(int argc, const char **argv)
 		else if (!strcasecmp(argv[3], "download"))
 			ctx->mode = PCHG_MODE_DOWNLOAD;
 		else
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 		gpio_disable_interrupt(ctx->cfg->irq_pin);
 		_clear_port(ctx);
 		ctx->cfg->drv->reset(ctx);
@@ -1195,16 +1192,17 @@ static int cc_pchg(int argc, const char **argv)
 	} else if (!strcasecmp(argv[2], "disable")) {
 		pchg_queue_event(ctx, PCHG_EVENT_DISABLE);
 	} else {
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 	}
 
 	task_wake(TASK_ID_PCHG);
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(pchg, cc_pchg,
-			"\n\t<port>"
-			"\n\t<port> reset [download]"
-			"\n\t<port> enable"
-			"\n\t<port> disable",
-			"Control peripheral chargers");
+SHELL_CMD_ARG_REGISTER(pchg, NULL,
+		       SHELL_HELP("Control peripheral chargers",
+				  "\n\t<port>"
+				  "\n\t<port> reset [download]"
+				  "\n\t<port> enable"
+				  "\n\t<port> disable"),
+		       cc_pchg, 2, 2);

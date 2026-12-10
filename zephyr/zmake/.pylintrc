@@ -15,9 +15,13 @@ disable=
     too-many-arguments,
     too-many-statements,
     too-many-branches,
+    too-many-lines,
     too-many-locals
 
 [REPORTS]
 
 reports=no
 score=no
+
+[TYPECHECK]
+ignored-modules=pytest

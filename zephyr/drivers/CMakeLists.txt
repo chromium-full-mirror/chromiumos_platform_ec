@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+add_subdirectory(ap_throttle)
 add_subdirectory(board_id)
 add_subdirectory(cec_counter)
 add_subdirectory(cros_displight)
@@ -31,5 +32,6 @@ if(DEFINED ZEPHYR_PIGWEED_MODULE_DIR)
 endif()
 add_subdirectory(ap_power_events)
 add_subdirectory(imvp)
+add_subdirectory(switchcap)
 zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_WP_EXTERNAL wp/wp_external.c)
 add_subdirectory(pwrmon)

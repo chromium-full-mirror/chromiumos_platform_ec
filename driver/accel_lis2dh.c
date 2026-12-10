@@ -17,6 +17,7 @@
 #include "hwtimer.h"
 #include "i2c.h"
 #include "math_util.h"
+#include "motion_sense.h"
 #include "motion_sense_fifo.h"
 #include "task.h"
 #include "util.h"
@@ -27,6 +28,54 @@
 
 STATIC_IF(ACCEL_LIS2DH_INT_ENABLE)
 volatile uint32_t last_interrupt_timestamp;
+STATIC_IF(ACCEL_LIS2DH_INT_ENABLE)
+bool click_active;
+#if defined(ACCEL_LIS2DH_INT_ENABLE) && defined(CONFIG_GESTURE_HOST_DETECTION)
+static int tap_req_odr;
+static int tap_req_rnd;
+#endif
+
+static bool is_tap_sensor(const struct motion_sensor_t *s)
+{
+#ifdef CONFIG_GESTURE_SENSOR_DOUBLE_TAP
+	return s == &motion_sensors[CONFIG_GESTURE_TAP_SENSOR];
+#else
+	return false;
+#endif
+}
+
+static bool double_tap_enabled(const struct motion_sensor_t *s)
+{
+	if (!is_tap_sensor(s)) {
+		return false;
+	}
+#ifdef CONFIG_GESTURE_HOST_DETECTION
+	{
+		struct stprivate_data *data = s->drv_data;
+
+		return data->enabled_activities &
+		       BIT(MOTIONSENSE_ACTIVITY_DOUBLE_TAP);
+	}
+#else
+	/* Without the host interface, double-tap stays on once configured */
+	return true;
+#endif
+}
+
+/*
+ * The click threshold LSB is the accel full scale / 128, so it has to follow
+ * the range to keep the threshold at CONFIG_GESTURE_TAP_THRES_MG.
+ */
+static int set_tap_threshold(const struct motion_sensor_t *s, int range)
+{
+	if (!is_tap_sensor(s)) {
+		return EC_SUCCESS;
+	}
+
+	return st_write_data_with_mask(s, LIS2DH_CLICK_THS_ADDR,
+				       LIS2DH_CLICK_THS_MASK,
+				       LIS2DH_CLICK_THS_REG(range));
+}
 
 /**
  * lis2dh_enable_fifo - Enable/Disable FIFO in LIS2DH
@@ -36,6 +85,9 @@ volatile uint32_t last_interrupt_timestamp;
 static __maybe_unused int lis2dh_enable_fifo(const struct motion_sensor_t *s,
 					     enum lis2dh_fmode mode)
 {
+	if (mode == LIS2DH_FIFO_BYPASS_MODE) {
+		click_active = false;
+	}
 	return st_write_data_with_mask(s, LIS2DH_FIFO_CTRL_ADDR,
 				       LIS2DH_FIFO_MODE_MASK, mode);
 }
@@ -65,7 +117,43 @@ lis2dh_config_interrupt(const struct motion_sensor_t *s)
 	RETURN_ERROR(st_write_data_with_mask(s, LIS2DH_CTRL5_ADDR,
 					     LIS2DH_CTRL5_FIFO_EN_MASK, 0x1));
 
-	RETURN_ERROR(s->drv->enable_interrupt(s, true));
+	if (is_tap_sensor(s)) {
+#ifdef CONFIG_GESTURE_HOST_DETECTION
+		{
+			struct stprivate_data *data = s->drv_data;
+
+			data->enabled_activities &=
+				~BIT(MOTIONSENSE_ACTIVITY_DOUBLE_TAP);
+			data->disabled_activities |=
+				BIT(MOTIONSENSE_ACTIVITY_DOUBLE_TAP);
+		}
+#endif
+		/*
+		 * Configure built-in double-click detection on Z axis with a
+		 * pulsed (non-latched, LIR_Click = 0) interrupt on INT1.
+		 */
+		RETURN_ERROR(st_write_data_with_mask(s, LIS2DH_CTRL2_ADDR,
+						     LIS2DH_CTRL2_HPCLICK,
+						     LIS2DH_EN_BIT));
+		RETURN_ERROR(st_raw_write8(
+			s->port, s->i2c_spi_addr_flags, LIS2DH_CLICK_THS_ADDR,
+			LIS2DH_CLICK_THS_REG(BASE_RANGE(s->default_range))));
+		RETURN_ERROR(st_raw_write8(s->port, s->i2c_spi_addr_flags,
+					   LIS2DH_TIME_LIMIT_ADDR,
+					   LIS2DH_TIME_LIMIT_VAL));
+		RETURN_ERROR(st_raw_write8(s->port, s->i2c_spi_addr_flags,
+					   LIS2DH_TIME_LATENCY_ADDR,
+					   LIS2DH_TIME_LATENCY_VAL));
+		RETURN_ERROR(st_raw_write8(s->port, s->i2c_spi_addr_flags,
+					   LIS2DH_TIME_WINDOW_ADDR,
+					   LIS2DH_TIME_WINDOW_VAL));
+		RETURN_ERROR(st_raw_write8(
+			s->port, s->i2c_spi_addr_flags, LIS2DH_CLICK_CFG_ADDR,
+			double_tap_enabled(s) ? LIS2DH_CLICK_ZD : 0));
+	}
+
+	RETURN_ERROR(
+		s->drv->enable_interrupt(s, !motion_sensor_in_forced_mode(s)));
 
 	return EC_SUCCESS;
 }
@@ -74,14 +162,17 @@ lis2dh_config_interrupt(const struct motion_sensor_t *s)
 /**
  * Load data from internal sensor FIFO.
  * @s: Motion sensor pointer
+ * @nsamples: Number of samples to read from FIFO
+ * @timestamp: Interrupt timestamp latched for the anchor sample
+ * @anchor_sample: 1-based sample index anchored to @timestamp
+ * @total_read_count: Running sample count across passes in lis2dh_irq_handler
  */
 static int lis2dh_load_fifo(struct motion_sensor_t *s, int nsamples,
-			    uint32_t timestamp)
+			    uint32_t timestamp, int anchor_sample,
+			    int *total_read_count)
 {
 	int ret, left, length, i;
-	int *axis = s->raw_xyz;
 	uint8_t fifo[FIFO_READ_LEN];
-	int read_count;
 	uint32_t ts;
 
 	/* Each sample are OUT_XYZ_SIZE bytes. */
@@ -102,8 +193,9 @@ static int lis2dh_load_fifo(struct motion_sensor_t *s, int nsamples,
 		if (ret != EC_SUCCESS)
 			return ret;
 
-		read_count = 0;
 		for (i = 0; i < length; i += OUT_XYZ_SIZE) {
+			int *axis = s->raw_xyz;
+
 			/* Apply precision, sensitivity and rotation vector. */
 			st_normalize(s, axis, &fifo[i]);
 
@@ -121,27 +213,34 @@ static int lis2dh_load_fifo(struct motion_sensor_t *s, int nsamples,
 				vect.sensor_num = s - motion_sensors;
 
 				/*
-				 * TODO (b/522434347): The minimum number of
-				 * samples that will be read from the fifo is 2
-				 * because interrupts are triggering when fss >
-				 * fth. Because the motionsense fifo needs to
-				 * pair each sample with a unique timestamp,
-				 * generate a timestamp for the 1st sample from
-				 * the timestamp that was latched in the
-				 * interrupt handler for the 2nd sample.
+				 * With FTH = 1, watermark interrupts trigger
+				 * when fss > fth (2 samples). Because the
+				 * motionsense fifo needs to pair each sample
+				 * with a unique timestamp, step backward from
+				 * the latched interrupt timestamp for samples
+				 * before anchor_sample (the 2nd sample for
+				 * watermark interrupts) and forward for any
+				 * later samples that arrived before the fifo
+				 * was drained.
 				 */
-				read_count++;
-				ts = nsamples > 1 ?
-					     timestamp - s->collection_rate *
-								 (nsamples -
-								  read_count) :
-					     timestamp;
+				(*total_read_count)++;
+				if (*total_read_count < anchor_sample) {
+					ts = timestamp -
+					     (uint32_t)(anchor_sample -
+							*total_read_count) *
+						     s->collection_rate;
+				} else {
+					ts = timestamp +
+					     (uint32_t)(*total_read_count -
+							anchor_sample) *
+						     s->collection_rate;
+				}
 				motion_sense_fifo_stage_data(&vect, s, 3, ts);
 			} else {
 				motion_sense_push_raw_xyz(s);
 			}
-			left -= length;
 		}
+		left -= length;
 	} while (left > 0);
 
 	return EC_SUCCESS;
@@ -183,10 +282,34 @@ static int lis2dh_irq_handler(struct motion_sensor_t *s, uint32_t *event)
 {
 	uint32_t interrupt_timestamp = last_interrupt_timestamp;
 	bool commit_needed = false;
+	int total_read_count = 0;
+	int anchor_sample = 0;
 	int nsamples;
 
-	if ((!(*event & ACCEL_LIS2DH_INT_EVENT)) ||
-	    motion_sensor_in_forced_mode(s)) {
+	if (!(*event & ACCEL_LIS2DH_INT_EVENT)) {
+		return EC_ERROR_NOT_HANDLED;
+	}
+
+	if (double_tap_enabled(s)) {
+		struct stprivate_data *data = s->drv_data;
+		int status = 0;
+
+		if (st_raw_read8(s->port, s->i2c_spi_addr_flags,
+				 LIS2DH_CLICK_SRC_ADDR,
+				 &status) == EC_SUCCESS) {
+			bool dclick = status & LIS2DH_CLICK_SRC_DCLICK;
+
+			if (dclick && !click_active) {
+				*event |= TASK_EVENT_MOTION_ACTIVITY_INTERRUPT(
+					MOTIONSENSE_ACTIVITY_DOUBLE_TAP);
+			}
+			click_active = dclick &&
+				       !motion_sensor_in_forced_mode(s) &&
+				       (data->base.odr > 0);
+		}
+	}
+
+	if (motion_sensor_in_forced_mode(s)) {
 		return EC_ERROR_NOT_HANDLED;
 	}
 
@@ -194,9 +317,13 @@ static int lis2dh_irq_handler(struct motion_sensor_t *s, uint32_t *event)
 		RETURN_ERROR(lis2dh_get_fifo_samples(s, &nsamples));
 
 		if (nsamples != 0) {
+			if (anchor_sample == 0) {
+				anchor_sample = (nsamples == 1) ? 1 : 2;
+			}
 			commit_needed = true;
-			RETURN_ERROR(lis2dh_load_fifo(s, nsamples,
-						      interrupt_timestamp));
+			RETURN_ERROR(lis2dh_load_fifo(
+				s, nsamples, interrupt_timestamp, anchor_sample,
+				&total_read_count));
 		}
 	} while (nsamples != 0);
 
@@ -209,6 +336,29 @@ static int lis2dh_irq_handler(struct motion_sensor_t *s, uint32_t *event)
 
 static int lis2dh_enable_interrupt(const struct motion_sensor_t *s, bool enable)
 {
+	struct stprivate_data *data = s->drv_data;
+
+	if (!enable) {
+		RETURN_ERROR(lis2dh_enable_fifo(s, LIS2DH_FIFO_BYPASS_MODE));
+	}
+
+	/*
+	 * `enable` controls the data-ready/FIFO watermark interrupt (e.g.
+	 * motion_sense passes `enable = !motion_sensor_in_forced_mode(s)` so
+	 * S3 forced-mode polling disables FIFO interrupts). Keep I1_CLICK
+	 * routed when FIFO interrupts are off (`!enable` or `odr == 0`) so
+	 * S3/S5 double-tap still fires on INT1; when FIFO streaming is active
+	 * (`enable && odr > 0`), unroute I1_CLICK so its 80 ms pulse cannot
+	 * mask watermark edges on the shared falling-edge INT1 pin, and let
+	 * lis2dh_irq_handler() check CLICK_SRC on each watermark wakeup.
+	 */
+	if (is_tap_sensor(s)) {
+		RETURN_ERROR(st_write_data_with_mask(
+			s, LIS2DH_INT1_CLICK_ADDR, LIS2DH_INT1_CLICK_MASK,
+			(!enable || data->base.odr == 0) &&
+				double_tap_enabled(s)));
+	}
+
 	/* Enable interrupt on FIFO watermark and route to int1. */
 	RETURN_ERROR(st_write_data_with_mask(s, LIS2DH_INT1_FTH_ADDR,
 					     LIS2DH_INT1_FTH_MASK, enable));
@@ -225,6 +375,7 @@ static int lis2dh_enable_interrupt(const struct motion_sensor_t *s, bool enable)
  */
 static int set_range(struct motion_sensor_t *s, int range, int rnd)
 {
+	struct stprivate_data *data = s->drv_data;
 	int normalized_range;
 	int val;
 	int err = EC_SUCCESS;
@@ -250,7 +401,7 @@ static int set_range(struct motion_sensor_t *s, int range, int rnd)
 	 * Lock accel resource to prevent another task from attempting
 	 * to write accel parameters until we are done.
 	 */
-	mutex_lock(s->mutex);
+	k_mutex_lock(s->mutex, K_FOREVER);
 	/*
 	 * FIFO stop collecting events. Restart FIFO in Bypass mode.
 	 * If Range is changed all samples in FIFO must be discharged because
@@ -268,27 +419,53 @@ static int set_range(struct motion_sensor_t *s, int range, int rnd)
 	/* Save Gain in range for speed up data path */
 	if (err == EC_SUCCESS) {
 		s->current_range = normalized_range;
+		err = set_tap_threshold(s, normalized_range);
+		if (err != EC_SUCCESS) {
+			goto unlock_rate;
+		}
 	} else {
 		goto unlock_rate;
 	}
 
-	/* FIFO restart collecting events in Stream  mode. */
-	if (IS_ENABLED(ACCEL_LIS2DH_INT_ENABLE))
+	/* FIFO restart collecting events in Stream mode. */
+	if (IS_ENABLED(ACCEL_LIS2DH_INT_ENABLE) &&
+	    !motion_sensor_in_forced_mode(s) && data->base.odr > 0) {
 		err = lis2dh_enable_fifo(s, LIS2DH_STREAM_MODE);
+	}
 
 unlock_rate:
-	mutex_unlock(s->mutex);
+	k_mutex_unlock(s->mutex);
 
 	return err;
 }
 
-static int set_data_rate(const struct motion_sensor_t *s, int rate, int rnd)
+static int lis2dh_apply_data_rate(const struct motion_sensor_t *s, int rate,
+				  int rnd)
 {
-	int ret, normalized_rate;
+	int ret, normalized_rate = 0;
 	struct stprivate_data *data = s->drv_data;
-	uint8_t reg_val;
+	uint8_t reg_val = LIS2DH_ODR_0HZ_VAL;
 
-	mutex_lock(s->mutex);
+	if (rate < 0 || rate > LIS2DH_ODR_MAX_VAL ||
+	    (!rnd && rate > 0 && rate < LIS2DH_ODR_MIN_VAL))
+		return EC_RES_INVALID_PARAM;
+
+	if (rate > 0) {
+		reg_val = LIS2DH_ODR_TO_REG(rate);
+		normalized_rate = LIS2DH_ODR_TO_NORMALIZE(rate);
+
+		if (rnd && (normalized_rate < rate)) {
+			reg_val++;
+			normalized_rate = LIS2DH_REG_TO_NORMALIZE(reg_val);
+		}
+
+		if (normalized_rate > LIS2DH_ODR_MAX_VAL ||
+		    normalized_rate < LIS2DH_ODR_MIN_VAL) {
+			return EC_RES_INVALID_PARAM;
+		}
+	}
+
+	k_mutex_lock(s->mutex, K_FOREVER);
 
 	/*
 	 * FIFO stop collecting events. Set FIFO to bypass mode to flush the
@@ -309,26 +486,41 @@ static int set_data_rate(const struct motion_sensor_t *s, int rate, int rnd)
 	}
 
 	if (rate == 0) {
-		/* Power Off device */
+		/*
+		 * Keep the accelerometer running at 400 Hz when double-tap
+		 * detection is active while leaving the FIFO in bypass mode.
+		 */
+		reg_val = double_tap_enabled(s) ? LIS2DH_ODR_400HZ_VAL :
+						  LIS2DH_ODR_0HZ_VAL;
 		ret = st_write_data_with_mask(s, LIS2DH_CTRL1_ADDR,
-					      LIS2DH_ACC_ODR_MASK,
-					      LIS2DH_ODR_0HZ_VAL);
-		if (ret == EC_SUCCESS)
+					      LIS2DH_ACC_ODR_MASK, reg_val);
+		if (ret == EC_SUCCESS) {
 			data->base.odr = 0;
+			if (IS_ENABLED(ACCEL_LIS2DH_INT_ENABLE) &&
+			    is_tap_sensor(s)) {
+				ret = st_write_data_with_mask(
+					s, LIS2DH_INT1_CLICK_ADDR,
+					LIS2DH_INT1_CLICK_MASK,
+					double_tap_enabled(s));
+			}
+		}
 		goto unlock_rate;
 	}
 
-	reg_val = LIS2DH_ODR_TO_REG(rate);
-	normalized_rate = LIS2DH_ODR_TO_NORMALIZE(rate);
-
-	if (rnd && (normalized_rate < rate)) {
-		reg_val++;
-		normalized_rate = LIS2DH_REG_TO_NORMALIZE(reg_val);
+	if (double_tap_enabled(s) && reg_val < LIS2DH_ODR_400HZ_VAL) {
+		reg_val = LIS2DH_ODR_400HZ_VAL;
+		/*
+		 * LIS2DH's FIFO has no independent batch-rate decimator, so in
+		 * FIFO mode it streams at CTRL_REG1's 400 Hz rate. Report
+		 * 400 Hz so motion_sense sets oversampling_ratio (decimating
+		 * to the AP-requested rate) and collection_rate (2.5 ms).
+		 * In forced mode, keep normalized_rate so EC polling is not
+		 * sped up to 400 Hz.
+		 */
+		if (!motion_sensor_in_forced_mode(s)) {
+			normalized_rate = LIS2DH_REG_TO_NORMALIZE(reg_val);
+		}
 	}
-
-	if (normalized_rate > LIS2DH_ODR_MAX_VAL ||
-	    normalized_rate < LIS2DH_ODR_MIN_VAL)
-		return EC_RES_INVALID_PARAM;
 
 	/*
 	 * Lock accel resource to prevent another task from attempting
@@ -336,16 +528,43 @@ static int set_data_rate(const struct motion_sensor_t *s, int rate, int rnd)
 	 */
 	ret = st_write_data_with_mask(s, LIS2DH_CTRL1_ADDR, LIS2DH_ACC_ODR_MASK,
 				      reg_val);
-	if (ret == EC_SUCCESS)
-		data->base.odr = normalized_rate;
+	if (ret != EC_SUCCESS) {
+		goto unlock_rate;
+	}
+	data->base.odr = normalized_rate;
 
 	/* FIFO restart collecting events in Stream mode. */
 	if (IS_ENABLED(ACCEL_LIS2DH_INT_ENABLE)) {
-		ret = lis2dh_enable_fifo(s, LIS2DH_STREAM_MODE);
+		if (is_tap_sensor(s)) {
+			ret = st_write_data_with_mask(
+				s, LIS2DH_INT1_CLICK_ADDR,
+				LIS2DH_INT1_CLICK_MASK,
+				motion_sensor_in_forced_mode(s) &&
+					double_tap_enabled(s));
+			if (ret != EC_SUCCESS) {
+				goto unlock_rate;
+			}
+		}
+		if (!motion_sensor_in_forced_mode(s)) {
+			ret = lis2dh_enable_fifo(s, LIS2DH_STREAM_MODE);
+		}
 	}
 
 unlock_rate:
-	mutex_unlock(s->mutex);
+	k_mutex_unlock(s->mutex);
+	return ret;
+}
+
+static int set_data_rate(const struct motion_sensor_t *s, int rate, int rnd)
+{
+	int ret = lis2dh_apply_data_rate(s, rate, rnd);
+
+#if defined(ACCEL_LIS2DH_INT_ENABLE) && defined(CONFIG_GESTURE_HOST_DETECTION)
+	if (ret == EC_SUCCESS && is_tap_sensor(s)) {
+		tap_req_odr = rate;
+		tap_req_rnd = rnd;
+	}
+#endif
 	return ret;
 }
 
@@ -415,7 +634,7 @@ static int init(struct motion_sensor_t *s)
 		ret = st_raw_read8(s->port, s->i2c_spi_addr_flags,
 				   LIS2DH_WHO_AM_I_REG, &tmp);
 		if (ret != EC_SUCCESS) {
-			udelay(10);
+			k_busy_wait(10);
 			count--;
 		} else {
 			break;
@@ -428,7 +647,7 @@ static int init(struct motion_sensor_t *s)
 	if (tmp != LIS2DH_WHO_AM_I)
 		return EC_ERROR_ACCESS_DENIED;
 
-	mutex_lock(s->mutex);
+	k_mutex_lock(s->mutex, K_FOREVER);
 	/*
 	 * Device can be re-initialized after a reboot so any control
 	 * register must be restored to it's default.
@@ -436,8 +655,16 @@ static int init(struct motion_sensor_t *s)
 	/* Enable all accel axes data and clear old settings */
 	ret = st_raw_write8(s->port, s->i2c_spi_addr_flags, LIS2DH_CTRL1_ADDR,
 			    LIS2DH_ENABLE_ALL_AXES);
-	if (ret != EC_SUCCESS)
+	if (ret != EC_SUCCESS) {
 		goto err_unlock;
+	}
+	data->base.odr = 0;
+#if defined(ACCEL_LIS2DH_INT_ENABLE) && defined(CONFIG_GESTURE_HOST_DETECTION)
+	if (is_tap_sensor(s)) {
+		tap_req_odr = 0;
+		tap_req_rnd = 0;
+	}
+#endif
 
 	ret = st_raw_write8(s->port, s->i2c_spi_addr_flags, LIS2DH_CTRL2_ADDR,
 			    LIS2DH_CTRL2_RESET_VAL);
@@ -449,11 +676,26 @@ static int init(struct motion_sensor_t *s)
 	if (ret != EC_SUCCESS)
 		goto err_unlock;
 
-	/* Enable BDU */
+	/*
+	 * Enable BDU and attempt to enable High-Resolution (HR) mode.
+	 * On LIS2DH, bit 3 (HR) is writable and enables 12-bit resolution.
+	 * On LIS2DE/LNG2DM, bit 3 is read-only 0 (8-bit only).
+	 */
 	ret = st_raw_write8(s->port, s->i2c_spi_addr_flags, LIS2DH_CTRL4_ADDR,
-			    LIS2DH_BDU_MASK);
+			    LIS2DH_BDU_MASK | LIS2DH_HR_MASK);
 	if (ret != EC_SUCCESS)
 		goto err_unlock;
+
+	ret = st_raw_read8(s->port, s->i2c_spi_addr_flags, LIS2DH_CTRL4_ADDR,
+			   &tmp);
+	if (ret != EC_SUCCESS)
+		goto err_unlock;
+
+	if (tmp & LIS2DH_HR_MASK) {
+		data->resol = LIS2DH_RESOLUTION_12;
+	} else {
+		data->resol = LIS2DH_RESOLUTION_8;
+	}
 
 	ret = st_raw_write8(s->port, s->i2c_spi_addr_flags, LIS2DH_CTRL5_ADDR,
 			    LIS2DH_CTRL5_RESET_VAL);
@@ -465,6 +707,13 @@ static int init(struct motion_sensor_t *s)
 	if (ret != EC_SUCCESS)
 		goto err_unlock;
 
+	/* Clear any click detection left active across warm boot or S5->S0. */
+	ret = st_raw_write8(s->port, s->i2c_spi_addr_flags,
+			    LIS2DH_CLICK_CFG_ADDR, 0);
+	if (ret != EC_SUCCESS) {
+		goto err_unlock;
+	}
+
 	if (IS_ENABLED(ACCEL_LIS2DH_INT_ENABLE)) {
 		ret = lis2dh_config_interrupt(s);
 		if (ret != EC_SUCCESS) {
@@ -472,19 +721,63 @@ static int init(struct motion_sensor_t *s)
 		}
 	}
 
-	mutex_unlock(s->mutex);
-
-	/* Set default resolution */
-	data->resol = LIS2DH_RESOLUTION;
+	k_mutex_unlock(s->mutex);
 
 	return sensor_init_done(s);
 
 err_unlock:
-	mutex_unlock(s->mutex);
+	k_mutex_unlock(s->mutex);
 	CPRINTS("%s: MS Init type:0x%X Error", s->name, s->type);
 
 	return ret;
 }
+
+#if defined(ACCEL_LIS2DH_INT_ENABLE) && defined(CONFIG_GESTURE_HOST_DETECTION)
+/* The return value goes back to the host, so it is an EC_RES_* code. */
+static int manage_activity(const struct motion_sensor_t *s,
+			   enum motionsensor_activity activity, int enable,
+			   const struct ec_motion_sense_activity *param)
+{
+	int ret = EC_RES_INVALID_PARAM;
+	struct stprivate_data *data = s->drv_data;
+
+	if (!is_tap_sensor(s)) {
+		return EC_RES_INVALID_PARAM;
+	}
+
+	switch (activity) {
+#ifdef CONFIG_GESTURE_SENSOR_DOUBLE_TAP
+	case MOTIONSENSE_ACTIVITY_DOUBLE_TAP:
+		k_mutex_lock(s->mutex, K_FOREVER);
+		ret = st_write_data_with_mask(
+			s, LIS2DH_CLICK_CFG_ADDR, LIS2DH_CLICK_ZD,
+			enable ? LIS2DH_EN_BIT : LIS2DH_DIS_BIT);
+		k_mutex_unlock(s->mutex);
+		if (ret != EC_SUCCESS) {
+			return EC_RES_UNAVAILABLE;
+		}
+		ret = EC_RES_SUCCESS;
+		break;
+#endif
+	default:
+		return EC_RES_INVALID_PARAM;
+	}
+
+	if (enable) {
+		data->enabled_activities |= BIT(activity);
+		data->disabled_activities &= ~BIT(activity);
+	} else {
+		data->enabled_activities &= ~BIT(activity);
+		data->disabled_activities |= BIT(activity);
+	}
+
+	if (lis2dh_apply_data_rate(s, tap_req_odr, tap_req_rnd) != EC_SUCCESS) {
+		return EC_RES_UNAVAILABLE;
+	}
+
+	return ret;
+}
+#endif
 
 const struct accelgyro_drv lis2dh_drv = {
 	.init = init,
@@ -498,5 +791,9 @@ const struct accelgyro_drv lis2dh_drv = {
 #ifdef ACCEL_LIS2DH_INT_ENABLE
 	.enable_interrupt = lis2dh_enable_interrupt,
 	.irq_handler = lis2dh_irq_handler,
-#endif /* ACCEL_LIS2DW12_INT_ENABLE */
+#ifdef CONFIG_GESTURE_HOST_DETECTION
+	.manage_activity = manage_activity,
+	.list_activities = st_list_activities,
+#endif
+#endif /* ACCEL_LIS2DH_INT_ENABLE */
 };

@@ -13,8 +13,6 @@
 #include "task.h"
 #include "tcpm/tcpci.h"
 #include "usb_common.h"
-
-#ifdef CONFIG_ZEPHYR
 #include "usbc/tcpc_nct38xx.h"
 
 #include <zephyr/device.h>
@@ -22,9 +20,8 @@
 #include <zephyr/drivers/mfd/nct38xx.h>
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(nct38xx, LOG_LEVEL_INF);
-#endif
 
-#if defined(CONFIG_ZEPHYR) && defined(CONFIG_IO_EXPANDER_NCT38XX)
+#ifdef CONFIG_IO_EXPANDER_NCT38XX
 #error CONFIG_IO_EXPANDER_NCT38XX cannot be used with Zephyr.
 #error Enable the Zephyr driver CONFIG_GPIO_NCT38XX instead.
 #endif
@@ -62,6 +59,26 @@ test_mockable void nct38xx_reset_notify(int port)
 {
 	/* A full reset also resets the chip's dead battery boot status */
 	boot_type[port] = NCT38XX_BOOT_UNKNOWN;
+}
+
+static int nct38xx_update_alert_mask(int port, uint16_t mask)
+{
+	/*
+	 * Enable the Vendor Define alert event only when the NCT38XX GPIO
+	 * feature is defined
+	 */
+	if (IS_ENABLED(CONFIG_GPIO_NCT38XX)) {
+		const struct device *dev =
+			nct38xx_get_gpio_device_from_port(port);
+
+		if (!device_is_ready(dev)) {
+			LOG_ERR_DEVICE_NOT_READY(dev);
+			return EC_ERROR_BUSY;
+		}
+		mask |= TCPC_REG_ALERT_VENDOR_DEF;
+	}
+
+	return tcpc_update16(port, TCPC_REG_ALERT_MASK, mask, MASK_SET);
 }
 
 int nct38xx_init(int port)
@@ -159,28 +176,7 @@ int nct38xx_init(int port)
 	 *
 	 * Wake up on faults
 	 */
-	reg = TCPC_REG_ALERT_FAULT;
-
-	/*
-	 * Enable the Vendor Define alert event only when the IO expander
-	 * feature is defined
-	 */
-	if (IS_ENABLED(CONFIG_IO_EXPANDER_NCT38XX) ||
-	    IS_ENABLED(CONFIG_GPIO_NCT38XX)) {
-#ifdef CONFIG_ZEPHYR
-		const struct device *dev =
-			nct38xx_get_gpio_device_from_port(port);
-
-		if (!device_is_ready(dev)) {
-			LOG_ERR_DEVICE_NOT_READY(dev);
-			return EC_ERROR_BUSY;
-		}
-#endif /* CONFIG_ZEPHYR */
-		reg |= TCPC_REG_ALERT_VENDOR_DEF;
-	}
-
-	rv = tcpc_update16(port, TCPC_REG_ALERT_MASK, reg, MASK_SET);
-
+	rv = nct38xx_update_alert_mask(port, TCPC_REG_ALERT_FAULT);
 	if (rv)
 		return rv;
 
@@ -276,7 +272,6 @@ __overridable int board_map_nct38xx_tcpc_port_to_ioex(int port)
 
 static inline void nct38xx_tcpc_vendor_defined_alert(int port)
 {
-#ifdef CONFIG_ZEPHYR
 	const struct device *dev = nct38xx_get_gpio_device_from_port(port);
 
 	if (!device_is_ready(dev)) {
@@ -285,12 +280,6 @@ static inline void nct38xx_tcpc_vendor_defined_alert(int port)
 	}
 
 	nct38xx_gpio_alert_handler(dev);
-#else
-	int ioexport;
-
-	ioexport = board_map_nct38xx_tcpc_port_to_ioex(port);
-	nct38xx_ioex_event_handler(ioexport);
-#endif /* CONFIG_ZEPHYR */
 }
 
 static void nct38xx_tcpc_alert(int port)
@@ -410,6 +399,20 @@ static void nct38xx_lock(int port, int lock)
 }
 #endif
 
+static int nct38xx_hard_reset_reinit(int port)
+{
+	int rv;
+
+	rv = tcpci_hard_reset_reinit(port);
+	if (rv)
+		return rv;
+
+	if (IS_ENABLED(CONFIG_GPIO_NCT38XX))
+		rv = nct38xx_update_alert_mask(port, 0);
+
+	return rv;
+}
+
 const struct tcpm_drv nct38xx_tcpm_drv = {
 	.init = &nct38xx_tcpm_init,
 	.release = &tcpci_tcpm_release,
@@ -454,7 +457,7 @@ const struct tcpm_drv nct38xx_tcpm_drv = {
 	.set_frs_enable = &nct38xx_set_frs_enable,
 #endif
 	.handle_fault = &nct3807_handle_fault,
-	.hard_reset_reinit = &tcpci_hard_reset_reinit,
+	.hard_reset_reinit = &nct38xx_hard_reset_reinit,
 
 #ifdef CONFIG_MFD_NCT38XX
 	.lock = &nct38xx_lock,

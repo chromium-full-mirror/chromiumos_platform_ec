@@ -11,6 +11,63 @@ config AP_POWER_CONTROL
       This is automatically enabled if an implementation of AP power
       sequencing is enabled.
 
+config PLATFORM_EC_CUSTOM_CHIPSET_IN_STATE
+	bool
+	default y if SOC_FAMILY_INTEL_ISH
+	help
+	  The platform implements chipset_in_state() itself, so chipset.h
+	  does not define the inline version used when AP_POWER_CONTROL is
+	  disabled.
+
+config PLATFORM_EC_CHIPSET_STATE_ALWAYS_ON
+	bool "Assume AP chipset is always in S0 (CHIPSET_STATE_ON)"
+	depends on !AP_POWER_CONTROL && !PLATFORM_EC_CUSTOM_CHIPSET_IN_STATE
+	help
+	  For companion processors (such as MediaTek SCP) that do not control
+	  AP power rails (AP_POWER_CONTROL=n) and only execute when the host AP
+	  is powered on, report CHIPSET_STATE_ON from chipset_in_state()
+	  instead of CHIPSET_STATE_ANY_OFF.
+
+if AP_POWER_CONTROL
+
+config PLATFORM_EC_CONSOLE_CMD_POWER_AP
+	bool "Console commands: apreset and apshutdown"
+	depends on SHELL
+	depends on !X86_NON_DSX_PWRSEQ_CONSOLE
+	default y if PLATFORM_EC_POWERSEQ || QCOM_AP_PWRSEQ_DRIVER
+	help
+	  Enable the 'apreset' and 'apshutdown' console commands to issue an
+	  AP reset or force an AP shutdown.
+
+config PLATFORM_EC_HOSTCMD_AP_RESET
+	bool "Host command: EC_CMD_AP_RESET"
+	depends on HAS_HOSTCMD
+	help
+	  Enable support for EC_CMD_AP_RESET, used by the AP to request that
+	  the EC perform a reset of the AP.
+
+	  Warning: This command skips the normal reset mechanism on the AP and
+	  may leave data unsaved.
+
+config PLATFORM_EC_HOSTCMD_AP_RESET_SCHEDULED
+	bool "Host command: EC_CMD_AP_RESET_SCHEDULED"
+	depends on PLATFORM_EC_HOSTCMD_AP_RESET
+	help
+	  Enable support for EC_CMD_AP_RESET_SCHEDULED, used by the AP to
+	  request that the EC perform a reset of the AP after a delay.
+
+config PLATFORM_EC_HOSTCMD_AP_SHUTDOWN
+	bool "Host command: EC_CMD_AP_SHUTDOWN"
+	depends on HAS_HOSTCMD
+	help
+	  Enable support for EC_CMD_AP_SHUTDOWN, used by the AP to request
+	  that the EC perform a shutdown of the AP.
+
+	  Warning: This command skips the normal reset mechanism on the AP and
+	  may leave data unsaved.
+
+endif # AP_POWER_CONTROL
+
 menuconfig PLATFORM_EC_BOOT_AP_POWER_REQUIREMENTS
 	bool "Power requirements to boot AP"
 	default y

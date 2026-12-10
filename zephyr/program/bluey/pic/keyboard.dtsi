@@ -84,46 +84,46 @@
 	debounce-down-ms = <20>;
 	debounce-up-ms = <20>;
 	actual-key-mask = <
-		0x08	/* C0 */
+		0x5b	/* C0 */
 		0xff	/* C1 */
 		0xff	/* C2 */
 		0xff	/* C3 */
 		0xff	/* C4 */
 		0xff	/* C5 */
-		0xfe	/* C6 */
-		0xa0	/* C7 */
+		0xff	/* C6 */
+		0xfd	/* C7 */
 		0xff	/* C8 */
-		0xf2	/* C9 */
-		0x01	/* C10 */
+		0xff	/* C9 */
+		0xe5	/* C10 */
 		0xff	/* C11 */
-		0xc0	/* C12 */
-		0x40	/* C13 */
-		0x0a	/* C14 */
-		0x40	/* C15 */
-		0x01	/* C16 */
-		0x00	/* C17 */
+		0xff	/* C12 */
+		0xef	/* C13 */
+		0xcf	/* C14 */
+		0xf9	/* C15 */
+		0xfd	/* C16 */
+		0xc6	/* C17 */
 	>;
 
 	boot-keys {
 		compatible = "cros-ec,boot-keys";
-		down-arrow-rc = <KBD_RC(6, 11)>;
+		down-arrow-rc = <KBD_RC(5, 16)>;
 		esc-rc = <KBD_RC(1, 1)>;
-		left-shift-rc = <KBD_RC(5, 7)>;
+		left-shift-rc = <KBD_RC(1, 0)>;
 		refresh-rc = <KBD_RC(3, 2)>;
 	};
 
 	runtime-keys {
 		compatible = "cros-ec,runtime-keys";
-		left-alt-rc = <KBD_RC(6, 13)>;
+		left-alt-rc = <KBD_RC(6, 2)>;
 		right-alt-rc = <KBD_RC(0, 10)>;
-		h-rc = <KBD_RC(1, 6)>;
-		r-rc = <KBD_RC(7, 9)>;
-		vol-up-rc = <KBD_RC(1, 5)>;
+		h-rc = <KBD_RC(5, 11)>;
+		r-rc = <KBD_RC(7, 6)>;
+		vol-up-rc = <KBD_RC(0, 12)>;
 	};
 };
 
 &vivaldi_kbd {
-	vivaldi-keys = <VIVALDI_KEYS_STRAUSS_T14>;
+	vivaldi-keys = <VIVALDI_KEYS_HORUS_T14>;
 
 	kbd_config_0: kbd-config-0 {
 		vivaldi-codes = <

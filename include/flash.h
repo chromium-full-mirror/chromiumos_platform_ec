@@ -13,15 +13,14 @@
 
 #include <stdbool.h>
 
+#include <zephyr/shell/shell.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #ifdef CONFIG_FLASH_MULTIPLE_REGION
-#ifndef CONFIG_ZEPHYR
-extern struct ec_flash_bank const
-	flash_bank_array[CONFIG_FLASH_REGION_TYPE_COUNT];
-#endif
+int crec_flash_bank_total_count(void);
 
 /*
  * Return the bank the offset is in.
@@ -58,7 +57,7 @@ int crec_flash_bank_start_offset(int bank);
 
 int crec_flash_bank_erase_size(int bank);
 
-void crec_flash_print_region_info(void);
+void crec_flash_print_region_info(const struct shell *sh);
 
 /* Number of physical flash banks */
 #define PHYSICAL_BANKS CONFIG_FLASH_MULTIPLE_REGION
@@ -69,6 +68,11 @@ void crec_flash_print_region_info(void);
 	(crec_flash_bank_count(CONFIG_WP_STORAGE_OFF, CONFIG_WP_STORAGE_SIZE))
 
 #else /* CONFIG_FLASH_MULTIPLE_REGION */
+static inline int crec_flash_bank_total_count(void)
+{
+	return 0;
+}
+
 /* Number of physical flash banks */
 #ifndef PHYSICAL_BANKS
 #define PHYSICAL_BANKS (CONFIG_FLASH_SIZE_BYTES / CONFIG_FLASH_BANK_SIZE)

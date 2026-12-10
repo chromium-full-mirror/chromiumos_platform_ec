@@ -278,6 +278,256 @@ ZTEST_USER(bma4xx, test_interrupt)
 		      host_data[3].data[2]);
 }
 
+/** Count read transfers by start register */
+struct irq_read_count {
+	int int_status_reads;
+	int fifo_length_reads;
+	int fifo_data_reads;
+};
+
+static int count_read_byte(const struct emul *emul, int reg, uint8_t *val,
+			   int bytes, void *ctx)
+{
+	struct irq_read_count *c = ctx;
+
+	if (bytes == 0) {
+		if (reg == BMA4_INT_STATUS_1)
+			c->int_status_reads++;
+		else if (reg == BMA4_FIFO_LENGTH_0_ADDR)
+			c->fifo_length_reads++;
+		else if (reg == BMA4_FIFO_DATA_ADDR)
+			c->fifo_data_reads++;
+	}
+	/* Fall through to the default emulator handling. */
+	return 1;
+}
+
+ZTEST_USER(bma4xx, test_irq_burst_reads_first_frame)
+{
+	const uint8_t one_frame_data[6] = { 4 << 4, 0, 0, 0, 0, 0 };
+	uint32_t evt = CONFIG_ACCEL_BMA4XX_INT_EVENT;
+	struct irq_read_count count = { 0 };
+
+	zassert_ok(bma4_accel_drv.init(SENSOR));
+	SENSOR->oversampling_ratio = 1;
+
+	bma4xx_emul_set_fifo_data(EMUL, one_frame_data, sizeof(one_frame_data));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL),
+				      count_read_byte, &count);
+	zassert_ok(bma4_accel_drv.irq_handler(SENSOR, &evt));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL), NULL, NULL);
+
+	/*
+	 * The frame comes with the status burst, then one status re-check
+	 * reads 0.
+	 */
+	zassert_equal(count.int_status_reads, 2);
+	zassert_equal(count.fifo_data_reads, 0);
+	/* The FIFO length comes from the status burst. */
+	zassert_equal(count.fifo_length_reads, 0);
+}
+
+/*
+ * Report fifo_length = 6 (1 frame) in the status burst so the 2nd frame in
+ * the FIFO is left for the status re-check loop rather than drained immediately
+ * via BMA4_FIFO_DATA_ADDR.
+ */
+static int short_burst_read_byte(const struct emul *emul, int reg, uint8_t *val,
+				 int bytes, void *ctx)
+{
+	struct irq_read_count *c = ctx;
+	int cur_reg = reg + bytes;
+
+	count_read_byte(emul, reg, val, bytes, ctx);
+
+	if (c->int_status_reads == 1) {
+		if (cur_reg == BMA4_FIFO_LENGTH_0_ADDR) {
+			*val = 6;
+			return 0;
+		}
+		if (cur_reg == BMA4_FIFO_LENGTH_0_ADDR + 1) {
+			*val = 0;
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static const uint8_t two_zero_frames_data[12] = { 4 << 4, 0, 0, 0, 0, 0,
+						  4 << 4, 0, 0, 0, 0, 0 };
+
+ZTEST_USER(bma4xx, test_irq_recheck_still_pending)
+{
+	uint32_t evt = CONFIG_ACCEL_BMA4XX_INT_EVENT;
+	struct irq_read_count count = { 0 };
+
+	zassert_ok(bma4_accel_drv.init(SENSOR));
+	SENSOR->oversampling_ratio = 1;
+
+	bma4xx_emul_set_fifo_data(EMUL, two_zero_frames_data,
+				  sizeof(two_zero_frames_data));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL),
+				      short_burst_read_byte, &count);
+	zassert_ok(bma4_accel_drv.irq_handler(SENSOR, &evt));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL), NULL, NULL);
+
+	/*
+	 * Each frame comes with a status burst, then a status re-check reads
+	 * 0.
+	 */
+	zassert_equal(count.int_status_reads, 3);
+	zassert_equal(count.fifo_data_reads, 0);
+	/* Every FIFO length comes from a status burst. */
+	zassert_equal(count.fifo_length_reads, 0);
+}
+
+static void assert_fifo_accel_samples(const int16_t expected[][3], size_t count)
+{
+	struct ec_response_motion_sensor_data host_data[8];
+	int host_frames_read;
+	uint16_t host_data_sz;
+
+	BUILD_ASSERT(ARRAY_SIZE(host_data) >= 4);
+	zassert_true(count * 2 <= ARRAY_SIZE(host_data));
+
+	host_frames_read = motion_sense_fifo_read(sizeof(host_data),
+						  ARRAY_SIZE(host_data),
+						  &host_data, &host_data_sz);
+	zassert_equal(host_frames_read, count * 2,
+		      "actually put %d frames into the FIFO", host_frames_read);
+
+	for (size_t i = 0; i < count; i++) {
+		size_t ts_idx = i * 2;
+		size_t data_idx = i * 2 + 1;
+
+		zassert_equal(host_data[ts_idx].flags,
+			      MOTIONSENSE_SENSOR_FLAG_TIMESTAMP);
+		zassert_equal(host_data[data_idx].flags, 0);
+		zassert_equal(host_data[data_idx].sensor_num,
+			      bma4xx_emul_get_sensor_num(EMUL));
+		zassert_equal(host_data[data_idx].data[0], expected[i][0],
+			      "sample %zu X accel was %d", i,
+			      host_data[data_idx].data[0]);
+		zassert_equal(host_data[data_idx].data[1], expected[i][1],
+			      "sample %zu Y accel was %d", i,
+			      host_data[data_idx].data[1]);
+		zassert_equal(host_data[data_idx].data[2], expected[i][2],
+			      "sample %zu Z accel was %d", i,
+			      host_data[data_idx].data[2]);
+	}
+}
+
+struct late_frame_ctx {
+	struct irq_read_count count;
+	const uint8_t *late_frame;
+	size_t late_frame_sz;
+};
+
+static int recheck_late_frame_read_byte(const struct emul *emul, int reg,
+					uint8_t *val, int bytes, void *ctx)
+{
+	struct late_frame_ctx *d = ctx;
+
+	count_read_byte(emul, reg, val, bytes, &d->count);
+
+	if (reg == BMA4_INT_STATUS_1 && bytes == 0 &&
+	    d->count.int_status_reads == 2 && d->late_frame != NULL) {
+		bma4xx_emul_set_fifo_data(emul, d->late_frame,
+					  d->late_frame_sz);
+		d->late_frame = NULL;
+		*val = 0;
+		return 0;
+	}
+
+	return 1;
+}
+
+ZTEST_USER(bma4xx, test_irq_recheck_parses_late_fifo_frame)
+{
+	const uint8_t frame1[6] = {
+		4 << 4, 0, (42 & 0xF) << 4, 42 >> 4, (421 & 0xF) << 4, 421 >> 4,
+	};
+	const uint8_t frame2[6] = {
+		(11 & 0xF) << 4, 11 >> 4,	  (22 & 0xF) << 4,
+		22 >> 4,	 (33 & 0xF) << 4, 33 >> 4,
+	};
+	const int16_t expected[2][3] = {
+		{ 4 << 4, 42 << 4, 421 << 4 },
+		{ 11 << 4, 22 << 4, 33 << 4 },
+	};
+	struct late_frame_ctx ctx = {
+		.late_frame = frame2,
+		.late_frame_sz = sizeof(frame2),
+	};
+	uint32_t evt = CONFIG_ACCEL_BMA4XX_INT_EVENT;
+
+	motion_sense_fifo_reset();
+	zassert_ok(bma4_accel_drv.init(SENSOR));
+	SENSOR->oversampling_ratio = 1;
+
+	bma4xx_emul_set_fifo_data(EMUL, frame1, sizeof(frame1));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL),
+				      recheck_late_frame_read_byte, &ctx);
+	zassert_ok(bma4_accel_drv.irq_handler(SENSOR, &evt));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL), NULL, NULL);
+
+	zassert_is_null(ctx.late_frame);
+	zassert_equal(ctx.count.int_status_reads, 3);
+	zassert_equal(ctx.count.fifo_length_reads, 0);
+	zassert_equal(ctx.count.fifo_data_reads, 0);
+	assert_fifo_accel_samples(expected, ARRAY_SIZE(expected));
+}
+
+static int zero_status_and_len_burst1_read_byte(const struct emul *emul,
+						int reg, uint8_t *val,
+						int bytes, void *ctx)
+{
+	struct irq_read_count *c = ctx;
+	int cur_reg = reg + bytes;
+
+	count_read_byte(emul, reg, val, bytes, c);
+
+	if (c->int_status_reads == 1) {
+		if (cur_reg == BMA4_INT_STATUS_1 ||
+		    cur_reg == BMA4_FIFO_LENGTH_0_ADDR ||
+		    cur_reg == BMA4_FIFO_LENGTH_0_ADDR + 1) {
+			*val = 0;
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
+ZTEST_USER(bma4xx, test_irq_initial_burst_parses_fifo_without_status)
+{
+	const uint8_t frame[6] = {
+		(15 & 0xF) << 4, 15 >> 4,	  (25 & 0xF) << 4,
+		25 >> 4,	 (35 & 0xF) << 4, 35 >> 4,
+	};
+	const int16_t expected[1][3] = {
+		{ 15 << 4, 25 << 4, 35 << 4 },
+	};
+	struct irq_read_count count = { 0 };
+	uint32_t evt = CONFIG_ACCEL_BMA4XX_INT_EVENT;
+
+	motion_sense_fifo_reset();
+	zassert_ok(bma4_accel_drv.init(SENSOR));
+	SENSOR->oversampling_ratio = 1;
+
+	bma4xx_emul_set_fifo_data(EMUL, frame, sizeof(frame));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL),
+				      zero_status_and_len_burst1_read_byte,
+				      &count);
+	zassert_ok(bma4_accel_drv.irq_handler(SENSOR, &evt));
+	i2c_common_emul_set_read_func(bma4xx_emul_get_i2c(EMUL), NULL, NULL);
+
+	zassert_equal(count.int_status_reads, 2);
+	zassert_equal(count.fifo_length_reads, 0);
+	zassert_equal(count.fifo_data_reads, 0);
+	assert_fifo_accel_samples(expected, ARRAY_SIZE(expected));
+}
+
 /**
  * This struct captures I2C transactions during the calibration test.
  *

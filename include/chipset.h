@@ -137,11 +137,41 @@ void chipset_pre_init_callback(void);
  */
 int chipset_is_offmode_charging_wake(void);
 
+/**
+ * Diagnostic snapshot of the current AP power state and input signals.
+ * Intended only for human-readable status reporting; behavioral logic must
+ * continue using chipset_in_state().
+ */
+struct chipset_power_info {
+	int state;
+	const char *state_name;
+	uint32_t in_signals;
+};
+
+/**
+ * Retrieve the current AP power state, name, and input signal bitmask.
+ *
+ * @param info	Output structure populated with current diagnostic state info.
+ * @return 0 on success, or a negative errno value on failure.
+ */
+int chipset_get_power_info(struct chipset_power_info *info);
+
 #else /* !CONFIG_AP_POWER_CONTROL */
 
 #if defined(CONFIG_TEST_DISABLE_INLINE_CHIPSET_IN_STATE) || \
-	defined(CONFIG_SOC_FAMILY_INTEL_ISH)
+	defined(CONFIG_PLATFORM_EC_CUSTOM_CHIPSET_IN_STATE)
 int chipset_in_state(int state_mask);
+
+#elif defined(CONFIG_PLATFORM_EC_CHIPSET_STATE_ALWAYS_ON)
+
+/*
+ * When running on a companion processor without AP power control, assume the
+ * chipset is always on.
+ */
+static inline int chipset_in_state(int state_mask)
+{
+	return state_mask & CHIPSET_STATE_ON;
+}
 
 #else
 
@@ -165,10 +195,16 @@ static inline int chipset_in_or_transitioning_to_state(int state_mask)
 static inline void chipset_exit_hard_off(void)
 {
 }
+
+#ifdef CONFIG_AP_THROTTLE
+void chipset_throttle_cpu(int throttle);
+#else
 static inline void chipset_throttle_cpu(int throttle)
 {
 	(void)throttle;
 }
+#endif
+
 static inline void chipset_force_shutdown(enum chipset_shutdown_reason reason)
 {
 	(void)reason;

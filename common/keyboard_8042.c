@@ -19,7 +19,6 @@
 #include "keyboard_config.h"
 #include "keyboard_protocol.h"
 #include "keyboard_scan.h"
-#include "lightbar.h"
 #include "lpc.h"
 #include "power_button.h"
 #include "queue.h"
@@ -42,15 +41,9 @@
 #endif
 
 /*
- * This command needs malloc to work. Could we use this instead?
- *
- * #define CMD_KEYBOARD_LOG IS_ENABLED(CONFIG_SHARED_MALLOC)
+ * This command needs shared_mem_acquire() to work.
  */
-#ifdef CONFIG_SHARED_MALLOC
 #define CMD_KEYBOARD_LOG 1
-#else
-#define CMD_KEYBOARD_LOG 0
-#endif
 
 static enum {
 	STATE_ATKBD_CMD = 0,
@@ -96,7 +89,6 @@ static K_MUTEX_DEFINE(to_host_mutex);
 /* Queue command/data to the host */
 enum {
 	CHAN_KBD = 0,
-	CHAN_AUX,
 	CHAN_CMD,
 };
 struct data_byte {
@@ -129,9 +121,6 @@ struct host_byte {
  * Hence, 5 (actually 4 plus one spare) is large enough, but use 8 for safety.
  */
 static struct queue const from_host = QUEUE_NULL(8, struct host_byte);
-
-/* Queue aux data to the host from interrupt context. */
-static struct queue const aux_to_host_queue = QUEUE_NULL(16, uint8_t);
 
 static int i8042_keyboard_irq_enabled;
 static int i8042_aux_irq_enabled;
@@ -195,7 +184,6 @@ struct kblog_t {
 	/*
 	 * Type:
 	 *
-	 * a = aux byte enqueued to send to host
 	 * c = command byte from host
 	 * d = data byte from host
 	 * r = typematic
@@ -203,7 +191,6 @@ struct kblog_t {
 	 * t = to-host queue tail pointer before type='s' bytes enqueued
 	 * u = byte enqueued to send to host with priority
 	 * x = to_host queue was cleared
-	 * A = byte actually sent to host via LPC as AUX
 	 * K = byte actually sent to host via LPC
 	 *
 	 * The to-host head and tail pointers are logged pre-wrapping to the
@@ -217,16 +204,6 @@ struct kblog_t {
 
 static struct kblog_t *kblog_buf; /* Log buffer; NULL if not logging */
 static int kblog_len; /* Current log length */
-
-#ifndef CONFIG_8042_AUX
-/*
- * Stub in case the call did not get optimized away and we do not have
- * LPC configured.
- */
-__attribute__((weak)) void lpc_aux_put_char(uint8_t chr, int send_irq)
-{
-}
-#endif /* !CONFIG_8042_AUX */
 
 /**
  * Add event to keyboard log.
@@ -296,7 +273,7 @@ static void i8042_send_to_host(int len, const uint8_t *bytes, uint8_t chan,
 	struct data_byte data;
 
 	/* Enqueue output data if there's space */
-	mutex_lock(&to_host_mutex);
+	k_mutex_lock(&to_host_mutex, K_FOREVER);
 
 	if (is_typematic && !typematic_len) {
 		for (i = 0; i < len; i++)
@@ -310,9 +287,7 @@ static void i8042_send_to_host(int len, const uint8_t *bytes, uint8_t chan,
 		for (i = 0; i < len; i++) {
 			char type;
 
-			if (chan == CHAN_AUX)
-				type = 'a';
-			else if (chan == CHAN_CMD)
+			if (chan == CHAN_CMD)
 				type = 'u';
 			else
 				type = 's';
@@ -328,7 +303,7 @@ static void i8042_send_to_host(int len, const uint8_t *bytes, uint8_t chan,
 			}
 		}
 	}
-	mutex_unlock(&to_host_mutex);
+	k_mutex_unlock(&to_host_mutex);
 
 	/* Wake up the task to move from queue to host */
 	task_wake(TASK_ID_KEYPROTO);
@@ -445,11 +420,11 @@ test_export_static void reset_rate_and_delay(void)
 void keyboard_clear_buffer(void)
 {
 	CPRINTS("KB Clear Buffer");
-	mutex_lock(&to_host_mutex);
+	k_mutex_lock(&to_host_mutex, K_FOREVER);
 	kblog_put('x', queue_count(&to_host));
 	queue_init(&to_host);
 	queue_init(&to_host_cmd);
-	mutex_unlock(&to_host_mutex);
+	k_mutex_unlock(&to_host_mutex);
 	lpc_keyboard_clear_buffer();
 }
 
@@ -596,39 +571,6 @@ static void update_ctl_ram(uint8_t addr, uint8_t data)
 /**
  * Handle the port 0x60 writes from host.
  *
- * Returns 1 if the event was handled.
- */
-static int handle_mouse_data(uint8_t data, uint8_t *output, int *count)
-{
-	int out_len = 0;
-
-	switch (data_port_state) {
-	case STATE_8042_ECHO_MOUSE:
-		CPRINTS5("STATE_8042_ECHO_MOUSE: 0x%02x", data);
-		output[out_len++] = data;
-		data_port_state = STATE_ATKBD_CMD;
-		break;
-
-	case STATE_8042_SEND_TO_MOUSE:
-		CPRINTS5("STATE_8042_SEND_TO_MOUSE: 0x%02x", data);
-		send_aux_data_to_device(data);
-		data_port_state = STATE_ATKBD_CMD;
-		break;
-
-	default: /* STATE_ATKBD_CMD */
-		return 0;
-	}
-
-	ASSERT(out_len <= MAX_SCAN_CODE_LEN);
-
-	*count = out_len;
-
-	return 1;
-}
-
-/**
- * Handle the port 0x60 writes from host.
- *
  * This functions returns the number of bytes stored in *output buffer.
  */
 static int handle_keyboard_data(uint8_t data, uint8_t *output)
@@ -679,6 +621,17 @@ static int handle_keyboard_data(uint8_t data, uint8_t *output)
 		CPRINTS5("KB eaten by STATE_8042_WRITE_OUTPUT_PORT: 0x%02x",
 			 data);
 		A20_status = (data & BIT(1)) ? 1 : 0;
+		data_port_state = STATE_ATKBD_CMD;
+		break;
+
+	case STATE_8042_ECHO_MOUSE:
+		CPRINTS5("KB eaten by STATE_8042_ECHO_MOUSE: 0x%02x", data);
+		output[out_len++] = data;
+		data_port_state = STATE_ATKBD_CMD;
+		break;
+
+	case STATE_8042_SEND_TO_MOUSE:
+		CPRINTS5("KB eaten by STATE_8042_SEND_TO_MOUSE: 0x%02x", data);
 		data_port_state = STATE_ATKBD_CMD;
 		break;
 
@@ -921,13 +874,8 @@ static void i8042_handle_from_host(void)
 			CPRINTS5("KB recv data: 0x%02x", h.byte);
 			kblog_put('d', h.byte);
 
-			if (IS_ENABLED(CONFIG_8042_AUX) &&
-			    handle_mouse_data(h.byte, output, &ret_len)) {
-				chan = CHAN_AUX;
-			} else {
-				ret_len = handle_keyboard_data(h.byte, output);
-				chan = CHAN_CMD;
-			}
+			ret_len = handle_keyboard_data(h.byte, output);
+			chan = CHAN_CMD;
 		}
 
 		i8042_send_to_host(ret_len, output, chan, 0);
@@ -981,8 +929,7 @@ void keyboard_protocol_task(void *u)
 			 */
 			if (lpc_keyboard_has_char()) {
 				/* If interrupts disabled, nothing we can do */
-				if (!i8042_keyboard_irq_enabled &&
-				    !i8042_aux_irq_enabled)
+				if (!i8042_keyboard_irq_enabled)
 					break;
 
 				/* Give the host a little longer to respond */
@@ -1052,48 +999,12 @@ void keyboard_protocol_task(void *u)
 			}
 
 			/* Write to host. */
-			if (entry.chan == CHAN_AUX &&
-			    IS_ENABLED(CONFIG_8042_AUX)) {
-				lpc_aux_put_char(entry.byte,
-						 i8042_aux_irq_enabled);
-				kblog_put('A', entry.byte);
-			} else {
-				lpc_keyboard_put_char(
-					entry.byte, i8042_keyboard_irq_enabled);
-				kblog_put('K', entry.byte);
-			}
+			lpc_keyboard_put_char(entry.byte,
+					      i8042_keyboard_irq_enabled);
+			kblog_put('K', entry.byte);
 			retries = 0;
 		}
 	}
-}
-
-static void send_aux_data_to_host_deferred(void)
-{
-	uint8_t data;
-
-	if (IS_ENABLED(CONFIG_DEVICE_EVENT) &&
-	    chipset_in_state(CHIPSET_STATE_ANY_SUSPEND))
-		device_set_single_event(EC_DEVICE_EVENT_TRACKPAD);
-
-	while (!queue_is_empty(&aux_to_host_queue)) {
-		queue_remove_unit(&aux_to_host_queue, &data);
-		if (aux_chan_enabled && IS_ENABLED(CONFIG_8042_AUX))
-			i8042_send_to_host(1, &data, CHAN_AUX, 0);
-		else
-			CPRINTS("AUX Callback ignored");
-	}
-}
-DECLARE_DEFERRED(send_aux_data_to_host_deferred);
-
-/**
- * Send aux data to host from interrupt context.
- *
- * @param data	Aux response to send to host.
- */
-void send_aux_data_to_host_interrupt(uint8_t data)
-{
-	queue_add_unit(&aux_to_host_queue, &data);
-	hook_call_deferred(&send_aux_data_to_host_deferred_data, 0);
 }
 
 /**
@@ -1144,29 +1055,38 @@ test_mockable void keyboard_update_button(enum keyboard_button_type button,
 /*****************************************************************************/
 /* Console commands */
 #ifdef CONFIG_CMD_KEYBOARD
-static int command_typematic(int argc, const char **argv)
+static int command_typematic(const struct shell *sh, size_t argc,
+			     const char **argv)
 {
 	int i;
+	timestamp_t now;
 
 	if (argc == 3) {
 		typematic_first_delay = strtoi(argv[1], NULL, 0) * MSEC;
 		typematic_inter_delay = strtoi(argv[2], NULL, 0) * MSEC;
 	}
 
-	ccprintf("From host:   0x%02x\n", typematic_value_from_host);
-	ccprintf("First delay: %3d ms\n", typematic_first_delay / 1000);
-	ccprintf("Inter delay: %3d ms\n", typematic_inter_delay / 1000);
-	ccprintf("Now:         %.6" PRId64 "\n", get_time().val);
-	ccprintf("Deadline:    %.6" PRId64 "\n", typematic_deadline.val);
+	now = get_time();
 
-	ccputs("Repeat scan code: {");
+	shell_print(sh, "From host:   0x%02x", typematic_value_from_host);
+	shell_print(sh, "First delay: %3d ms", typematic_first_delay / 1000);
+	shell_print(sh, "Inter delay: %3d ms", typematic_inter_delay / 1000);
+	shell_print(sh, "Now:         %" PRId64 ".%06" PRId64 "",
+		    now.val / USEC_PER_SEC, now.val % USEC_PER_SEC);
+	shell_print(sh, "Deadline:    %" PRId64 ".%06" PRId64 "",
+		    typematic_deadline.val / USEC_PER_SEC,
+		    typematic_deadline.val % USEC_PER_SEC);
+
+	shell_fprintf(sh, SHELL_NORMAL, "Repeat scan code: {");
 	for (i = 0; i < typematic_len; ++i)
-		ccprintf("0x%02x, ", typematic_scan_code[i]);
-	ccputs("}\n");
-	return EC_SUCCESS;
+		shell_fprintf(sh, SHELL_NORMAL, "0x%02x, ",
+			      typematic_scan_code[i]);
+	shell_print(sh, "}");
+	return 0;
 }
 
-static int command_codeset(int argc, const char **argv)
+static int command_codeset(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	if (argc == 2) {
 		int set = strtoi(argv[1], NULL, 0);
@@ -1176,65 +1096,70 @@ static int command_codeset(int argc, const char **argv)
 			scancode_set = set;
 			break;
 		default:
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 		}
 	}
 
-	ccprintf("Set: %d\n", scancode_set);
-	ccprintf("I8042_XLATE: %d\n", controller_ram[0] & I8042_XLATE ? 1 : 0);
-	return EC_SUCCESS;
+	shell_print(sh, "Set: %d", scancode_set);
+	shell_print(sh, "I8042_XLATE: %d",
+		    controller_ram[0] & I8042_XLATE ? 1 : 0);
+	return 0;
 }
 
-static int command_controller_ram(int argc, const char **argv)
+static int command_controller_ram(const struct shell *sh, size_t argc,
+				  const char **argv)
 {
 	int index;
 
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	index = strtoi(argv[1], NULL, 0);
 	if (index >= ARRAY_SIZE(controller_ram))
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (argc >= 3)
 		update_ctl_ram(index, strtoi(argv[2], NULL, 0));
 
-	ccprintf("%d = 0x%02x\n", index, controller_ram[index]);
-	return EC_SUCCESS;
+	shell_print(sh, "%d = 0x%02x", index, controller_ram[index]);
+	return 0;
 }
 
-static int command_keyboard_log(int argc, const char **argv)
+static int command_keyboard_log(const struct shell *sh, size_t argc,
+				const char **argv)
 {
 	int i;
 
 	/* If no args, print log */
 	if (argc == 1) {
-		ccprintf("KBC log (len=%d):\n", kblog_len);
+		shell_print(sh, "KBC log (len=%d):", kblog_len);
 		for (i = 0; kblog_buf && i < kblog_len; ++i) {
-			ccprintf("%c.%02x ", kblog_buf[i].type,
-				 kblog_buf[i].byte);
+			shell_fprintf(sh, SHELL_NORMAL, "%c.%02x ",
+				      kblog_buf[i].type, kblog_buf[i].byte);
 			if ((i & 15) == 15) {
-				ccputs("\n");
+				shell_fprintf(sh, SHELL_NORMAL, "\n");
 				cflush();
 			}
 		}
-		ccputs("\n");
-		return EC_SUCCESS;
+		shell_fprintf(sh, SHELL_NORMAL, "\n");
+		return 0;
 	}
 
 	/* Otherwise, enable/disable */
 	if (!parse_bool(argv[1], &i))
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
 	if (i) {
 		if (!kblog_buf) {
-			int rv = SHARED_MEM_ACQUIRE_CHECK(sizeof(*kblog_buf) *
-								  MAX_KBLOG,
-							  (char **)&kblog_buf);
-			if (rv != EC_SUCCESS)
+			int rv = shared_mem_acquire(sizeof(*kblog_buf) *
+							    MAX_KBLOG,
+						    (char **)&kblog_buf);
+			if (rv != EC_SUCCESS) {
 				kblog_buf = NULL;
+				kblog_len = 0;
+				return -ENOMEM;
+			}
 			kblog_len = 0;
-			return rv;
 		}
 	} else {
 		kblog_len = 0;
@@ -1243,126 +1168,117 @@ static int command_keyboard_log(int argc, const char **argv)
 		kblog_buf = NULL;
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
 
-static int command_keyboard(int argc, const char **argv)
+static int command_keyboard(const struct shell *sh, size_t argc,
+			    const char **argv)
 {
 	int ena;
 
 	if (argc > 1) {
 		if (!parse_bool(argv[1], &ena))
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		keyboard_enable(ena);
 	}
 
-	ccprintf("Enabled: %d\n", keyboard_enabled);
-	return EC_SUCCESS;
+	shell_print(sh, "Enabled: %d", keyboard_enabled);
+	return 0;
 }
 
-static int command_8042_internal(int argc, const char **argv)
+static int command_8042_internal(const struct shell *sh, size_t argc,
+				 const char **argv)
 {
 	int i;
 
-	ccprintf("data_port_state=%d\n", data_port_state);
-	ccprintf("i8042_keyboard_irq_enabled=%d\n", i8042_keyboard_irq_enabled);
-	ccprintf("i8042_aux_irq_enabled=%d\n", i8042_aux_irq_enabled);
-	ccprintf("keyboard_enabled=%d\n", keyboard_enabled);
-	ccprintf("keystroke_enabled=%d\n", keystroke_enabled);
-	ccprintf("aux_chan_enabled=%d\n", aux_chan_enabled);
+	shell_print(sh, "data_port_state=%d", data_port_state);
+	shell_print(sh, "i8042_keyboard_irq_enabled=%d",
+		    i8042_keyboard_irq_enabled);
+	shell_print(sh, "i8042_aux_irq_enabled=%d", i8042_aux_irq_enabled);
+	shell_print(sh, "keyboard_enabled=%d", keyboard_enabled);
+	shell_print(sh, "keystroke_enabled=%d", keystroke_enabled);
+	shell_print(sh, "aux_chan_enabled=%d", aux_chan_enabled);
 
-	ccprintf("resend_command[]={");
+	shell_fprintf(sh, SHELL_NORMAL, "resend_command[]={");
 	for (i = 0; i < resend_command_len; i++)
-		ccprintf("0x%02x, ", resend_command[i]);
-	ccprintf("}\n");
+		shell_fprintf(sh, SHELL_NORMAL, "0x%02x, ", resend_command[i]);
+	shell_print(sh, "}");
 
-	ccprintf("controller_ram_address=0x%02x\n", controller_ram_address);
-	ccprintf("A20_status=%d\n", A20_status);
+	shell_print(sh, "controller_ram_address=0x%02x",
+		    controller_ram_address);
+	shell_print(sh, "A20_status=%d", A20_status);
 
-	ccprintf("from_host[]={");
+	shell_fprintf(sh, SHELL_NORMAL, "from_host[]={");
 	for (i = 0; i < queue_count(&from_host); ++i) {
 		struct host_byte entry;
 
 		queue_peek_units(&from_host, &entry, i, 1);
 
-		ccprintf("0x%02x, 0x%02x, ", entry.type, entry.byte);
+		shell_fprintf(sh, SHELL_NORMAL, "0x%02x, 0x%02x, ", entry.type,
+			      entry.byte);
 	}
-	ccprintf("}\n");
+	shell_print(sh, "}");
 
-	ccprintf("to_host[]={");
+	shell_fprintf(sh, SHELL_NORMAL, "to_host[]={");
 	for (i = 0; i < queue_count(&to_host); ++i) {
 		struct data_byte entry;
 
 		queue_peek_units(&to_host, &entry, i, 1);
 
-		ccprintf("0x%02x%s, ", entry.byte,
-			 entry.chan == CHAN_AUX ? " aux" : "");
+		shell_fprintf(sh, SHELL_NORMAL, "0x%02x, ", entry.byte);
 	}
-	ccprintf("}\n");
+	shell_print(sh, "}");
 
-	return EC_SUCCESS;
+	return 0;
 }
 
-/* Zephyr only provides these as subcommands*/
-#ifndef CONFIG_ZEPHYR
-DECLARE_CONSOLE_COMMAND(typematic, command_typematic, "[first] [inter]",
-			"Get/set typematic delays");
-DECLARE_CONSOLE_COMMAND(codeset, command_codeset, "[set]",
-			"Get/set keyboard codeset");
-DECLARE_CONSOLE_COMMAND(ctrlram, command_controller_ram, "index [value]",
-			"Get/set keyboard controller RAM");
-DECLARE_CONSOLE_COMMAND(kblog, command_keyboard_log, "[on | off]",
-			"Print or toggle keyboard event log");
-DECLARE_CONSOLE_COMMAND(kbd, command_keyboard, "[on | off]",
-			"Print or toggle keyboard info");
-#endif
-
-static int command_8042(int argc, const char **argv)
+static int command_8042(const struct shell *sh, size_t argc, const char **argv)
 {
 	if (argc >= 2) {
 		if (!strcasecmp(argv[1], "internal"))
-			return command_8042_internal(argc, argv);
+			return command_8042_internal(sh, argc, argv);
 		else if (!strcasecmp(argv[1], "typematic"))
-			return command_typematic(argc - 1, argv + 1);
+			return command_typematic(sh, argc - 1, argv + 1);
 		else if (!strcasecmp(argv[1], "codeset"))
-			return command_codeset(argc - 1, argv + 1);
+			return command_codeset(sh, argc - 1, argv + 1);
 		else if (!strcasecmp(argv[1], "ctrlram"))
-			return command_controller_ram(argc - 1, argv + 1);
+			return command_controller_ram(sh, argc - 1, argv + 1);
 		else if (CMD_KEYBOARD_LOG && !strcasecmp(argv[1], "kblog"))
-			return command_keyboard_log(argc - 1, argv + 1);
+			return command_keyboard_log(sh, argc - 1, argv + 1);
 		else if (!strcasecmp(argv[1], "kbd"))
-			return command_keyboard(argc - 1, argv + 1);
+			return command_keyboard(sh, argc - 1, argv + 1);
 		else
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 	} else {
 		const char *ctlram_argv[] = { "ctrlram", "0" };
 
-		ccprintf("\n- Typematic:\n");
-		command_typematic(argc, argv);
-		ccprintf("\n- Codeset:\n");
-		command_codeset(argc, argv);
-		ccprintf("\n- Control RAM:\n");
-		command_controller_ram(sizeof(ctlram_argv) /
-					       sizeof(ctlram_argv[0]),
-				       ctlram_argv);
+		shell_print(sh, "\n- Typematic:");
+		command_typematic(sh, argc, argv);
+		shell_print(sh, "\n- Codeset:");
+		command_codeset(sh, argc, argv);
+		shell_print(sh, "\n- Control RAM:");
+		command_controller_ram(
+			sh, sizeof(ctlram_argv) / sizeof(ctlram_argv[0]),
+			ctlram_argv);
 		if (CMD_KEYBOARD_LOG) {
-			ccprintf("\n- Keyboard log:\n");
-			command_keyboard_log(argc, argv);
+			shell_print(sh, "\n- Keyboard log:");
+			command_keyboard_log(sh, argc, argv);
 		}
-		ccprintf("\n- Keyboard:\n");
-		command_keyboard(argc, argv);
-		ccprintf("\n- Internal:\n");
-		command_8042_internal(argc, argv);
-		ccprintf("\n");
+		shell_print(sh, "\n- Keyboard:");
+		command_keyboard(sh, argc, argv);
+		shell_print(sh, "\n- Internal:");
+		command_8042_internal(sh, argc, argv);
+		shell_fprintf(sh, SHELL_NORMAL, "\n");
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(8042, command_8042,
-			"[internal | typematic | codeset | ctrlram |"
-			" kblog | kbd]",
-			"Print 8042 state in one place");
+SHELL_CMD_REGISTER(8042, NULL,
+		   SHELL_HELP("Print 8042 state in one place",
+			      "[internal | typematic | codeset | ctrlram |"
+			      " kblog | kbd]"),
+		   command_8042);
 #endif
 
 /*****************************************************************************/

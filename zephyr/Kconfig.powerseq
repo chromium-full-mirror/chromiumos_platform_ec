@@ -66,33 +66,6 @@ config PLATFORM_EC_POWERSEQ_S0IX_COUNTER
 	  Enables counter which increases at every transitions to S0ix state.
 	  Counter can be read via host command.
 
-config PLATFORM_EC_HOSTCMD_AP_RESET
-	bool "Host command: EC_CMD_AP_RESET"
-	depends on HAS_HOSTCMD
-	help
-	  Enable support for EC_CMD_AP_RESET, used by the AP to request that
-	  the EC perform a reset of the AP.
-
-	  Warning: This command skips the normal reset mechanism on the AP and
-	  may leave data unsaved.
-
-config PLATFORM_EC_HOSTCMD_AP_RESET_SCHEDULED
-	bool "Host command: EC_CMD_AP_RESET_SCHEDULED"
-	depends on PLATFORM_EC_HOSTCMD_AP_RESET
-	help
-	  Enable support for EC_CMD_AP_RESET_SCHEDULED, used by the AP to
-	  request that the EC perform a reset of the AP after a delay.
-
-config PLATFORM_EC_HOSTCMD_AP_SHUTDOWN
-	bool "Host command: EC_CMD_AP_RESET"
-	depends on HAS_HOSTCMD
-	help
-	  Enable support for EC_CMD_AP_SHUTDOWN, used by the AP to request that
-	  the EC perform a shutdown of the AP.
-
-	  Warning: This command skips the normal reset mechanism on the AP and
-	  may leave data unsaved.
-
 config PLATFORM_EC_POWERSEQ_PP5000_CONTROL
 	bool "Enable a task-safe way to control the PP5000 rail"
 	depends on !AP_X86_AMD
@@ -175,21 +148,6 @@ config PLATFORM_EC_POWERSEQ_S4
 	  AP hibernate (suspend-to-disk) on Intel platforms with Key Locker
 	  support (TGL+)
 
-config PLATFORM_EC_POWERSEQ_COMETLAKE
-	bool "Use common Comet Lake code for power sequencing"
-	depends on AP_X86_INTEL_CML
-	default y
-	help
-	  Use the Comet Lake code for power sequencing.
-
-config CHIPSET_ALDERLAKE_SLG4BD44540
-       bool "Use powersequencing with Silego"
-       depends on AP_X86_INTEL_ADL
-       default y
-       help
-          Use this for AlderLake power sequencing with the
-          Silego chips.
-
 menuconfig PLATFORM_EC_POWERSEQ_ICELAKE
 	bool "Use common Icelake code for power sequencing"
 	depends on AP_X86_INTEL_TGL
@@ -230,13 +188,6 @@ endif # PLATFORM_EC_POWERSEQ_RTC_RESET
 
 endif # PLATFORM_EC_POWERSEQ_INTEL
 
-config PLATFORM_EC_POWERSEQ_MT8192
-	bool "Use common MT8192 code for power sequencing"
-	default y
-	depends on AP_ARM_MTK_MT8192
-	help
-	  Use the MT8192 code for power sequencing.
-
 config PLATFORM_EC_POWERSEQ_MT8186
 	bool "Use common MT8186 code for power sequencing"
 	default y
@@ -261,6 +212,13 @@ config PLATFORM_EC_POWERSEQ_MT8189
 	help
 	  Use the MT8189 code for power sequencing. Re-use MT8186 common
 	  code.
+
+config PLATFORM_EC_PMIC_HANG_WORKAROUND
+	bool "Enable PMIC workaround for MT8189"
+	depends on PLATFORM_EC_POWERSEQ_MT8189
+	help
+	 The PMIC sometimes will hang after EC reset, add the workaround
+	 to avoid the boot fail issue.
 
 config PLATFORM_EC_POWERSEQ_MT8196
 	bool "Use common MT8196 code for power sequencing"

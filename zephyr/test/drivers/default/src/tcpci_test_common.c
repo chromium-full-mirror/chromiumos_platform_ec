@@ -841,6 +841,7 @@ void test_tcpci_drp_toggle(const struct emul *emul,
 			   enum usbc_port port)
 {
 	const struct tcpm_drv *drv = tcpc_config[port].drv;
+	const unsigned int saved_flags = tcpc_config[port].flags;
 	uint8_t exp_tcpc_ctrl, exp_role_ctrl, initial_tcpc_ctrl;
 
 	/* Test error on failed role CTRL set */
@@ -863,11 +864,15 @@ void test_tcpci_drp_toggle(const struct emul *emul,
 	tcpci_emul_set_reg(emul, TCPC_REG_TCPC_CTRL, initial_tcpc_ctrl);
 
 	/*
-	 * Test correct registers values for rev 2.0. Role control CC lines
-	 * have to be set to RP with DRP enabled and smallest RP value.
+	 * Test rev 2.0 handoff from Unattached.SNK (DRP=0, Rd -> starts with
+	 * Rp), CC Open -> Rp, and Unattached.SRC (DRP=0, Rp -> starts with Rd),
+	 * plus DRP=1 alternation and read-failure fallback.
 	 */
 	exp_tcpc_ctrl = initial_tcpc_ctrl |
 			TCPC_REG_TCPC_CTRL_EN_LOOK4CONNECTION_ALERT;
+	tcpci_emul_set_reg(emul, TCPC_REG_ROLE_CTRL,
+			   TCPC_REG_ROLE_CTRL_SET(TYPEC_NO_DRP, TYPEC_RP_USB,
+						  TYPEC_CC_RD, TYPEC_CC_RD));
 	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
 					       TYPEC_CC_RP, TYPEC_CC_RP);
 	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
@@ -876,8 +881,57 @@ void test_tcpci_drp_toggle(const struct emul *emul,
 	check_tcpci_reg(emul, TCPC_REG_COMMAND,
 			TCPC_REG_COMMAND_LOOK4CONNECTION);
 
+	/* Handoff from CC Open -> starts with Rp */
+	tcpci_emul_set_reg(emul, TCPC_REG_ROLE_CTRL,
+			   TCPC_REG_ROLE_CTRL_SET(TYPEC_NO_DRP, TYPEC_RP_USB,
+						  TYPEC_CC_OPEN,
+						  TYPEC_CC_OPEN));
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RP, TYPEC_CC_RP);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	check_tcpci_reg(emul, TCPC_REG_COMMAND,
+			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	tcpci_emul_set_reg(emul, TCPC_REG_ROLE_CTRL,
+			   TCPC_REG_ROLE_CTRL_SET(TYPEC_NO_DRP, TYPEC_RP_USB,
+						  TYPEC_CC_RP, TYPEC_CC_RP));
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RD, TYPEC_CC_RD);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	check_tcpci_reg(emul, TCPC_REG_COMMAND,
+			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	/* Active DRP=1 (Rd -> Rp -> Rd) */
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RP, TYPEC_CC_RP);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	check_tcpci_reg(emul, TCPC_REG_COMMAND,
+			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RD, TYPEC_CC_RD);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	check_tcpci_reg(emul, TCPC_REG_COMMAND,
+			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	/* Fallback to Rp when ROLE_CTRL read fails (even if currently Rp) */
+	tcpci_emul_set_reg(emul, TCPC_REG_ROLE_CTRL,
+			   TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+						  TYPEC_CC_RP, TYPEC_CC_RP));
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RP, TYPEC_CC_RP);
+	i2c_common_emul_set_read_fail_reg(common_data, TCPC_REG_ROLE_CTRL);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	i2c_common_emul_set_read_fail_reg(common_data,
+					  I2C_COMMON_EMUL_NO_FAIL_REG);
+
 	/* Set TCPCI to revision 1 */
-	tcpc_config[port].flags = 0;
+	tcpc_config[port].flags &= ~TCPC_FLAGS_TCPCI_REV2_0;
 	tcpci_emul_set_rev(emul, TCPCI_EMUL_REV1_0_VER1_0);
 
 	/* Set initial value for TCPC ctrl register. Chosen arbitrary. */
@@ -886,9 +940,9 @@ void test_tcpci_drp_toggle(const struct emul *emul,
 	tcpci_emul_set_reg(emul, TCPC_REG_TCPC_CTRL, initial_tcpc_ctrl);
 
 	/*
-	 * Test correct registers values for rev 1.0. Role control CC lines
-	 * have to be set to RD with DRP enabled and smallest RP value.
-	 * Only CC lines setting is different from rev 2.0
+	 * Test correct register values for rev 1.0. Rev 1.0 alternates
+	 * starting CC pull the same way as rev 2.0 (RP -> RD -> RP) with DRP
+	 * enabled and smallest RP value.
 	 */
 	exp_tcpc_ctrl = initial_tcpc_ctrl |
 			TCPC_REG_TCPC_CTRL_EN_LOOK4CONNECTION_ALERT;
@@ -899,6 +953,16 @@ void test_tcpci_drp_toggle(const struct emul *emul,
 	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
 	check_tcpci_reg(emul, TCPC_REG_COMMAND,
 			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	exp_role_ctrl = TCPC_REG_ROLE_CTRL_SET(TYPEC_DRP, TYPEC_RP_USB,
+					       TYPEC_CC_RP, TYPEC_CC_RP);
+	zassert_equal(EC_SUCCESS, drv->drp_toggle(port));
+	check_tcpci_reg(emul, TCPC_REG_ROLE_CTRL, exp_role_ctrl);
+	check_tcpci_reg(emul, TCPC_REG_COMMAND,
+			TCPC_REG_COMMAND_LOOK4CONNECTION);
+
+	tcpc_config[port].flags = saved_flags;
+	tcpci_emul_set_rev(emul, TCPCI_EMUL_REV2_0_VER1_1);
 }
 
 static int test_tcpci_get_chip_info_mutator_device_id(
@@ -1081,6 +1145,13 @@ void test_tcpci_set_bist_mode(const struct emul *emul,
 	zassert_equal(EC_SUCCESS, drv->set_bist_test_mode(port, 1));
 	check_tcpci_reg(emul, TCPC_REG_TCPC_CTRL, exp_ctrl);
 	check_tcpci_reg(emul, TCPC_REG_ALERT_MASK, exp_mask);
+	if (drv->get_bist_test_mode) {
+		bool bist_mode = false;
+
+		zassert_equal(EC_SUCCESS,
+			      drv->get_bist_test_mode(port, &bist_mode));
+		zassert_true(bist_mode);
+	}
 
 	/* Test disabling bist test mode */
 	exp_mask = initial_mask | TCPC_REG_ALERT_RX_STATUS;
@@ -1088,6 +1159,13 @@ void test_tcpci_set_bist_mode(const struct emul *emul,
 	zassert_equal(EC_SUCCESS, drv->set_bist_test_mode(port, 0));
 	check_tcpci_reg(emul, TCPC_REG_TCPC_CTRL, exp_ctrl);
 	check_tcpci_reg(emul, TCPC_REG_ALERT_MASK, exp_mask);
+	if (drv->get_bist_test_mode) {
+		bool bist_mode = true;
+
+		zassert_equal(EC_SUCCESS,
+			      drv->get_bist_test_mode(port, &bist_mode));
+		zassert_false(bist_mode);
+	}
 }
 
 void test_tcpci_hard_reset_reinit(const struct emul *emul,

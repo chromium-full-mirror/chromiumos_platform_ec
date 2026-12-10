@@ -12,7 +12,7 @@
 #include "common.h"
 #include "ec_commands.h"
 #include "fpsensor_driver.h"
-#include "fpsensor_frame_size.h"
+#include "fpsensor_image_frame_params.h"
 #include "fpsensor_matcher.h"
 #include "fpsensor_state_driver.h"
 #include "link_defs.h"
@@ -27,11 +27,20 @@
 
 #ifdef CONFIG_ZEPHYR
 #include <zephyr/linker/devicetree_regions.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/ringq.h>
+#include <zephyr/toolchain.h>
 
 #if DT_NODE_EXISTS(DT_CHOSEN(cros_fp_fingerprint_memory_frame))
 #define FP_FRAME_SECTION                                       \
 	__attribute__((__section__(LINKER_DT_NODE_REGION_NAME( \
 		DT_CHOSEN(cros_fp_fingerprint_memory_frame)))))
+#elif defined(CONFIG_NOCACHE_MEMORY)
+/*
+ * Use uncacheable memory region for the frame buffer to enable SPI DMA
+ * transfers, which are unsupported on cached memory.
+ */
+#define FP_FRAME_SECTION __nocache
 #endif
 
 #if DT_NODE_EXISTS(DT_CHOSEN(cros_fp_fingerprint_memory_template))
@@ -83,6 +92,10 @@ struct positive_match_secret_state {
 	timestamp_t deadline;
 };
 
+typedef uint32_t fp_event_t;
+static_assert(sizeof(fp_event_t) ==
+	      sizeof(ec_response_get_next_data_v3::fp_events));
+
 struct fpsensor_context {
 	/** Index of the last enrolled but not retrieved template. */
 	uint16_t template_newly_enrolled;
@@ -92,14 +105,13 @@ struct fpsensor_context {
 	uint32_t templ_dirty;
 	/** Status of the FP encryption engine & context. */
 	uint32_t fp_encryption_status;
-	atomic_t fp_events;
 	uint32_t sensor_mode;
 	/** Type of the image captured from the fingerprint sensor in the
 	 * most recent successful capture.
 	 */
 	enum fp_capture_type current_capture_type;
-	/** Map of the capture type to frame size. */
-	FpFrameSizeCache fp_frame_size_cache;
+	/** Map of the capture type to frame parameters. */
+	FpImageFrameParamsCache fp_image_frame_params_cache;
 	/** Part of the IKM used to derive encryption keys received from the
 	 * TPM.
 	 */
@@ -117,6 +129,17 @@ struct fpsensor_context {
 	uint16_t template_encrypted_id;
 	/** Template decryption result. */
 	atomic_t template_decryption_result;
+#ifdef CONFIG_PLATFORM_EC_FINGERPRINT
+	/** Backing buffer for the fingerprint MKBP event queue. */
+	uint8_t fp_events_buf[sizeof(fp_event_t) *
+			      CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE];
+	/** FIFO queue for discrete fingerprint MKBP events (guarded by
+	 * fp_events_lock).
+	 */
+	struct sys_ringq fp_events_ringq;
+	/** Spinlock guarding fp_events_ringq. */
+	struct k_spinlock fp_events_lock;
+#endif
 };
 
 extern struct fpsensor_context global_context;
@@ -138,7 +161,8 @@ __test_only void fp_task_simulate(void);
 #endif
 
 /*
- * Clear one fingerprint template.
+ * Clear one fingerprint template and its positive match salt.
+ * Does nothing if |idx| >= FP_MAX_FINGER_COUNT.
  *
  * @param idx the index of the template to clear.
  */
@@ -155,10 +179,43 @@ void fp_reset_context(void);
  */
 void fp_reset_and_clear_context(void);
 
+/**
+ * Check whether fp_task could still write state that belongs to the current
+ * session, so the session must not be reset (e.g. by
+ * EC_CMD_FP_ESTABLISH_SESSION).
+ *
+ * @return true if fp_task is handling an event or an enrollment is open,
+ * false otherwise.
+ */
+bool fp_task_session_busy();
+
+/**
+ * Push a fingerprint MKBP event to the event queue.
+ *
+ * @param event The fingerprint MKBP event bitmask to enqueue.
+ * @return EC_SUCCESS on success, EC_ERROR_OVERFLOW if the queue is full
+ *         (existing queued events are preserved).
+ */
+enum ec_error_list fp_push_event(fp_event_t event);
+
+/**
+ * Pop the next pending FP MKBP event.
+ *
+ * @return The next event, or std::nullopt if no events are pending.
+ */
+std::optional<fp_event_t> fp_pop_event(void);
+
+/**
+ * Clear all pending FP MKBP events.
+ */
+void fp_clear_events(void);
+
 /*
  * Get the next FP event.
  *
  * @param out the pointer to the output event.
+ * @return Size of the event data in bytes, or -EC_ERROR_UNAVAILABLE if no event
+ *         is pending.
  */
 #ifdef __cplusplus
 extern "C" {

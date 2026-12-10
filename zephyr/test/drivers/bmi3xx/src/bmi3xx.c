@@ -147,14 +147,13 @@ static int emul_fifo_func(const struct emul *emul, int reg, uint8_t *val,
 
 #define compare_int3v_eps(exp_v, v, e) compare_int3v_f(exp_v, v, e, __LINE__)
 #define compare_int3v(exp_v, v) compare_int3v_eps(exp_v, v, V_EPS)
-static void check_fifo_f(struct motion_sensor_t *ms_acc,
-			 struct motion_sensor_t *ms_gyr,
-			 struct bmi_emul_frame *frame, int acc_range,
-			 int gyr_range, int line)
+static void check_committed_fifo_f(struct motion_sensor_t *ms_acc,
+				   struct motion_sensor_t *ms_gyr,
+				   struct bmi_emul_frame *frame, int acc_range,
+				   int gyr_range, int line)
 {
 	struct ec_response_motion_sensor_data vector;
 	struct bmi_emul_frame *f_acc, *f_gyr;
-	uint32_t event = CONFIG_ACCELGYRO_BMI3XX_INT_EVENT;
 	uint16_t size;
 	intv3_t exp_v;
 	intv3_t ret_v;
@@ -169,10 +168,6 @@ static void check_fifo_f(struct motion_sensor_t *ms_acc,
 	while (f_gyr != NULL && !(f_gyr->type & BMI_EMUL_FRAME_GYR)) {
 		f_gyr = f_gyr->next;
 	}
-
-	/* Read FIFO in driver */
-	zassert_equal(EC_SUCCESS, ms_acc->drv->irq_handler(ms_acc, &event),
-		      "Failed to read FIFO in irq handler, line %d", line);
 
 	/* Read all data committed to FIFO */
 	while (motion_sense_fifo_read(sizeof(vector), 1, &vector, &size)) {
@@ -234,6 +229,24 @@ static void check_fifo_f(struct motion_sensor_t *ms_acc,
 			line);
 	zassert_is_null(f_gyr, "Not all gyroscope frames are read, line %d",
 			line);
+}
+#define check_committed_fifo(ms_acc, ms_gyr, frame, acc_range, gyr_range)   \
+	check_committed_fifo_f(ms_acc, ms_gyr, frame, acc_range, gyr_range, \
+			       __LINE__)
+
+static void check_fifo_f(struct motion_sensor_t *ms_acc,
+			 struct motion_sensor_t *ms_gyr,
+			 struct bmi_emul_frame *frame, int acc_range,
+			 int gyr_range, int line)
+{
+	uint32_t event = CONFIG_ACCELGYRO_BMI3XX_INT_EVENT;
+
+	/* Read FIFO in driver */
+	zassert_equal(EC_SUCCESS, ms_acc->drv->irq_handler(ms_acc, &event),
+		      "Failed to read FIFO in irq handler, line %d", line);
+
+	check_committed_fifo_f(ms_acc, ms_gyr, frame, acc_range, gyr_range,
+			       line);
 }
 #define check_fifo(ms_acc, ms_gyr, frame, acc_range, gyr_range) \
 	check_fifo_f(ms_acc, ms_gyr, frame, acc_range, gyr_range, __LINE__)
@@ -775,6 +788,212 @@ ZTEST_USER(bmi3xx, test_read_fifo)
 	bmi_emul_set_reg16(emul, BMI3_REG_INT_STATUS_INT1,
 			   BMI3_INT_STATUS_ORIENTATION | BMI3_INT_STATUS_FFULL);
 	zassert_ok(acc->drv->irq_handler(acc, &event));
+}
+
+/** Count read transfers by start register */
+struct read_count_data {
+	struct fifo_func_data fifo;
+	int int_status_reads;
+	int fill_lvl_reads;
+	int fifo_data_reads;
+};
+
+static int emul_count_func(const struct emul *emul, int reg, uint8_t *val,
+			   int byte, void *data)
+{
+	struct read_count_data *d = data;
+
+	if (byte == 0) {
+		if (reg == BMI3_REG_INT_STATUS_INT1)
+			d->int_status_reads++;
+		else if (reg == BMI3_REG_FIFO_FILL_LVL)
+			d->fill_lvl_reads++;
+		else if (reg == BMI3_REG_FIFO_DATA)
+			d->fifo_data_reads++;
+	}
+
+	return emul_fifo_func(emul, reg, val, byte, &d->fifo);
+}
+
+ZTEST_USER(bmi3xx, test_irq_burst_reads_first_frame)
+{
+	struct i2c_common_emul_data *common_data =
+		emul_bmi_get_i2c_common_data(emul);
+	struct read_count_data count = { 0 };
+	uint32_t event = CONFIG_ACCELGYRO_BMI3XX_INT_EVENT;
+	struct bmi_emul_frame f = { 0 };
+
+	zassert_ok(acc->drv->init(acc));
+	acc->oversampling_ratio = 1;
+	zassert_ok(acc->drv->set_data_rate(acc, 50000, 0));
+
+	f.type = BMI_EMUL_FRAME_ACC;
+	f.acc_x = BMI_EMUL_1G / 10;
+	f.next = NULL;
+	bmi_emul_append_frame(emul, &f);
+
+	count.fifo.interrupts = BMI3_INT_STATUS_FWM;
+	i2c_common_emul_set_read_func(common_data, emul_count_func, &count);
+	zassert_ok(acc->drv->irq_handler(acc, &event));
+	i2c_common_emul_set_read_func(common_data, NULL, NULL);
+
+	/*
+	 * The frame comes with the status burst, then one status re-check
+	 * reads 0.
+	 */
+	zassert_equal(count.int_status_reads, 2);
+	zassert_equal(count.fifo_data_reads, 0);
+	/* The fill level comes from the status burst. */
+	zassert_equal(count.fill_lvl_reads, 0);
+}
+
+/** Report a FIFO watermark interrupt on the first n status reads */
+struct pending_status_data {
+	struct read_count_data count;
+	int pending_reads;
+};
+
+static int emul_pending_status_func(const struct emul *emul, int reg,
+				    uint8_t *val, int byte, void *data)
+{
+	struct pending_status_data *d = data;
+
+	if (reg == BMI3_REG_INT_STATUS_INT1 && byte == 0 &&
+	    d->pending_reads > 0) {
+		d->count.fifo.interrupts = BMI3_INT_STATUS_FWM;
+		d->pending_reads--;
+	}
+
+	return emul_count_func(emul, reg, val, byte, &d->count);
+}
+
+ZTEST_USER(bmi3xx, test_irq_recheck_still_pending)
+{
+	struct i2c_common_emul_data *common_data =
+		emul_bmi_get_i2c_common_data(emul);
+	struct pending_status_data pending = { .pending_reads = 2 };
+	uint32_t event = CONFIG_ACCELGYRO_BMI3XX_INT_EVENT;
+	struct bmi_emul_frame f = { 0 };
+
+	zassert_ok(acc->drv->init(acc));
+	acc->oversampling_ratio = 1;
+	zassert_ok(acc->drv->set_data_rate(acc, 50000, 0));
+
+	f.type = BMI_EMUL_FRAME_ACC;
+	f.acc_x = BMI_EMUL_1G / 10;
+	f.next = NULL;
+	bmi_emul_append_frame(emul, &f);
+
+	i2c_common_emul_set_read_func(common_data, emul_pending_status_func,
+				      &pending);
+	zassert_ok(acc->drv->irq_handler(acc, &event));
+	i2c_common_emul_set_read_func(common_data, NULL, NULL);
+
+	/*
+	 * Each frame comes with a status burst, then a status re-check reads
+	 * 0.
+	 */
+	zassert_equal(pending.count.int_status_reads, 3);
+	zassert_equal(pending.count.fifo_data_reads, 0);
+	/* Every fill level comes from a status burst. */
+	zassert_equal(pending.count.fill_lvl_reads, 0);
+}
+
+/** Inject a late frame when the 2nd INT_STATUS_INT1 read starts */
+struct recheck_fifo_data {
+	struct read_count_data count;
+	struct bmi_emul_frame *late_frame;
+};
+
+static int emul_recheck_fifo_func(const struct emul *emul, int reg,
+				  uint8_t *val, int byte, void *data)
+{
+	struct recheck_fifo_data *d = data;
+
+	if (reg == BMI3_REG_INT_STATUS_INT1 && byte == 0 &&
+	    d->count.int_status_reads == 1 && d->late_frame != NULL) {
+		bmi_emul_append_frame(emul, d->late_frame);
+		d->late_frame = NULL;
+	}
+
+	return emul_count_func(emul, reg, val, byte, &d->count);
+}
+
+ZTEST_USER(bmi3xx, test_irq_recheck_parses_late_fifo_frame)
+{
+	struct i2c_common_emul_data *common_data =
+		emul_bmi_get_i2c_common_data(emul);
+	struct bmi_emul_frame f[2] = { 0 };
+	struct recheck_fifo_data data = {
+		.count = { .fifo = { .interrupts = BMI3_INT_STATUS_FWM } },
+		.late_frame = &f[1],
+	};
+	uint32_t event = CONFIG_ACCELGYRO_BMI3XX_INT_EVENT;
+
+	zassert_ok(acc->drv->init(acc));
+	zassert_ok(gyr->drv->init(gyr));
+	zassert_ok(acc->drv->set_data_rate(acc, 50000, 0));
+	zassert_ok(gyr->drv->set_data_rate(gyr, 50000, 0));
+	zassert_ok(acc->drv->set_range(acc, 2, 0));
+	zassert_ok(gyr->drv->set_range(gyr, 125, 0));
+
+	f[0].type = BMI_EMUL_FRAME_ACC | BMI_EMUL_FRAME_GYR;
+	f[0].acc_x = BMI_EMUL_1G / 10;
+	f[0].acc_y = BMI_EMUL_1G / 20;
+	f[0].acc_z = -(int)BMI_EMUL_1G / 30;
+	f[0].gyr_x = -(int)BMI_EMUL_125_DEG_S / 100;
+	f[0].gyr_y = BMI_EMUL_125_DEG_S / 200;
+	f[0].gyr_z = BMI_EMUL_125_DEG_S / 300;
+	f[0].next = NULL;
+
+	f[1].type = BMI_EMUL_FRAME_ACC | BMI_EMUL_FRAME_GYR;
+	f[1].acc_x = -(int)BMI_EMUL_1G / 40;
+	f[1].acc_y = BMI_EMUL_1G / 50;
+	f[1].acc_z = BMI_EMUL_1G / 60;
+	f[1].gyr_x = -(int)BMI_EMUL_125_DEG_S / 400;
+	f[1].gyr_y = BMI_EMUL_125_DEG_S / 500;
+	f[1].gyr_z = BMI_EMUL_125_DEG_S / 600;
+	f[1].next = NULL;
+
+	bmi_emul_append_frame(emul, &f[0]);
+
+	i2c_common_emul_set_read_func(common_data, emul_recheck_fifo_func,
+				      &data);
+	zassert_ok(acc->drv->irq_handler(acc, &event));
+	i2c_common_emul_set_read_func(common_data, NULL, NULL);
+
+	zassert_is_null(data.late_frame);
+	zassert_equal(data.count.int_status_reads, 3);
+	zassert_equal(data.count.fill_lvl_reads, 0);
+	zassert_equal(data.count.fifo_data_reads, 0);
+
+	f[0].next = &f[1];
+	check_committed_fifo(acc, gyr, &f[0], 2, 125);
+}
+
+ZTEST_USER(bmi3xx, test_irq_initial_burst_parses_fifo_without_fwm)
+{
+	struct bmi_emul_frame f = { 0 };
+
+	zassert_ok(acc->drv->init(acc));
+	zassert_ok(gyr->drv->init(gyr));
+	zassert_ok(acc->drv->set_data_rate(acc, 50000, 0));
+	zassert_ok(gyr->drv->set_data_rate(gyr, 50000, 0));
+	zassert_ok(acc->drv->set_range(acc, 2, 0));
+	zassert_ok(gyr->drv->set_range(gyr, 125, 0));
+
+	f.type = BMI_EMUL_FRAME_ACC | BMI_EMUL_FRAME_GYR;
+	f.acc_x = BMI_EMUL_1G / 10;
+	f.acc_y = BMI_EMUL_1G / 20;
+	f.acc_z = -(int)BMI_EMUL_1G / 30;
+	f.gyr_x = -(int)BMI_EMUL_125_DEG_S / 100;
+	f.gyr_y = BMI_EMUL_125_DEG_S / 200;
+	f.gyr_z = BMI_EMUL_125_DEG_S / 300;
+	f.next = NULL;
+	bmi_emul_append_frame(emul, &f);
+
+	bmi_emul_set_reg16(emul, BMI3_REG_INT_STATUS_INT1, 0);
+	check_fifo(acc, gyr, &f, 2, 125);
 }
 
 ZTEST_USER(bmi3xx, test_perform_calib)

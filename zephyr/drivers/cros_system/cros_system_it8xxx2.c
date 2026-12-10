@@ -125,7 +125,7 @@ int cros_system_soc_reset(void)
 	uint32_t chip_reset_flags = chip_read_reset_flags();
 
 	/* Disable interrupts to avoid task swaps during reboot. */
-	interrupt_disable_all();
+	irq_lock();
 
 	if (chip_reset_flags & (EC_RESET_FLAG_HARD | EC_RESET_FLAG_HIBERNATE))
 		gctrl_base->GCTRL_ETWDUARTCR |= IT8XXX2_GCTRL_ETWD_HW_RST_EN;
@@ -220,9 +220,7 @@ static int system_it8xxx2_hibernate_by_deep_doze(uint32_t seconds,
 	__asm__ volatile("wfi");
 
 	/* Reset EC when wake up from sleep mode (system hibernate) */
-	system_reset(SYSTEM_RESET_HIBERNATE);
-
-	return 0;
+	return cros_system_soc_reset();
 }
 
 #ifdef CONFIG_PLATFORM_EC_HIBERNATE_ELPM
@@ -334,7 +332,7 @@ int cros_system_hibernate(uint32_t seconds, uint32_t microseconds)
 	struct wdt_it8xxx2_regs *const wdt_base = WDT_IT8XXX2_REG_BASE;
 
 	/* Disable all interrupts. */
-	interrupt_disable_all();
+	irq_lock();
 
 	/* Save and disable interrupts */
 	ite_intc_save_and_disable_interrupts();
@@ -348,11 +346,6 @@ int cros_system_hibernate(uint32_t seconds, uint32_t microseconds)
 	 * being turn off entirely.
 	 */
 	if (board_hibernate_late) {
-		/*
-		 * Set reset flag in case board_hibernate_late() doesn't
-		 * return.
-		 */
-		chip_save_reset_flags(EC_RESET_FLAG_HIBERNATE);
 		board_hibernate_late();
 	}
 

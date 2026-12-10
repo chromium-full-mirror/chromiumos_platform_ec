@@ -144,34 +144,39 @@ void enable_lid_detect(bool enable)
 	}
 }
 
-static int command_lidopen(int argc, const char **argv)
+static int command_lidopen(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	lid_switch_open();
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(lidopen, command_lidopen, NULL, "Simulate lid open");
+SHELL_CMD_REGISTER(lidopen, NULL, "Simulate lid open", command_lidopen);
 
-static int command_lidclose(int argc, const char **argv)
+static int command_lidclose(const struct shell *sh, size_t argc,
+			    const char **argv)
 {
 	lid_switch_close();
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(lidclose, command_lidclose, NULL, "Simulate lid close");
+SHELL_CMD_REGISTER(lidclose, NULL, "Simulate lid close", command_lidclose);
 
-static int command_lidstate(int argc, const char **argv)
+static int command_lidstate(const struct shell *sh, size_t argc,
+			    const char **argv)
 {
-	ccprintf("lid state: %s\n", debounced_lid_open ? "open" : "closed");
+	shell_print(sh, "lid state: %s",
+		    debounced_lid_open ? "open" : "closed");
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(lidstate, command_lidstate, NULL, "Get state of lid");
+SHELL_CMD_REGISTER(lidstate, NULL, "Get state of lid", command_lidstate);
 
 /**
  * Host command to enable/disable lid opened.
  */
-static enum ec_status hc_force_lid_open(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+hc_force_lid_open(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_force_lid_open *p = args->params;
+	const struct ec_params_force_lid_open *p = args->input_buf;
 	int old_state = forced_lid_open;
 
 	/* Override lid open if necessary */
@@ -181,9 +186,10 @@ static enum ec_status hc_force_lid_open(struct host_cmd_handler_args *args)
 	if (forced_lid_open != old_state)
 		hook_call_deferred(&lid_change_deferred_data, 0);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FORCE_LID_OPEN, hc_force_lid_open, EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_FORCE_LID_OPEN, hc_force_lid_open,
+			     EC_VER_MASK(0), struct ec_params_force_lid_open);
 
 #if defined(HAS_TASK_KEYSCAN) || defined(CONFIG_CROS_EC_KEYBOARD_INPUT)
 

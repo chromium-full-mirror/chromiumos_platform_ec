@@ -105,21 +105,24 @@ static void max695x_shutdown(void)
 DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, max695x_shutdown, HOOK_PRIO_DEFAULT);
 
 #ifdef CONFIG_CMD_SEVEN_SEG_DISPLAY
-static int console_command_max695x_write(int argc, const char **argv)
+static int console_command_max695x_write(const struct shell *sh, size_t argc,
+					 const char **argv)
 {
 	char *e;
 	int val;
 
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	/* Get value to be written to the seven segment display*/
 	val = strtoi(argv[1], &e, 0);
 	if (*e || val < 0 || val > UINT16_MAX)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
-	return display_7seg_write(SEVEN_SEG_CONSOLE_DISPLAY, val);
+	return ec_error_to_errno(
+		display_7seg_write(SEVEN_SEG_CONSOLE_DISPLAY, val));
 }
-DECLARE_CONSOLE_COMMAND(seg, console_command_max695x_write, "<val>",
-			"Write to 7 segment display in hex");
+SHELL_CMD_REGISTER(seg, NULL,
+		   SHELL_HELP("Write to 7 segment display in hex", "<val>"),
+		   console_command_max695x_write);
 #endif

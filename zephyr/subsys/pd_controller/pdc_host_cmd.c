@@ -91,6 +91,16 @@ hc_remote_pd_chip_info(struct ec_host_cmd_handler_args *args)
 
 		strncpy(resp.fw_name_str, pdc_info.project_name,
 			sizeof(resp.fw_name_str));
+
+		/* Save the fourth FW version byte in the most significant byte.
+		 * For TI PDCs, this indicates production, release candidate, or
+		 * test FW. For RTK PDCs this is unused and always zero. Host
+		 * command callers only expecting three-byte version numbers may
+		 * truncate this value to 32 bits. */
+		resp.fw_version_string[7] =
+			PDC_FWVER_GET_SERIES(pdc_info.fw_version);
+		resp.fw_update_flags |=
+			USB_PD_CHIP_INFO_FWUP_FLAG_HAS_FW_SERIES_BYTE;
 	}
 	if (args->version >= 3) {
 		args->output_buf_size =

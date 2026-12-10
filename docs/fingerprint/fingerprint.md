@@ -25,26 +25,38 @@ The main source code for fingerprint sensor functionality lives in the
 
 ## Hardware {#hardware}
 
-The following "boards" (specified by the `BOARD` environment variable when
-building the EC code) are for fingerprint:
+The following "boards" (specified by the `BOARD` environment variable in legacy
+EC or as the `zmake` project name in Zephyr) are for fingerprint:
 
-MCU                      | Sensor      | Firmware (EC "board")                          | Dev Board                                  | Nucleo Board
------------------------- | ----------- | ---------------------------------------------- | ------------------------------------------ | ------------
-[STM32H743] \(Cortex-M7) | [FPC 1145]  | `dartmonkey`<br>(aka `nocturne_fp`, `nami_fp`) | [Icetower v3] <br>(Previously Dragontalon) | [Nucleo H743ZI2]
-[STM32F412] \(Cortex-M4) | [FPC 1025]  | `bloonchipper`<br>(aka `hatch_fp`)             | [Dragonclaw v4]                            | [Nucleo F412ZG]
-[NPCX99FP] \(Cortex-M4)  | [FPC 1025]  | `helipilot`                                    | [Quincy v3]                                | N/A
-[NPCX99FP] \(Cortex-M4)  | [Elan 80SG] | `buccaneer`                                    | [Quincy v3]                                | N/A
+MCU                      | Sensor             | Host Bus        | Firmware (EC "board")                          | Dev Board                                  | Nucleo Board
+------------------------ | ------------------ | --------------- | ---------------------------------------------- | ------------------------------------------ | ------------
+[STM32H743] \(Cortex-M7) | [FPC 1145]         | SPI             | `dartmonkey`<br>(aka `nocturne_fp`, `nami_fp`) | [Icetower v3] <br>(Previously Dragontalon) | [Nucleo H743ZI2]
+[STM32F412] \(Cortex-M4) | [FPC 1025]         | SPI, UART       | `bloonchipper`<br>(aka `hatch_fp`)             | [Dragonclaw v4]                            | [Nucleo F412ZG]
+[NPCX99FP] \(Cortex-M4)  | [FPC 1025]         | SPI (SHI), UART | `helipilot`                                    | [Quincy v3]                                | N/A
+[NPCX99FP] \(Cortex-M4)  | [Elan 80SG]        | SPI (SHI), UART | `buccaneer`                                    | [Quincy v3]                                | N/A
+EM32F967 (Cortex-M4)     | [Elan I80SA]       | USB             | `niedzica`                                     | N/A                                        | N/A
+EM32F967 (Cortex-M4)     | [Elan HV515RC]     | USB             | `nysa`                                         | N/A                                        | N/A
+ET171 (Andes RISC-V)     | [Egis 630]         | USB             | `sanok`                                        | N/A                                        | N/A
+ET171 (Andes RISC-V)     | [Egis 660]         | USB             | `srebrna`, `stobnica`, `smolec`                | N/A                                        | N/A
+FT9001 (Cortex-M4)       | [FocalTech FT9849] | USB             | `chobienia`                                    | N/A                                        | N/A
+FT9001 (Cortex-M4)       | [FocalTech FT9869] | USB             | `chudow`                                       | N/A                                        | N/A
 
 RAM and Flash details for each board are in the [Fingerprint MCU RAM and Flash]
 document.
 
 ### Sensor Template Sizes
 
-Sensor      | Fingerprint Template Size
------------ | ---------------------------------
-[FPC 1145]  | [~48 KB][FPC 1145 Template Size]
-[FPC 1025]  | [~5 KB][FPC 1025 Template Size]
-[Elan 80SG] | [~19 KB][Elan 80SG Template Size]
+Sensor             | Fingerprint Template Size
+------------------ | ----------------------------------------
+[FPC 1145]         | [~46 KiB][FPC 1145 Template Size]
+[FPC 1025]         | [~5 KiB][FPC 1025 Template Size]
+[Elan 80SG]        | [~19 KiB][Elan 80SG Template Size]
+[Elan I80SA]       | [~34 KiB][Elan I80SA Template Size]
+[Elan HV515RC]     | [~34 KiB][Elan HV515RC Template Size]
+[Egis 630]         | [20 KiB][Egis 630 Template Size]
+[Egis 660]         | [~18 KiB][Egis 660 Template Size]
+[FocalTech FT9849] | [84 KiB][FocalTech FT98XX Template Size]
+[FocalTech FT9869] | [84 KiB][FocalTech FT98XX Template Size]
 
 ### Determining Hardware {#chromeos-config-fingerprint}
 
@@ -227,12 +239,14 @@ require already-functioning RO firmware running on the FPMCU. It’s meant to be
 used in production to update the RW firmware. `fp_updater.sh` was used prior to
 M77; `bio_fw_updater` replaces it.
 
-It's also possible to use the updater to update the RO firmware if you disable
-*both* HW and SW write protect, which we use for updating development devices
-that do not have write protect enabled (dogfood devices, EVT, etc.)
+It's also possible to use the updater to update the RO firmware when RO is not
+write-protected (`RO_NOW` is clear; see [Firmware Write Protection] for how
+hardware and software write protection interact), which we use for updating
+development devices that do not have write protect enabled (dogfood devices,
+EVT, etc.).
 
-In production, only the RW portion of the firmware can be updated (unless the
-user disables [hardware write protection]).
+In production, only the RW portion of the firmware can be updated unless write
+protection is disabled so that `RO_NOW` is clear.
 
 ## Factory / RMA / Development Updates {#factory-rma-dev-updates}
 
@@ -359,9 +373,12 @@ Signature verification succeeded.
 
 ### Showing Key ID (fingerprint) for running FW
 
-[Asked on chromeos-chatty-firmware][chatty-firmware-q] about adding an EC
-command to show the Key ID (fingerprint) from the RO version. This would make it
-a lot easier during both development and testing.
+Use `ectool` on the DUT to query `EC_CMD_RWSIG_INFO` from the running FPMCU:
+
+```bash
+(dut) $ ectool --name=cros_fp rwsig info
+(dut) $ ectool --name=cros_fp rwsig dump key_id
+```
 
 ## Power
 
@@ -615,14 +632,14 @@ that are connected via UART use [`cros_ec_uart.c`].
 [`hatch_fp`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/hatch_fp/
 [`bloonchipper`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/bloonchipper/
 [`dartmonkey`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/board/dartmonkey/
-[hardware write protection]: ../write_protection.md
+[hardware write protection]: ../write_protection.md#hw_wp
+[Firmware Write Protection]: ../write_protection.md
 [`flash_fp_mcu`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/HEAD/util/flash_fp_mcu
 [`stm32mon`]: https://chromium.googlesource.com/chromiumos/platform/ec/+/e1f3f89e7ea7945adddd0c2e6838f5e59856cff2/util/stm32mon.c#14
 [`futility`]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/HEAD/futility/
 [`sign_official_build.sh`]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/HEAD/scripts/image_signing/sign_official_build.sh
 [vboot_key_id]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/e7db36856ce418552637d1981c173d22dfe5bf39/firmware/2lib/include/2id.h#5
 [vb2_public_key]: https://chromium.googlesource.com/chromiumos/platform/vboot_reference/+/e7db36856ce418552637d1981c173d22dfe5bf39/firmware/2lib/include/2rsa.h#14
-[chatty-firmware-q]: https://groups.google.com/a/google.com/d/msg/chromeos-chatty-firmware/ZSg423wsFPg/26UbdGwjFQAJ
 [`fp_updater.sh`]: http://go/cros-fp-updater-nocturne-source
 [`bio_fw_updater`]: https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/biod/tools
 [`flashrom`]: https://chromium.googlesource.com/chromiumos/third_party/flashrom/
@@ -660,7 +677,18 @@ that are connected via UART use [`cros_ec_uart.c`].
 [FPC 1145 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/127521b109be8aac352e80e319e46ed123360408/driver/fingerprint/fpc/libfp/fpc1145_private.h#46
 [FPC 1025 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/127521b109be8aac352e80e319e46ed123360408/driver/fingerprint/fpc/bep/fpc1025_private.h#44
 [Elan 80SG Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/5b62e59cc5a1f50a2ae04d9f6eba49502dccfbf8/zephyr/subsys/fingerprint/alg/Kconfig#68
+[Elan I80SA Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#92
+[Elan HV515RC Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#93
+[Egis 630 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#89
+[Egis 660 Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#90
+[FocalTech FT98XX Template Size]: https://chromium.googlesource.com/chromiumos/platform/ec/+/a5081a12b8dfacb3a7e170185c2767d8451bb6d2/zephyr/subsys/fingerprint/alg/Kconfig#95
 [Elan 80SG]: ../../zephyr/drivers/fingerprint/fingerprint_elan80sg_config.h
+[Elan I80SA]: ../../zephyr/drivers/fingerprint/fingerprint_elani80sa_config.h
+[Elan HV515RC]: ../../zephyr/drivers/fingerprint/fingerprint_elanhv515rc_config.h
+[Egis 630]: ../../zephyr/program/fpmcu/et171/sanok.dts
+[Egis 660]: ../../zephyr/program/fpmcu/et171/srebrna.dts
+[FocalTech FT9849]: ../../zephyr/program/fpmcu/ft9001/chobienia.dts
+[FocalTech FT9869]: ../../zephyr/program/fpmcu/ft9001/chudow.dts
 [Dragonclaw v4]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board
 [Icetower v3]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board
 [Quincy v3]: ./fingerprint-dev-for-partners.md#fpmcu-dev-board

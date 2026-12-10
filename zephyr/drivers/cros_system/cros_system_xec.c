@@ -4,6 +4,7 @@
  */
 
 #include "bbram.h"
+#include "cpu.h"
 #include "gpio/gpio_int.h"
 #include "system.h"
 #include "system_chip.h"
@@ -206,7 +207,7 @@ int cros_system_soc_reset(void)
 	struct pcr_regs *const pcr = HAL_PCR_INST();
 
 	/* Disable interrupts to avoid task swaps during reboot */
-	interrupt_disable_all();
+	irq_lock();
 	/* Stop the watchdog */
 	system_xec_watchdog_stop();
 
@@ -575,7 +576,7 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 	 * Set PRIMASK = 1 so on wake the CPU will not vector to any ISR.
 	 * Set BASEPRI = 0 to allow any priority to wake.
 	 */
-	__set_BASEPRI(0);
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 	/* triggers sleep hardware */
 	__WFI();
 	__NOP();
@@ -593,7 +594,7 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 int cros_system_hibernate(uint32_t seconds, uint32_t microseconds)
 {
 	/* Disable interrupt first */
-	interrupt_disable_all();
+	irq_lock();
 	/* Stop the watchdog */
 	system_xec_watchdog_stop();
 

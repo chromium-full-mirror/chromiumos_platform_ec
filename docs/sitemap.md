@@ -41,6 +41,14 @@
 
 *   [LLVM Toolchain](./llvm_toolchain.md)
 
+## Power Management
+
+*   [Charging Policies](./charging_policies.md)
+    *   [Charge Port Overrides and Dual-Role Swaps](./charge_port_overrides.md)
+    *   [Input Current Limits, Ramping, and Host Reporting](./charge_current_limits.md)
+*   [AP Power-On Prevention Policies](./power_on_policies.md)
+*   [Low Battery Startup](./low_battery_startup.md)
+
 ## Testing
 
 *   [Unit Tests](./unit_tests.md)
@@ -67,6 +75,7 @@
 
 ## Zephyr
 
+*   [Zephyr Project Best Practices](./zephyr/zephyr_project_best_practices.md)
 *   [Zephyr New Board Checklist](./zephyr/zephyr_new_board_checklist.md)
 *   [Building Zephyr OS](./zephyr/zephyr_build.md)
 *   [Initialization Order](./zephyr/zephyr_init.md)
@@ -77,7 +86,6 @@
 
 ## Miscellaneous
 
-*   [Low Battery Startup](./low_battery_startup.md)
 *   [I2C tracing via console commands](./i2c-debugging.md)
 *   [Application Processor to EC communication](./ap-ec-comm.md)
 *   [Reducing EC Image Size](./reducing_ec_image_size.md)

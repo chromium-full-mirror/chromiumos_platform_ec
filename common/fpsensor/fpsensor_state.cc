@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "atomic.h"
 #include "common.h"
 #include "compile_time_macros.h"
 #include "ec_commands.h"
@@ -11,15 +10,19 @@
 #include "fpsensor/fpsensor_auth_commands.h"
 #include "fpsensor/fpsensor_console.h"
 #include "fpsensor/fpsensor_crypto.h"
-#include "fpsensor/fpsensor_frame_size.h"
+#include "fpsensor/fpsensor_image_frame_params.h"
 #include "fpsensor/fpsensor_state.h"
 #include "fpsensor_driver.h"
 #include "fpsensor_matcher.h"
 #include "host_command.h"
+#include "mkbp_event.h"
 #include "openssl/mem.h"
 #include "system.h"
 #include "task.h"
 #include "util.h"
+
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/ringq.h>
 
 #ifdef CONFIG_ZEPHYR
 #include <zephyr/shell/shell.h>
@@ -54,10 +57,9 @@ struct fpsensor_context global_context = {
 	.template_newly_enrolled = FP_NO_SUCH_TEMPLATE,
 	.templ_valid = 0,
 	.templ_dirty = 0,
-	.fp_events = 0,
 	.sensor_mode = 0,
 	.current_capture_type = FP_CAPTURE_TYPE_INVALID,
-	.fp_frame_size_cache = {},
+	.fp_image_frame_params_cache = {},
 	.tpm_seed = { 0 },
 	.user_id = { 0 },
 	.positive_match_secret_state = {
@@ -68,6 +70,11 @@ struct fpsensor_context global_context = {
 		}},
 	.fp_positive_match_salt = {{0}},
         .template_encrypted_id = FP_NO_SUCH_TEMPLATE,
+	.fp_events_buf = {},
+	.fp_events_ringq = SYS_RINGQ_INIT(
+		global_context.fp_events_buf, sizeof(fp_event_t),
+		CONFIG_PLATFORM_EC_FP_EVENT_QUEUE_SIZE),
+	.fp_events_lock = {},
 };
 
 int fp_tpm_seed_is_set(void)
@@ -87,6 +94,9 @@ __test_only void fp_task_simulate(void)
 
 void fp_clear_finger_context(uint16_t idx)
 {
+	if (idx >= FP_MAX_FINGER_COUNT) {
+		return;
+	}
 	OPENSSL_cleanse(fp_template[idx], sizeof(fp_template[0]));
 	OPENSSL_cleanse(global_context.fp_positive_match_salt[idx],
 			sizeof(global_context.fp_positive_match_salt[0]));
@@ -106,6 +116,7 @@ void fp_reset_context()
 			sizeof(global_context.user_id));
 	fp_disable_positive_match_secret(
 		&global_context.positive_match_secret_state);
+	fp_clear_events();
 	for (uint16_t idx = 0; idx < FP_MAX_FINGER_COUNT; idx++)
 		fp_clear_finger_context(idx);
 }
@@ -132,52 +143,108 @@ void fp_reset_and_clear_context(void)
 		CPRINTS("Failed to init sensor");
 }
 
+enum ec_error_list fp_push_event(fp_event_t event)
+{
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_put(&global_context.fp_events_ringq, &event);
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
+		CPRINTS("FP event queue full, dropping event 0x%x", event);
+		return EC_ERROR_OVERFLOW;
+	}
+
+	return EC_SUCCESS;
+}
+
+static std::optional<fp_event_t> fp_pop_event_internal(bool *has_more)
+{
+	fp_event_t event = 0;
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+	int ret = sys_ringq_get(&global_context.fp_events_ringq, &event);
+
+	if (has_more != nullptr) {
+		*has_more = !sys_ringq_empty(&global_context.fp_events_ringq);
+	}
+	k_spin_unlock(&global_context.fp_events_lock, key);
+
+	if (ret != 0) {
+		return std::nullopt;
+	}
+	return event;
+}
+
+std::optional<fp_event_t> fp_pop_event(void)
+{
+	return fp_pop_event_internal(nullptr);
+}
+
+void fp_clear_events(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&global_context.fp_events_lock);
+
+	sys_ringq_reset(&global_context.fp_events_ringq);
+	k_spin_unlock(&global_context.fp_events_lock, key);
+}
+
 int fp_get_next_event(uint8_t *out)
 {
-	uint32_t event_out = atomic_clear(&global_context.fp_events);
+	bool has_more = false;
+	std::optional<fp_event_t> event_out = fp_pop_event_internal(&has_more);
 
-	memcpy(out, &event_out, sizeof(event_out));
+	if (!event_out.has_value()) {
+		return -EC_ERROR_UNAVAILABLE;
+	}
 
-	return sizeof(event_out);
+	memcpy(out, &*event_out, sizeof(*event_out));
+
+	if (has_more) {
+		mkbp_send_event(EC_MKBP_EVENT_FINGERPRINT);
+	}
+
+	return sizeof(*event_out);
 }
 DECLARE_EVENT_SOURCE(EC_MKBP_EVENT_FINGERPRINT, fp_get_next_event);
 
-static enum ec_status fp_command_tpm_seed(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_tpm_seed(struct ec_host_cmd_handler_args *args)
 {
 	const auto *params =
-		static_cast<const ec_params_fp_seed *>(args->params);
+		static_cast<const ec_params_fp_seed *>(args->input_buf);
 
 	if (params->struct_version != FP_TEMPLATE_FORMAT_VERSION) {
 		CPRINTS("Invalid seed format %d", params->struct_version);
-		return EC_RES_INVALID_PARAM;
+		return EC_HOST_CMD_INVALID_PARAM;
 	}
 
 	if (global_context.fp_encryption_status & FP_ENC_STATUS_SEED_SET) {
 		CPRINTS("Seed has already been set.");
-		return EC_RES_ACCESS_DENIED;
+		return EC_HOST_CMD_ACCESS_DENIED;
 	}
 	memcpy(global_context.tpm_seed.data(), params->seed,
 	       sizeof(global_context.tpm_seed));
 	global_context.fp_encryption_status |= FP_ENC_STATUS_SEED_SET;
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_SEED, fp_command_tpm_seed, EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_FP_SEED, fp_command_tpm_seed,
+			     EC_VER_MASK(0), struct ec_params_fp_seed);
 
-static enum ec_status
-fp_command_encryption_status(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_encryption_status(struct ec_host_cmd_handler_args *args)
 {
-	auto *r =
-		static_cast<ec_response_fp_encryption_status *>(args->response);
+	auto *r = static_cast<ec_response_fp_encryption_status *>(
+		args->output_buf);
 
 	r->valid_flags = FP_ENC_STATUS_SEED_SET;
 	r->status = global_context.fp_encryption_status;
-	args->response_size = sizeof(*r);
+	args->output_buf_size = sizeof(*r);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_ENC_STATUS, fp_command_encryption_status,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_RESP_ONLY(EC_CMD_FP_ENC_STATUS,
+			      fp_command_encryption_status, EC_VER_MASK(0),
+			      struct ec_response_fp_encryption_status);
 
 static int validate_fp_mode(const uint32_t mode)
 {
@@ -331,17 +398,20 @@ enum ec_status fp_set_sensor_mode(
 	return EC_RES_SUCCESS;
 }
 
-static enum ec_status fp_command_mode(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_mode(struct ec_host_cmd_handler_args *args)
 {
-	const auto *p = static_cast<const ec_params_fp_mode *>(args->params);
-	const auto *p_1 =
-		static_cast<const ec_params_fp_mode_v1 *>(args->params);
-	auto *r = static_cast<ec_response_fp_mode *>(args->response);
+	const auto *p = static_cast<const ec_params_fp_mode *>(args->input_buf);
+	auto *r = static_cast<ec_response_fp_mode *>(args->output_buf);
 	std::optional<std::span<const uint8_t, FP_MAC_LENGTH> > mac =
 		std::nullopt;
 	uint32_t mode_out;
 
 	if (args->version == 1) {
+		const auto *p_1 = static_cast<const ec_params_fp_mode_v1 *>(
+			args->input_buf);
+		if (args->input_buf_size < sizeof(*p_1))
+			return EC_HOST_CMD_REQUEST_TRUNCATED;
 		mac = std::span{ p_1->mac };
 	}
 
@@ -350,23 +420,27 @@ static enum ec_status fp_command_mode(struct host_cmd_handler_args *args)
 	r->mode = mode_out;
 
 	if (ret == EC_RES_SUCCESS)
-		args->response_size = sizeof(*r);
+		args->output_buf_size = sizeof(*r);
 
-	return ret;
+	return static_cast<enum ec_host_cmd_status>(ret);
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_MODE, fp_command_mode,
-		     EC_VER_MASK(0) | EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER(EC_CMD_FP_MODE, fp_command_mode,
+		    EC_VER_MASK(0) | EC_VER_MASK(1),
+		    SMALLEST_TYPE(struct ec_params_fp_mode,
+				  struct ec_params_fp_mode_v1),
+		    struct ec_response_fp_mode);
 
-static enum ec_status fp_command_context(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_context(struct ec_host_cmd_handler_args *args)
 {
 	const auto *p =
-		static_cast<const ec_params_fp_context_v1 *>(args->params);
+		static_cast<const ec_params_fp_context_v1 *>(args->input_buf);
 	uint32_t mode_output;
 
 	switch (p->action) {
 	case FP_CONTEXT_ASYNC:
 		if (global_context.sensor_mode & FP_MODE_RESET_SENSOR)
-			return EC_RES_BUSY;
+			return EC_HOST_CMD_BUSY;
 
 		/**
 		 * Trigger a call to fp_reset_and_clear_context() by
@@ -374,12 +448,32 @@ static enum ec_status fp_command_context(struct host_cmd_handler_args *args)
 		 * fp_sensor_open(), this must be asynchronous because
 		 * fp_sensor_open() can take ~175 ms. See http://b/137288498.
 		 */
-		return fp_set_sensor_mode(FP_MODE_RESET_SENSOR, &mode_output,
-					  std::nullopt);
+		return static_cast<enum ec_host_cmd_status>(fp_set_sensor_mode(
+			FP_MODE_RESET_SENSOR, &mode_output, std::nullopt));
 
 	case FP_CONTEXT_GET_RESULT:
 		if (global_context.sensor_mode & FP_MODE_RESET_SENSOR)
-			return EC_RES_BUSY;
+			return EC_HOST_CMD_BUSY;
+
+		static_assert(sizeof(global_context.user_id) ==
+			      sizeof(p->userid));
+
+		/* Allow idempotent retries if user ID matches. */
+		if (safe_memcmp(global_context.user_id.data(), p->userid,
+				global_context.user_id.size()) == 0) {
+			return EC_HOST_CMD_SUCCESS;
+		}
+
+		/*
+		 * Once a user ID has been set, mutating the session context
+		 * identifier out-of-band is prohibited. This enforces the
+		 * security invariant that the active user ID remains strictly
+		 * bound to the currently loaded template set.
+		 */
+		if (global_context.fp_encryption_status &
+		    FP_CONTEXT_USER_ID_SET) {
+			return EC_HOST_CMD_ACCESS_DENIED;
+		}
 
 		memcpy(global_context.user_id.data(), p->userid,
 		       sizeof(global_context.user_id));
@@ -394,12 +488,13 @@ static enum ec_status fp_command_context(struct host_cmd_handler_args *args)
 			}
 		}
 
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 	}
 
-	return EC_RES_INVALID_PARAM;
+	return EC_HOST_CMD_INVALID_PARAM;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_CONTEXT, fp_command_context, EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_FP_CONTEXT, fp_command_context,
+			     EC_VER_MASK(1), struct ec_params_fp_context_v1);
 
 int fp_enable_positive_match_secret(uint16_t fgr,
 				    struct positive_match_secret_state *state)
@@ -466,36 +561,38 @@ enum ec_status fp_read_match_secret(
 	return EC_RES_SUCCESS;
 }
 
-static enum ec_status
-fp_command_read_match_secret(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_read_match_secret(struct ec_host_cmd_handler_args *args)
 {
 	const auto *params =
 		static_cast<const ec_params_fp_read_match_secret *>(
-			args->params);
-	auto *response =
-		static_cast<ec_response_fp_read_match_secret *>(args->response);
+			args->input_buf);
+	auto *response = static_cast<ec_response_fp_read_match_secret *>(
+		args->output_buf);
 	int8_t fgr = params->fgr;
 
 	ec_status ret =
 		fp_read_match_secret(fgr, response->positive_match_secret);
 
 	if (ret != EC_RES_SUCCESS) {
-		return ret;
+		return static_cast<enum ec_host_cmd_status>(ret);
 	}
 
-	args->response_size = sizeof(*response);
+	args->output_buf_size = sizeof(*response);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_READ_MATCH_SECRET, fp_command_read_match_secret,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER(EC_CMD_FP_READ_MATCH_SECRET, fp_command_read_match_secret,
+		    EC_VER_MASK(0), struct ec_params_fp_read_match_secret,
+		    struct ec_response_fp_read_match_secret);
 
-static enum ec_status fp_command_sign_match(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+fp_command_sign_match(struct ec_host_cmd_handler_args *args)
 {
 	const auto *params =
-		static_cast<const ec_params_fp_sign_match *>(args->params);
+		static_cast<const ec_params_fp_sign_match *>(args->input_buf);
 	auto *response =
-		static_cast<ec_response_fp_sign_match *>(args->response);
+		static_cast<ec_response_fp_sign_match *>(args->output_buf);
 
 	/*
 	 * The context for signing/verifying messages is Android user id
@@ -515,7 +612,7 @@ static enum ec_status fp_command_sign_match(struct host_cmd_handler_args *args)
 	std::span<uint8_t, FP_MAC_LENGTH> signature{ response->signature };
 
 	if (!fingerprint_auth_enabled()) {
-		return EC_RES_ACCESS_DENIED;
+		return EC_HOST_CMD_ACCESS_DENIED;
 	}
 
 	timestamp_t now = get_time();
@@ -528,22 +625,23 @@ static enum ec_status fp_command_sign_match(struct host_cmd_handler_args *args)
 	if (FP_NO_SUCH_TEMPLATE == state_copy.template_matched ||
 	    !state_copy.readable) {
 		CPRINTS("No match to be signed");
-		return EC_RES_ACCESS_DENIED;
+		return EC_HOST_CMD_ACCESS_DENIED;
 	}
 
 	if (timestamp_expired(state_copy.deadline, &now)) {
 		CPRINTS("Deadline has passed");
-		return EC_RES_TIMEOUT;
+		return EC_HOST_CMD_TIMEOUT;
 	}
 
 	if (sign_message(context, operation, challenge, signature)) {
 		CPRINTS("Failed to sign message");
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 	}
 
-	args->response_size = sizeof(*response);
+	args->output_buf_size = sizeof(*response);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
-DECLARE_HOST_COMMAND(EC_CMD_FP_SIGN_MATCH, fp_command_sign_match,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER(EC_CMD_FP_SIGN_MATCH, fp_command_sign_match, EC_VER_MASK(0),
+		    struct ec_params_fp_sign_match,
+		    struct ec_response_fp_sign_match);

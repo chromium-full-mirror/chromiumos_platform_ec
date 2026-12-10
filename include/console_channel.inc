@@ -27,9 +27,6 @@ CONSOLE_CHANNEL(CC_CHARGER, "charger")
 CONSOLE_CHANNEL(CC_CHIPSET, "chipset")
 #endif
 CONSOLE_CHANNEL(CC_CLOCK, "clock")
-#ifdef CONFIG_DMA_CROS
-CONSOLE_CHANNEL(CC_DMA, "dma")
-#endif
 #if defined(CONFIG_DEVICE_EVENT) || defined(CONFIG_HOSTCMD_EVENTS)
 CONSOLE_CHANNEL(CC_EVENTS, "events")
 #endif
@@ -59,9 +56,6 @@ CONSOLE_CHANNEL(CC_LIDANGLE, "lidangle")
 #endif
 #ifdef HAS_TASK_LOGOLED
 CONSOLE_CHANNEL(CC_LOGOLED, "logoled")
-#endif
-#ifdef HAS_TASK_LIGHTBAR
-CONSOLE_CHANNEL(CC_LIGHTBAR, "lightbar")
 #endif
 /*
    Use CC_LPC for any host communication channels to x86,

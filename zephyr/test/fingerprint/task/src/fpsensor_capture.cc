@@ -16,9 +16,10 @@
 #include <drivers/fingerprint_sim.h>
 #include <ec_commands.h>
 #include <ec_tasks.h>
-#include <fpsensor/fpsensor_frame_size.h>
+#include <fpsensor/fpsensor_image_frame_params.h>
 #include <fpsensor/fpsensor_state.h>
 #include <host_command.h>
+#include <task.h>
 
 FAKE_VALUE_FUNC(int, mkbp_send_event, uint8_t);
 
@@ -267,8 +268,14 @@ ZTEST_USER(fpsensor_capture, test_finger_capture_simple_image_scan_good)
 		      EC_MKBP_EVENT_FINGERPRINT);
 
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
-	zassert_true(fp_events & EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+	zassert_equal(mkbp_send_event_fake.call_count, 3);
+	zassert_equal(mkbp_send_event_fake.arg0_history[2],
+		      EC_MKBP_EVENT_FINGERPRINT);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_equal(fp_events, EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(mkbp_send_event_fake.call_count, 3);
 
 	/* Ping fpsensor task the second time. */
 	fingerprint_run_callback(fp_sim);
@@ -287,7 +294,7 @@ ZTEST_USER(fpsensor_capture, test_finger_capture_simple_image_scan_good)
 
 	/* Assert no secondary FINGER_DOWN event was dispatched. */
 	zassert_equal(
-		mkbp_send_event_fake.call_count, 2,
+		mkbp_send_event_fake.call_count, 3,
 		"No additional MKBP event should be sent after capture mode is deactivated");
 }
 
@@ -365,21 +372,26 @@ ZTEST_USER(fpsensor_capture,
 
 	/*
 	 * Confirm that both EC_MKBP_FP_FINGER_DOWN and FP_IMAGE_READY MKBP
-	 * events were sent.
+	 * events were sent as separate events in order.
 	 */
 	fp_get_next_event((uint8_t *)&fp_events);
-	zassert_true(fp_events & EC_MKBP_FP_FINGER_DOWN);
-	zassert_true(fp_events & EC_MKBP_FP_IMAGE_READY);
+	zassert_equal(fp_events, EC_MKBP_FP_FINGER_DOWN);
+
+	fp_get_next_event((uint8_t *)&fp_events);
+	zassert_equal(fp_events, EC_MKBP_FP_IMAGE_READY);
+
+	zassert_equal(fp_get_next_event((uint8_t *)&fp_events),
+		      -EC_ERROR_UNAVAILABLE);
 }
 
 ZTEST_USER(fpsensor_capture,
 	   test_finger_capture_simple_image_scan_success_get_frame)
 {
-	FpFrameSizeCache frame_size_cache;
-	frame_size_cache.populate_cache(IMAGE_SIZE);
+	FpImageFrameParamsCache frame_params_cache;
+	frame_params_cache.populate_cache(IMAGE_SIZE);
 	constexpr enum fp_capture_type kCaptureType = FP_CAPTURE_SIMPLE_IMAGE;
 	const uint32_t image_size =
-		frame_size_cache.get_frame_size(kCaptureType);
+		frame_params_cache.get_frame_size(kCaptureType);
 	struct ec_params_fp_mode params = {
 		.mode = FP_MODE_CAPTURE |
 			(kCaptureType << FP_MODE_CAPTURE_TYPE_SHIFT),
@@ -424,11 +436,11 @@ ZTEST_USER(fpsensor_capture,
 ZTEST_USER(fpsensor_capture,
 	   test_finger_capture_simple_image_scan_success_get_frame_v1)
 {
-	FpFrameSizeCache frame_size_cache;
-	frame_size_cache.populate_cache(IMAGE_SIZE);
+	FpImageFrameParamsCache frame_params_cache;
+	frame_params_cache.populate_cache(IMAGE_SIZE);
 	constexpr enum fp_capture_type kCaptureType = FP_CAPTURE_SIMPLE_IMAGE;
 	const uint32_t image_size =
-		frame_size_cache.get_frame_size(kCaptureType);
+		frame_params_cache.get_frame_size(kCaptureType);
 	struct ec_params_fp_mode params = {
 		.mode = FP_MODE_CAPTURE |
 			(kCaptureType << FP_MODE_CAPTURE_TYPE_SHIFT),
@@ -558,6 +570,61 @@ ZTEST_USER(fpsensor_capture,
 		      EC_RES_INVALID_PARAM);
 }
 
+namespace
+{
+struct AcquireImageHookObservation {
+	int calls = 0;
+	task_id_t task_id = TASK_ID_INVALID;
+	bool detect_mode_on_entry = false;
+};
+AcquireImageHookObservation acquire_image_hook_observation;
+
+void record_acquire_image_hook()
+{
+	fingerprint_sensor_state state{};
+
+	fingerprint_get_state(fp_sim, &state);
+	acquire_image_hook_observation.calls++;
+	acquire_image_hook_observation.task_id = task_get_current();
+	acquire_image_hook_observation.detect_mode_on_entry = state.detect_mode;
+}
+} // namespace
+
+ZTEST_USER(fpsensor_capture, test_finger_capture_runs_acquire_image_hook)
+{
+	ec_params_fp_mode params = {
+		.mode = FP_MODE_CAPTURE |
+			(FP_CAPTURE_SIMPLE_IMAGE << FP_MODE_CAPTURE_TYPE_SHIFT),
+	};
+	ec_response_fp_mode response{};
+	fingerprint_sensor_state state{};
+
+	acquire_image_hook_observation = {};
+
+	zassert_ok(ec_cmd_fp_mode(nullptr, &params, &response));
+	k_msleep(1);
+
+	/* Put finger on the sensor and hook the acquisition. */
+	fingerprint_get_state(fp_sim, &state);
+	state.finger_state = FINGERPRINT_FINGER_STATE_PRESENT;
+	state.acquire_image_hook = record_acquire_image_hook;
+	fingerprint_set_state(fp_sim, &state);
+
+	fingerprint_run_callback(fp_sim);
+	k_msleep(1);
+
+	/* The hook ran once, on the fingerprint task, before the capture. */
+	zassert_equal(acquire_image_hook_observation.calls, 1);
+	zassert_equal(acquire_image_hook_observation.task_id, TASK_ID_FPSENSOR);
+	zassert_true(acquire_image_hook_observation.detect_mode_on_entry);
+
+	/* The capture completed after the hook returned. */
+	fingerprint_get_state(fp_sim, &state);
+	zassert_false(state.detect_mode);
+	zassert_equal(state.last_acquire_image_mode,
+		      FINGERPRINT_CAPTURE_TYPE_SIMPLE_IMAGE);
+}
+
 static void *fpsensor_setup(void)
 {
 	/* Start shimmed tasks. */
@@ -599,6 +666,7 @@ static void fpsensor_before(void *f)
 	k_msleep(1);
 
 	fingerprint_set_state(fp_sim, &state);
+	fp_clear_events();
 	RESET_FAKE(mkbp_send_event);
 }
 

@@ -106,15 +106,16 @@ static int fp_simulator_set_mode(const struct device *dev,
 	switch (mode) {
 	case FINGERPRINT_SENSOR_MODE_DETECT:
 		data->state.detect_mode = true;
+		data->state.low_power_mode = false;
 		break;
 
 	case FINGERPRINT_SENSOR_MODE_LOW_POWER:
 		data->state.low_power_mode = true;
+		data->state.detect_mode = false;
 		break;
 
 	case FINGERPRINT_SENSOR_MODE_IDLE:
 		data->state.maintenance_ran = false;
-		data->state.detect_mode = false;
 		break;
 
 	default:
@@ -132,6 +133,10 @@ static int fp_simulator_acquire_image(const struct device *dev,
 	struct fp_simulator_data *data = dev->data;
 	uint32_t frame_size = 0;
 	uint32_t offset = 0;
+
+	if (data->state.acquire_image_hook != NULL) {
+		data->state.acquire_image_hook();
+	}
 
 	bool apply_image_offset =
 		(mode != FINGERPRINT_CAPTURE_TYPE_VENDOR_FORMAT &&
@@ -154,6 +159,7 @@ static int fp_simulator_acquire_image(const struct device *dev,
 		return -ENOTSUP;
 	}
 
+	data->state.detect_mode = false;
 	data->state.last_acquire_image_mode = mode;
 
 	if (data->state.acquire_image_result == FINGERPRINT_SENSOR_SCAN_GOOD) {

@@ -78,9 +78,6 @@ static void it8801_muxed_kbd_gpio_intr_enable(void)
 	 * IOEX init code whichever gets called first.
 	 */
 	if (!intr_enabled) {
-#ifndef CONFIG_ZEPHYR
-		gpio_clear_pending_interrupt(GPIO_KB_DISCRETE_INT);
-#endif
 		gpio_enable_interrupt(GPIO_KB_DISCRETE_INT);
 		intr_enabled = true;
 	}
@@ -328,7 +325,7 @@ static int it8801_ioex_set_level(int ioex, int port, int mask, int value)
 	if (ioex_check_is_not_valid(port, mask))
 		return EC_ERROR_INVAL;
 
-	mutex_lock(&ioex_mutex);
+	k_mutex_lock(&ioex_mutex, K_FOREVER);
 	/*
 	 * The bit of output value in SOV is different than
 	 * the one we were about to set it to.
@@ -342,7 +339,7 @@ static int it8801_ioex_set_level(int ioex, int port, int mask, int value)
 		rv = it8801_ioex_write(ioex, IT8801_REG_GPIO_SOVR(port),
 				       it8801_gpio_sov[port]);
 	}
-	mutex_unlock(&ioex_mutex);
+	k_mutex_unlock(&ioex_mutex);
 
 	return rv;
 }
@@ -398,7 +395,7 @@ static int it8801_ioex_set_flags_by_mask(int ioex, int port, int mask,
 	if (rv)
 		return rv;
 
-	mutex_lock(&ioex_mutex);
+	k_mutex_lock(&ioex_mutex, K_FOREVER);
 	rv = it8801_ioex_read(ioex, IT8801_REG_GPIO_CR(port, mask), &val);
 	if (rv)
 		goto unlock_mutex;
@@ -441,7 +438,7 @@ static int it8801_ioex_set_flags_by_mask(int ioex, int port, int mask,
 	rv = it8801_ioex_write(ioex, IT8801_REG_GPIO_CR(port, mask), val);
 
 unlock_mutex:
-	mutex_unlock(&ioex_mutex);
+	k_mutex_unlock(&ioex_mutex);
 
 	return rv;
 }
@@ -465,37 +462,10 @@ static int it8801_ioex_enable_interrupt(int ioex, int port, int mask,
 				  enable ? MASK_SET : MASK_CLR);
 }
 
-#ifdef CONFIG_ZEPHYR
 static void it8801_ioex_irq(int ioex, int port)
 {
 	/* TODO (b/230008245): Handle interrupts in Zephyr Shim */
 }
-#else
-static void it8801_ioex_irq(int ioex, int port)
-{
-	int rv, data, i;
-	const struct ioex_info *g;
-
-	rv = it8801_ioex_read(ioex, IT8801_REG_GPIO_ISR(port), &data);
-	if (rv || !data)
-		return;
-
-	/* Trigger the intended interrupt from the IOEX IRQ pins */
-	for (i = 0, g = ioex_list; i < ioex_ih_count; i++, g++) {
-		if (ioex == g->ioex && port == g->port && data & g->mask) {
-			ioex_irq_handlers[i](i + IOEX_SIGNAL_START);
-			data &= ~g->mask;
-
-			/* Clear pending interrupt */
-			it8801_ioex_update(ioex, IT8801_REG_GPIO_ISR(port),
-					   g->mask, MASK_SET);
-
-			if (!data)
-				break;
-		}
-	}
-}
-#endif /* CONFIG_ZEPHYR */
 
 static void it8801_ioex_event_handler(void)
 {
@@ -551,32 +521,34 @@ const struct ioexpander_drv it8801_ioexpander_drv = {
 #endif
 };
 
-static void dump_register(int reg)
+static void dump_register(const struct shell *sh, int reg)
 {
 	int rv;
 	int data;
 
-	ccprintf("[%Xh] = ", reg);
+	shell_fprintf(sh, SHELL_NORMAL, "[%Xh] = ", reg);
 
 	rv = it8801_read(reg, &data);
 
 	if (!rv)
-		ccprintf("0x%02x\n", data);
+		shell_print(sh, "0x%02x", data);
 	else
-		ccprintf("ERR (%d)\n", rv);
+		shell_print(sh, "ERR (%d)", rv);
 }
 
-static int it8801_dump(int argc, const char **argv)
+static int it8801_dump(const struct shell *sh, size_t argc, char **argv)
 {
-	dump_register(IT8801_REG_KSIIER);
-	dump_register(IT8801_REG_KSIEER);
-	dump_register(IT8801_REG_KSIDR);
-	dump_register(IT8801_REG_KSOMCR);
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
 
-	return EC_SUCCESS;
+	dump_register(sh, IT8801_REG_KSIIER);
+	dump_register(sh, IT8801_REG_KSIEER);
+	dump_register(sh, IT8801_REG_KSIDR);
+	dump_register(sh, IT8801_REG_KSOMCR);
+
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(it8801_dump, it8801_dump, "NULL",
-			"Dumps IT8801 registers");
+SHELL_CMD_REGISTER(it8801_dump, NULL, "Dumps IT8801 registers", it8801_dump);
 
 #ifdef CONFIG_IO_EXPANDER_IT8801_PWM
 

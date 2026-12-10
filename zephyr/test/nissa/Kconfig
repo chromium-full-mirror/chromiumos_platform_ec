@@ -186,13 +186,18 @@ choice TEST_TARGET
 	  select TEST_DISABLE_INLINE_CHIPSET_IN_STATE
 	  help
 		The test target that exercises nissa/dirkson/*.c
-endchoice
 
-config TEST_DISABLE_INLINE_CHIPSET_IN_STATE
-	bool "Disable chipset_in_state inline method"
-	help
-	  This is used to not define chipset_in_state method as inline
-	  function.
+	config TEST_NISSA_XIVU
+	  bool "Tests for Xivu-specific code"
+	  select TEST_DISABLE_INLINE_CHIPSET_IN_STATE
+	  help
+		The test target that exercises nissa/xivu/*.c
+
+	config TEST_NISSA_TOUCH_PANEL
+	  bool "Tests for touch_panel.c"
+	  help
+	    The test target that exercises nissa/src/touch_panel.c.
+endchoice
 
 config NISSA_BOARD_HAS_HDMI_SUPPORT
 	bool "Board supports HDMI sub-boards"

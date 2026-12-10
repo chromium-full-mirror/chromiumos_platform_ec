@@ -26,6 +26,8 @@
 
 #include <stdbool.h>
 
+#include <zephyr/shell/shell.h>
+
 #ifdef CONFIG_ROLLBACK_SECRET_SIZE
 #ifdef CONFIG_BORINGSSL_CRYPTO
 #include "openssl/mem.h"
@@ -85,6 +87,21 @@ static void check_mpu_rv(int rv, const char *func_name)
 #endif
 	}
 }
+
+static inline void acquire_software_flash_lock(void)
+{
+#ifdef CONFIG_EXTERNAL_STORAGE
+	crec_flash_lock_mapped_storage(true);
+#endif
+}
+
+static inline void release_software_flash_lock(void)
+{
+#ifdef CONFIG_EXTERNAL_STORAGE
+	crec_flash_lock_mapped_storage(false);
+#endif
+}
+
 #endif /* CONFIG_ROLLBACK_MPU_PROTECT */
 
 /*
@@ -97,15 +114,26 @@ test_export_static void lock_rollback(uint32_t key)
 	int rv = mpu_lock_rollback(true);
 	check_mpu_rv(rv, __func__);
 	irq_unlock(key);
+
+	/*
+	 * Release the flash mapped storage lock AFTER re-enabling MPU
+	 * protection.
+	 */
+	release_software_flash_lock();
 #endif
 }
 
 test_export_static uint32_t unlock_rollback(void)
 {
 #ifdef CONFIG_ROLLBACK_MPU_PROTECT
-	uint32_t key;
+	/*
+	 * Acquire the flash mapped storage lock BEFORE disabling MPU
+	 * protection. Any lock contention occurs while MPU protection is
+	 * active.
+	 */
+	acquire_software_flash_lock();
 
-	key = irq_lock();
+	uint32_t key = irq_lock();
 	int rv = mpu_lock_rollback(false);
 	check_mpu_rv(rv, __func__);
 	return key;
@@ -414,34 +442,41 @@ int rollback_add_entropy(const uint8_t *data, unsigned int len)
 	return rollback_update(-1, data, len);
 }
 
-static int command_rollback_update(int argc, const char **argv)
+static int command_rollback_update(const struct shell *sh, size_t argc,
+				   const char **argv)
 {
 	int32_t min_version;
 	char *e;
+	int rv;
 
-	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+	ARG_UNUSED(sh);
+	ARG_UNUSED(argc);
 
 	min_version = strtoi(argv[1], &e, 0);
 
 	if (*e || min_version < 0)
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 
-	return rollback_update_version(min_version);
+	rv = rollback_update_version(min_version);
+	return ec_error_to_errno(rv);
 }
-DECLARE_CONSOLE_COMMAND(rollbackupdate, command_rollback_update, "min_version",
-			"Update rollback info");
+SHELL_CMD_ARG_REGISTER(rollbackupdate, NULL,
+		       "Update rollback info\n"
+		       "Usage: rollbackupdate min_version",
+		       command_rollback_update, 2, 0);
 
 #ifdef CONFIG_ROLLBACK_SECRET_SIZE
-static int command_rollback_add_entropy(int argc, const char **argv)
+static int command_rollback_add_entropy(const struct shell *sh, size_t argc,
+					const char **argv)
 {
 	uint8_t rand[CONFIG_ROLLBACK_SECRET_SIZE];
 	const uint8_t *data;
 	int len;
+	int rv;
 
 	if (argc < 2) {
 		if (!IS_ENABLED(CONFIG_RNG))
-			return EC_ERROR_PARAM_COUNT;
+			return -EINVAL;
 
 		trng_init();
 		trng_rand_bytes(rand, sizeof(rand));
@@ -454,10 +489,13 @@ static int command_rollback_add_entropy(int argc, const char **argv)
 		len = strlen(argv[1]);
 	}
 
-	return rollback_add_entropy(data, len);
+	rv = rollback_add_entropy(data, len);
+	return ec_error_to_errno(rv);
 }
-DECLARE_CONSOLE_COMMAND(rollbackaddent, command_rollback_add_entropy, "[data]",
-			"Add entropy to rollback block");
+SHELL_CMD_ARG_REGISTER(rollbackaddent, NULL,
+		       "Add entropy to rollback block\n"
+		       "Usage: rollbackaddent [data]",
+		       command_rollback_add_entropy, 1, 1);
 
 #ifdef CONFIG_RNG
 static int add_entropy_action;
@@ -490,38 +528,52 @@ out:
 }
 DECLARE_DEFERRED(add_entropy_deferred);
 
-static enum ec_status
-hc_rollback_add_entropy(struct host_cmd_handler_args *args)
+/*
+ * Do not gate this command on system_is_locked(). Production flows (such as
+ * powerwash / factory reset) rely on rotating the rollback secret on locked
+ * devices to render previously encrypted templates undecryptable.
+ */
+static enum ec_host_cmd_status
+hc_rollback_add_entropy(struct ec_host_cmd_handler_args *args)
 {
-	const struct ec_params_rollback_add_entropy *p = args->params;
+	const struct ec_params_rollback_add_entropy *p = args->input_buf;
 
 	switch (p->action) {
 	case ADD_ENTROPY_ASYNC:
 	case ADD_ENTROPY_RESET_ASYNC:
 		if (add_entropy_rv == EC_RES_BUSY)
-			return EC_RES_BUSY;
+			return EC_HOST_CMD_BUSY;
 
 		add_entropy_action = p->action;
 		add_entropy_rv = EC_RES_BUSY;
 		hook_call_deferred(&add_entropy_deferred_data, 0);
 
-		return EC_RES_SUCCESS;
+		return EC_HOST_CMD_SUCCESS;
 
 	case ADD_ENTROPY_GET_RESULT:
-		return add_entropy_rv;
+		switch (add_entropy_rv) {
+		case EC_RES_SUCCESS:
+			return EC_HOST_CMD_SUCCESS;
+		case EC_RES_BUSY:
+			return EC_HOST_CMD_BUSY;
+		default:
+			return EC_HOST_CMD_ERROR;
+		}
 	}
 
-	return EC_RES_INVALID_PARAM;
+	return EC_HOST_CMD_INVALID_PARAM;
 }
-DECLARE_HOST_COMMAND(EC_CMD_ADD_ENTROPY, hc_rollback_add_entropy,
-		     EC_VER_MASK(0));
+EC_HOST_CMD_HANDLER_REQ_ONLY(EC_CMD_ADD_ENTROPY, hc_rollback_add_entropy,
+			     EC_VER_MASK(0),
+			     struct ec_params_rollback_add_entropy);
 #endif /* CONFIG_RNG */
 #endif /* CONFIG_ROLLBACK_SECRET_SIZE */
 #endif /* CONFIG_ROLLBACK_UPDATE */
 
-static int command_rollback_info(int argc, const char **argv)
+static int command_rollback_info(const struct shell *sh, size_t argc,
+				 const char **argv)
 {
-	int ret = EC_ERROR_UNKNOWN;
+	int ret = -EIO;
 	int region, min_region;
 	int32_t rw_rollback_version;
 	struct rollback_data data;
@@ -529,53 +581,71 @@ static int command_rollback_info(int argc, const char **argv)
 	min_region = get_latest_rollback(&data);
 
 	if (min_region < 0) {
-		ccprintf("no rollback region is available\n");
+		shell_print(sh, "no rollback region is available");
 		goto failed;
 	}
 
 	rw_rollback_version = system_get_rollback_version(EC_IMAGE_RW);
 
-	ccprintf("rollback minimum version: %d\n", data.rollback_min_version);
-	ccprintf("RW rollback version: %d\n", rw_rollback_version);
+	shell_print(sh, "rollback minimum version: %d",
+		    data.rollback_min_version);
+	shell_print(sh, "RW rollback version: %d", rw_rollback_version);
 
 	for (region = 0; region < ROLLBACK_REGIONS; region++) {
-		ret = read_rollback(region, &data);
-		if (ret)
+		if (read_rollback(region, &data))
 			goto failed;
 
-		ccprintf("rollback %d: %08x %08x %08x", region, data.id,
-			 data.rollback_min_version, data.cookie);
+		shell_fprintf(sh, SHELL_NORMAL, "rollback %d: %08x %08x %08x",
+			      region, data.id, data.rollback_min_version,
+			      data.cookie);
 #ifdef CONFIG_ROLLBACK_SECRET_SIZE
-		ccprintf(" %s",
-			 bytes_are_trivial(data.secret, sizeof(data.secret)) ?
-				 "trivial" :
-				 "non-trivial");
+		shell_fprintf(sh, SHELL_NORMAL, " %s",
+			      bytes_are_trivial(data.secret,
+						sizeof(data.secret)) ?
+				      "trivial" :
+				      "non-trivial");
 		if (!system_is_locked()) {
 			/* If system is unlocked, show some of the secret. */
-			ccprintf(" [%02x..%02x]", data.secret[0],
-				 data.secret[CONFIG_ROLLBACK_SECRET_SIZE - 1]);
+			shell_fprintf(
+				sh, SHELL_NORMAL, " [%02x..%02x]",
+				data.secret[0],
+				data.secret[CONFIG_ROLLBACK_SECRET_SIZE - 1]);
 		}
 #endif
 		if (min_region == region)
-			ccprintf(" *");
-		ccprintf("\n");
+			shell_fprintf(sh, SHELL_NORMAL, " *");
+		shell_fprintf(sh, SHELL_NORMAL, "\n");
 	}
-	ret = EC_SUCCESS;
+	ret = 0;
 
 failed:
 	clear_rollback(&data);
 	return ret;
 }
-DECLARE_SAFE_CONSOLE_COMMAND(rollbackinfo, command_rollback_info, NULL,
-			     "Print rollback info");
+SHELL_CMD_ARG_REGISTER(rollbackinfo, NULL, "Print rollback info",
+		       command_rollback_info, 1, 0);
 
-static enum ec_status
-host_command_rollback_info(struct host_cmd_handler_args *args)
+static enum ec_host_cmd_status
+host_command_rollback_info(struct ec_host_cmd_handler_args *args)
 {
-	int ret = EC_RES_UNAVAILABLE;
-	struct ec_response_rollback_info_v1 *r = args->response;
+	enum ec_host_cmd_status ret = EC_HOST_CMD_UNAVAILABLE;
+	struct ec_response_rollback_info_v1 *r = args->output_buf;
 	int min_region;
 	struct rollback_data data;
+
+	if (args->version == 1) {
+		if (args->output_buf_max <
+		    sizeof(struct ec_response_rollback_info_v1))
+			return EC_HOST_CMD_RESPONSE_TOO_BIG;
+		args->output_buf_size =
+			sizeof(struct ec_response_rollback_info_v1);
+	} else {
+		if (args->output_buf_max <
+		    sizeof(struct ec_response_rollback_info))
+			return EC_HOST_CMD_RESPONSE_TOO_BIG;
+		args->output_buf_size =
+			sizeof(struct ec_response_rollback_info);
+	}
 
 	min_region = get_latest_rollback(&data);
 
@@ -587,22 +657,21 @@ host_command_rollback_info(struct host_cmd_handler_args *args)
 	r->rw_rollback_version = system_get_rollback_version(EC_IMAGE_RW);
 
 	if (args->version == 1) {
-		args->response_size =
-			sizeof(struct ec_response_rollback_info_v1);
 		r->is_secret_inited = 0;
 #ifdef CONFIG_ROLLBACK_SECRET_SIZE
 		if (!bytes_are_trivial(data.secret, sizeof(data.secret))) {
 			r->is_secret_inited = 1;
 		}
 #endif
-	} else {
-		args->response_size = sizeof(struct ec_response_rollback_info);
 	}
-	ret = EC_RES_SUCCESS;
+	ret = EC_HOST_CMD_SUCCESS;
 
 failed:
 	clear_rollback(&data);
 	return ret;
 }
-DECLARE_HOST_COMMAND(EC_CMD_ROLLBACK_INFO, host_command_rollback_info,
-		     EC_VER_MASK(0) | EC_VER_MASK(1));
+EC_HOST_CMD_HANDLER_RESP_ONLY(
+	EC_CMD_ROLLBACK_INFO, host_command_rollback_info,
+	EC_VER_MASK(0) | EC_VER_MASK(1),
+	SMALLEST_TYPE(struct ec_response_rollback_info,
+		      struct ec_response_rollback_info_v1));
