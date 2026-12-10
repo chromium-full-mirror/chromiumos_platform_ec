@@ -373,11 +373,22 @@ void uart_flush_output(void)
 	uart_tx_flush();
 }
 
+#define UART_TX_FLUSH_TIMEOUT_MS 200
+
+/*
+ * Best-effort wait for UART TX to drain. uart_irq_tx_complete() is documented
+ * as ISR-only after uart_irq_update(), but callers include panic/terminal
+ * paths under irq_lock() where TX ISRs cannot fire. Poll with a bounded
+ * k_busy_wait() loop, which still advances under irq_lock().
+ */
 void uart_tx_flush(void)
 {
 #if defined(CONFIG_UART_INTERRUPT_DRIVEN)
-	while (!uart_irq_tx_complete(uart_shell_dev))
-		;
+	for (int i = 0; i < UART_TX_FLUSH_TIMEOUT_MS &&
+			!uart_irq_tx_complete(uart_shell_dev);
+	     i++) {
+		k_busy_wait(USEC_PER_MSEC);
+	}
 #endif
 }
 
