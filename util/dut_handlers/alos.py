@@ -310,7 +310,7 @@ class AlosHandler(DutHandler):
             )
 
     def flash_ec_ro(self, ec_ro_bin_path: Optional[str]) -> None:
-        """Flash the EC RO section on the ALOS DUT using futility via ADB shell."""
+        """Flash the EC RO section on the ALOS DUT using flashrom via ADB shell."""
         if not ec_ro_bin_path:
             return
 
@@ -323,12 +323,9 @@ class AlosHandler(DutHandler):
         try:
             self._adb_push(ec_ro_bin_path, destination)
             print(
-                f"Flashing EC RO on ALOS DUT using futility via ADB ({self.adb_target})..."
+                f"Flashing EC RO on ALOS DUT using flashrom via ADB ({self.adb_target})..."
             )
-            self._adb_shell(
-                f"futility update --ec_image {destination} || "
-                f"flashrom -p ec -w {destination}"
-            )
+            self._adb_shell(f"flashrom -p ec -i EC_RO -N -w {destination}")
             self._adb_shell("ectool reboot_ec", check=False)
         except subprocess.CalledProcessError as e:
             raise RuntimeError(

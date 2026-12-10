@@ -186,10 +186,12 @@ class CrosHandler(DutHandler):
         self._copy_ec_ro_bin_to_dut(ec_ro_bin_path)
         try:
             print(
-                f"Flashing EC RO (or combined image) locally on DUT {dut_hostname} "
+                f"Flashing EC RO locally on DUT {dut_hostname} "
                 "using flashrom..."
             )
-            self._dut_ssh(f"flashrom -p ec -w /tmp/ec_ro_{model}.bin")
+            self._dut_ssh(
+                f"flashrom -p ec -i EC_RO -N -w /tmp/ec_ro_{model}.bin"
+            )
             print(f"Rebooting EC on DUT {dut_hostname}...")
             self._dut_ssh("ectool reboot_ec", check=False)
         except subprocess.CalledProcessError as e:
