@@ -159,9 +159,7 @@
 		/********* GPIO group G *********/
 		/* GPG0: NC                     */
 		/* GPG1: NC                     */
-		gpio_ec_spare_strap_gpg2: ec_spare_strap_gpg2 {
-			gpios = <&gpiog 2 (GPIO_INPUT)>;
-		};
+		/* GPG2: SSCE0                  */
 		gpio_en_pp5000_led_x: en_pp5000_led_x {
 			gpios = <&gpiog 3 (GPIO_OUTPUT_LOW)>;
 		};
