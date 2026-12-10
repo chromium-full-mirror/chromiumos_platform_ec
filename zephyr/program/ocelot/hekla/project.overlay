@@ -20,7 +20,6 @@
 #include "gpios.dtsi"
 #include "i2c.dtsi"
 #include "interrupts.dtsi"
-#include "keyboard.dtsi"
 #include "power_signals.dtsi"
 #include "pwm.dtsi"
 #include "temp_sensors.dtsi"
@@ -29,7 +28,7 @@
 #include "usb_typec.dtsi"
 #include "usba.dtsi"
 #include "rtk_ulpm.dtsi"
-#include <hekla/overlay.dtsi>
+#include "lightbar.dtsi"
 
 /*
  * Aliases to common names

@@ -7,6 +7,7 @@
 #include "clock_chip.h"
 #include "common.h"
 #include "config_chip.h"
+#include "cpu.h"
 #include "system.h"
 #include "system_chip.h"
 
@@ -38,7 +39,12 @@ void system_jump_to_booter(void)
 	static uint32_t flash_offset;
 	static uint32_t flash_used;
 
-	__disable_irq();
+	/*
+	 * Mask all interrupts (PRIMASK = 1) before overwriting code SRAM,
+	 * and clear BASEPRI so interrupts are not priority-masked in the
+	 * target image.
+	 */
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	/*
 	 * Get memory offset and size for RO/RW regions.

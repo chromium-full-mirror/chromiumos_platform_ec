@@ -135,8 +135,9 @@ class NpcxUutFlasher(BaseEcFlasher):
         if not self.servo:
             return
         # Mirror flash_ec's cleanup(): servo_restore, then ec_reset.
-        self.servo.restore_state()
-        self._ec_reset()
+        self._restore_servo_state()
+        if not self._hold_reset_active:
+            self._ec_reset()
 
     def execute_flash(self) -> None:
         """Read or write the NPCX EC flash using uartupdatetool."""
@@ -317,10 +318,11 @@ class NpcxJtagFlasher(BaseEcFlasher):
         if not self.servo:
             return
         # Mirror flash_ec's cleanup(): servo_restore, then ec_reset.
-        self.servo.restore_state()
-        self.servo.set("cold_reset", "on")
-        time.sleep(0.05)
-        self.servo.set("cold_reset", "off")
+        self._restore_servo_state()
+        if not self._hold_reset_active:
+            self.servo.set("cold_reset", "on")
+            time.sleep(0.05)
+            self.servo.set("cold_reset", "off")
 
     def execute_flash(self) -> None:
         """Program the NPCX EC with OpenOCD, like flash_ec's flash_npcx_jtag."""

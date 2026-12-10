@@ -491,6 +491,7 @@ static void fpsensor_before(void *f)
 	k_msleep(1);
 
 	fingerprint_set_state(fp_sim, &state);
+	fp_clear_events();
 	RESET_FAKE(mkbp_send_event);
 }
 

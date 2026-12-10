@@ -55,16 +55,14 @@ ZTEST_USER(console_cmd_accelres, test_too_few_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelres");
 
-	zassert_equal(EC_ERROR_PARAM_COUNT, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelres, test_too_many_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelres 1 2 3 4");
 
-	zassert_equal(EC_ERROR_PARAM_COUNT, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelres, test_invalid_sensor_num)
@@ -72,16 +70,13 @@ ZTEST_USER(console_cmd_accelres, test_invalid_sensor_num)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelres f");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelres -1");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelres 100");
-	zassert_equal(EC_ERROR_PARAM1, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelres, test_print_res)
@@ -93,8 +88,7 @@ ZTEST_USER(console_cmd_accelres, test_set_res__invalid_data)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelres 0 f");
 
-	zassert_equal(EC_ERROR_PARAM2, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelres, test_set_res__no_setter)
@@ -114,14 +108,12 @@ ZTEST_USER_F(console_cmd_accelres, test_set_res__bad_res_value)
 	set_resolution_fake.return_val = EC_ERROR_INVAL;
 	motion_sensors[0].drv = &fixture->mock_drv;
 	rv = shell_execute_cmd(get_ec_shell(), "accelres 0 0");
-	zassert_equal(EC_ERROR_PARAM2, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelres, test_invalid_rounding_arg)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelres 0 12 f");
 
-	zassert_equal(EC_ERROR_PARAM3, rv, "Expected %d, but got %d",
-		      EC_ERROR_PARAM3, rv);
+	zassert_equal(-EINVAL, rv, "Expected %d, but got %d", -EINVAL, rv);
 }

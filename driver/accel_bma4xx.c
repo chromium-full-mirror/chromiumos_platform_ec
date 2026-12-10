@@ -686,12 +686,26 @@ static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 	 * pending.
 	 */
 	for (int i = 0; i < 200; i++) {
+		bool has_burst_frame;
+
 		/* Read interrupt status, also clears pending IRQs */
 		RETURN_ERROR(i2c_read_block(s->port, s->i2c_spi_addr_flags,
 					    BMA4_INT_STATUS_1,
 					    (uint8_t *)&burst, sizeof(burst)));
+
+		fifo_depth =
+			burst.fifo_len[0] |
+			((burst.fifo_len[1] & BMA4_FIFO_LENGTH_MSB_MSK) << 8);
+		has_burst_frame =
+			!(burst.fifo[1] == 0x80 && burst.fifo[0] == 0);
+
+		/*
+		 * Process any FIFO frame popped by the burst and drain
+		 * remaining FIFO data before exiting so interrupts re-arm.
+		 */
 		if ((burst.int_status & (BMA4_FFULL_INT | BMA4_FWM_INT |
-					 BMA4_ACC_DRDY_INT)) == 0) {
+					 BMA4_ACC_DRDY_INT)) == 0 &&
+		    fifo_depth == 0 && !has_burst_frame) {
 			if (!read_any_data)
 				return EC_ERROR_NOT_HANDLED;
 			if (IS_ENABLED(CONFIG_ACCEL_FIFO))
@@ -699,15 +713,11 @@ static int irq_handler(struct motion_sensor_t *s, uint32_t *event)
 			return EC_SUCCESS;
 		}
 
-		fifo_depth =
-			burst.fifo_len[0] |
-			((burst.fifo_len[1] & BMA4_FIFO_LENGTH_MSB_MSK) << 8);
-
 		/*
 		 * Process the frame from the burst. If the FIFO was empty, it
 		 * reads as 0x8000, which process_fifo_data() skips.
 		 */
-		if (fifo_depth > 0) {
+		if (fifo_depth > 0 || has_burst_frame) {
 			process_fifo_data(s, burst.fifo, sizeof(burst.fifo),
 					  irq_timestamp);
 			fifo_depth -= sizeof(burst.fifo);

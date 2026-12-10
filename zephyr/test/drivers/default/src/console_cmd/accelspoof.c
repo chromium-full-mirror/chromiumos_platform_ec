@@ -27,8 +27,7 @@ ZTEST_USER(console_cmd_accelspoof, test_too_few_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelspoof");
 
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelspoof, test_invalid_sensor_id)
@@ -36,12 +35,10 @@ ZTEST_USER(console_cmd_accelspoof, test_invalid_sensor_id)
 	int rv;
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelspoof -1");
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 
 	rv = shell_execute_cmd(get_ec_shell(), "accelspoof 100");
-	zassert_equal(rv, EC_ERROR_PARAM1, "Expected %d, but got %d",
-		      EC_ERROR_PARAM1, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelspoof, test_print_mode)
@@ -53,8 +50,7 @@ ZTEST_USER(console_cmd_accelspoof, test_invalid_boolean)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelspoof 0 bar");
 
-	zassert_equal(rv, EC_ERROR_PARAM2, "Expected %d, but got %d",
-		      EC_ERROR_PARAM2, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelspoof, test_enable_disable)
@@ -72,8 +68,7 @@ ZTEST_USER(console_cmd_accelspoof, test_wrong_num_axis_args)
 {
 	int rv = shell_execute_cmd(get_ec_shell(), "accelspoof 0 on 1");
 
-	zassert_equal(rv, EC_ERROR_PARAM_COUNT, "Expected %d, but got %d",
-		      EC_ERROR_PARAM_COUNT, rv);
+	zassert_equal(rv, -EINVAL, "Expected %d, but got %d", -EINVAL, rv);
 }
 
 ZTEST_USER(console_cmd_accelspoof, test_enable_explicit_values)

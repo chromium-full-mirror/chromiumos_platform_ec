@@ -6,6 +6,7 @@
 #include "bbram.h"
 #include "common.h"
 #include "config_chip.h"
+#include "cpu.h"
 #include "system.h"
 #include "system_chip.h"
 
@@ -30,7 +31,12 @@ void system_jump_to_booter(void)
 	uint32_t flash_offset;
 	uint32_t flash_used;
 
-	__disable_irq();
+	/*
+	 * Mask all interrupts (PRIMASK = 1) before overwriting code SRAM,
+	 * and clear BASEPRI so interrupts are not priority-masked in the
+	 * target image.
+	 */
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	for (int i = 0; i < CONFIG_NUM_IRQS; i++) {
 		NVIC_ClearPendingIRQ(i);

@@ -32,7 +32,7 @@ LOG_MODULE_REGISTER(shim_flash, LOG_LEVEL_ERR);
 K_MUTEX_DEFINE(flash_lock);
 
 #ifdef CONFIG_EXTERNAL_STORAGE
-void crec_flash_lock_mapped_storage(int lock)
+test_mockable void crec_flash_lock_mapped_storage(int lock)
 {
 	if (lock)
 		k_mutex_lock(&flash_lock, K_FOREVER);
@@ -301,7 +301,7 @@ static int flash_get_region(size_t start_idx, struct ec_flash_bank *region)
  * flash API it's only possible to get information about single pages. Extending
  * flash API encounters resistance from developers.
  */
-void crec_flash_print_region_info(void)
+void crec_flash_print_region_info(const struct shell *sh)
 {
 	const struct flash_parameters *params;
 	struct ec_flash_bank region;
@@ -312,19 +312,18 @@ void crec_flash_print_region_info(void)
 	if (!params)
 		return;
 
-	cprintf(CC_COMMAND, "Regions:\n");
+	shell_print(sh, "Regions:");
 	do {
 		res = flash_get_region(sector_idx, &region);
 		if (res != EC_RES_SUCCESS && res != EC_RES_IN_PROGRESS)
 			break;
 
-		cprintf(CC_COMMAND, " %d region%s:\n", region.count,
-			(region.count == 1 ? "" : "s"));
-		cprintf(CC_COMMAND, "  Erase:   %4d B (to %d-bits)\n",
-			1 << region.erase_size_exp,
-			params->erase_value ? 1 : 0);
-		cprintf(CC_COMMAND, "  Size/Protect: %4d B\n",
-			1 << region.size_exp);
+		shell_print(sh, " %d region%s:", region.count,
+			    (region.count == 1 ? "" : "s"));
+		shell_print(sh, "  Erase:   %4d B (to %d-bits)",
+			    1 << region.erase_size_exp,
+			    params->erase_value ? 1 : 0);
+		shell_print(sh, "  Size/Protect: %4d B", 1 << region.size_exp);
 
 		sector_idx += region.count;
 	} while (res == EC_RES_IN_PROGRESS);
@@ -422,17 +421,15 @@ static int command_flashchip(const struct shell *shell, size_t argc,
 					     &status2);
 
 	if (!res)
-		shell_fprintf(shell, SHELL_NORMAL,
-			      "Status 1: 0x%02x, Status 2: 0x%02x\n", status1,
-			      status2);
+		shell_print(shell, "Status 1: 0x%02x, Status 2: 0x%02x",
+			    status1, status2);
 
 	res = cros_flash_physical_get_jedec_id(cros_flash_dev, &manufacturer,
 					       &device);
 
 	if (!res)
-		shell_fprintf(shell, SHELL_NORMAL,
-			      "Manufacturer: 0x%02x, DID: 0x%04x\n",
-			      manufacturer, device);
+		shell_print(shell, "Manufacturer: 0x%02x, DID: 0x%04x",
+			    manufacturer, device);
 
 	return 0;
 }

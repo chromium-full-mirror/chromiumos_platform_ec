@@ -118,3 +118,28 @@ def test_binman_packer_timeout_kills_process(tmp_path):
     proc.wait.assert_any_call(timeout=300)
     proc.kill.assert_called_once_with()
     assert proc.wait.call_count == 2
+
+
+def test_ish_bin_packer(tmp_path):
+    """Test IshBinPacker yields the expected ISH output artifacts."""
+    single_dir = tmp_path / "singleimage"
+    work_dir = tmp_path / "work"
+    (single_dir / "zephyr").mkdir(parents=True)
+    work_dir.mkdir(parents=True)
+
+    packer = packers.IshBinPacker(project=None)
+    jobclient = mock.Mock()
+
+    outputs = list(
+        packer.pack_firmware(work_dir, jobclient, {"singleimage": single_dir})
+    )
+
+    assert outputs == [
+        (single_dir / "zephyr" / "ish_fw.bin", "ish_fw.bin"),
+        (single_dir / "zephyr" / "zephyr.elf", "zephyr.elf"),
+        (single_dir / "zephyr" / "zephyr.lst", "zephyr.lst"),
+        (
+            single_dir / "zephyr" / "component_manifest.json",
+            "component_manifest.json",
+        ),
+    ]

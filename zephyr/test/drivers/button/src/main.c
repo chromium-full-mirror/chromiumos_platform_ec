@@ -9,17 +9,23 @@
 #include "hooks.h"
 #include "host_command.h"
 #include "include/power_button.h"
+#include "keyboard_scan.h"
 #include "mkbp_fifo.h"
 #include "mkbp_input_devices.h"
 #include "power.h"
+#include "system.h"
 #include "tablet_mode.h"
 #include "test/drivers/test_state.h"
 #include "timer.h"
 
+#include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
+
+#include <emul/emul_kb_raw.h>
 
 /*
  * TODO (b/b/253284635) Timeouts here don't quite align with the button press
@@ -48,7 +54,6 @@ static char *button_debug_state_strings[] = {
 	} while (false)
 
 #ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
-#include <zephyr/drivers/gpio/gpio_emul.h>
 #define PB_KEYBOARD_NODE \
 	DT_COMPAT_GET_ANY_STATUS_OKAY(cros_ec_power_button_keyboard)
 #define PB_SUPPRESS_EN_GPIO \
@@ -781,6 +786,58 @@ ZTEST(button, test_keyboard_pb_suspend_missed_release)
 
 	/* Reset mock */
 	mock_pb_asserted = -1;
+}
+#endif
+
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_X86
+void set_initial_pwrbtn_state(void);
+
+ZTEST(button, test_power_button_init_down_arrow_boot_key)
+{
+	const struct device *kb_dev = DEVICE_DT_GET(DT_NODELABEL(cros_kb_raw));
+	const struct gpio_dt_spec *pch_pwrbtn =
+		GPIO_DT_FROM_NODELABEL(gpio_pch_pwrbtn_l);
+	const char *out;
+	size_t out_len;
+
+	power_set_state(POWER_G3);
+	console_channel_enable("switch");
+
+	emul_kb_raw_reset(kb_dev);
+	zassert_ok(emul_kb_raw_set_kbstate(kb_dev, KEYBOARD_ROW_REFRESH,
+					   KEYBOARD_COL_REFRESH, true));
+	zassert_ok(emul_kb_raw_set_kbstate(kb_dev, KEYBOARD_ROW_DOWN,
+					   KEYBOARD_COL_DOWN, true));
+	system_set_reset_flags(EC_RESET_FLAG_RESET_PIN);
+	keyboard_scan_init();
+	zassert_true(keyboard_scan_get_boot_keys() & BIT(BOOT_KEY_DOWN_ARROW));
+
+	shell_backend_dummy_clear_output(get_ec_shell());
+
+	k_sched_lock();
+	power_button_simulate_press(300);
+	set_initial_pwrbtn_state();
+	k_sched_unlock();
+
+	zassert_equal(gpio_emul_output_get(pch_pwrbtn->port, pch_pwrbtn->pin),
+		      1);
+
+	pass_time(50);
+	zassert_equal(gpio_emul_output_get(pch_pwrbtn->port, pch_pwrbtn->pin),
+		      1);
+
+	pass_time(350);
+	zassert_equal(gpio_emul_output_get(pch_pwrbtn->port, pch_pwrbtn->pin),
+		      1);
+
+	out = shell_backend_dummy_get_output(get_ec_shell(), &out_len);
+	zassert_not_null(strstr(out, "PB init-off-bootkey"), "out=%s", out);
+	zassert_not_null(strstr(out, "PB ignoring release"), "out=%s", out);
+
+	emul_kb_raw_reset(kb_dev);
+	system_clear_reset_flags(EC_RESET_FLAG_RESET_PIN);
+	keyboard_scan_init();
+	power_set_state(POWER_S0);
 }
 #endif
 

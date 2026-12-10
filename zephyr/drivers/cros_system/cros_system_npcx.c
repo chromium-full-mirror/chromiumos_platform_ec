@@ -4,6 +4,7 @@
  */
 
 #include "bbram.h"
+#include "cpu.h"
 #include "drivers/cros_system.h"
 #include "gpio/gpio_int.h"
 #include "rom_chip.h"
@@ -254,10 +255,7 @@ system_npcx_hibernate_by_lfw_in_last_ram(uint32_t pd_ram_mask)
 	 * Set PRIMASK = 1 so on wake the CPU will not vector to any ISR.
 	 * Set BASEPRI = 0 to allow any priority to wake.
 	 */
-	__disable_irq();
-	__set_BASEPRI(0);
-	__DSB();
-	__ISB();
+	CORTEX_M_DISABLE_IRQ_CLEAR_BASEPRI();
 
 	/* Enter system sleep mode */
 	__asm__ volatile("wfi");
@@ -600,7 +598,7 @@ int cros_system_soc_reset(void)
 	struct twd_reg *const inst_twd = HAL_TWD_INST();
 
 	/* Disable interrupts to avoid task swaps during reboot */
-	interrupt_disable_all();
+	irq_lock();
 
 	/*
 	 * NPCX chip doesn't have the specific system reset functionality. Use
@@ -643,7 +641,7 @@ int cros_system_soc_reset(void)
 int cros_system_hibernate(uint32_t seconds, uint32_t microseconds)
 {
 	/* Disable interrupt first */
-	interrupt_disable_all();
+	irq_lock();
 
 	/* Stop the watchdog */
 	system_npcx_watchdog_stop();

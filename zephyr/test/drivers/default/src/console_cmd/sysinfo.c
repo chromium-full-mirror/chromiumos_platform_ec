@@ -70,6 +70,17 @@ ZTEST_USER(console_cmd_sysinfo, test_no_args__sys_locked)
 
 	zassert_true(buffer_size > 0, NULL);
 	zassert_not_null(strstr(outbuffer, "locked"), NULL);
+
+	zassert_ok(shell_execute_cmd(shell_zephyr, "syslock"), NULL);
+	zassert_ok(shell_execute_cmd(shell_zephyr, "sysjump disable"), NULL);
+	zassert_ok(shell_execute_cmd(shell_zephyr, "sysinfo"), NULL);
+
+	struct ec_params_reboot_ec p = {
+		.cmd = EC_REBOOT_COLD,
+		.flags = EC_REBOOT_FLAG_ON_AP_SHUTDOWN,
+	};
+	zassert_ok(ec_cmd_reboot_ec(NULL, &p), NULL);
+	zassert_ok(shell_execute_cmd(shell_zephyr, "sysinfo"), NULL);
 }
 
 static void console_cmd_sysinfo_before_after(void *test_data)

@@ -44,8 +44,8 @@ def locate_cros_checkout():
     Returns:
         The first directory found with a .repo directory or .supermanifest
         file in it, starting by checking the CROS_WORKON_SRCROOT environment
-        variable, then scanning upwards from the current directory, and
-        finally from a known set of common paths.
+        variable, then scanning upwards from the current directory and the
+        module path, and finally from a known set of common paths.
     """
 
     def propose_checkouts():
@@ -56,6 +56,7 @@ def locate_cros_checkout():
             yield path
             path = path / ".."
 
+        yield from pathlib.Path(__file__).resolve().parents
         yield "/mnt/host/source"
         yield pathlib.Path.home() / "trunk"
         yield pathlib.Path.home() / "chromiumos"
@@ -68,6 +69,34 @@ def locate_cros_checkout():
             return path.resolve()
 
     raise FileNotFoundError("Unable to locate a ChromiumOS checkout")
+
+
+def get_default_build_dir(ec_dir):
+    """Return the default Zephyr build directory for ec_dir.
+
+    In CitC checkouts, returns /build/zephyr inside the cros_sdk chroot and
+    <xdg_state_home>/cros/cog/workspaces/<workspace_id>/out/build/zephyr
+    outside the chroot (matching cros_sdk's default CitC out directory).
+    Otherwise, returns <ec_dir>/build/zephyr.
+    """
+    ec_dir = pathlib.Path(ec_dir)
+    ec_path = ec_dir.resolve()
+    if ec_path.is_relative_to("/mnt/host/source"):
+        if os.getenv("CROS_COG_WORKSPACE_ID"):
+            return pathlib.Path("/build/zephyr")
+        return ec_dir / "build/zephyr"
+
+    for parent in (ec_path, *ec_path.parents):
+        id_file = parent / ".citc/workspace_id"
+        if id_file.is_file():
+            workspace_id = id_file.read_text(encoding="utf-8").strip()
+            state_home = os.getenv("XDG_STATE_HOME") or (
+                pathlib.Path.home() / ".local/state"
+            )
+            workspaces_dir = pathlib.Path(state_home) / "cros/cog/workspaces"
+            return workspaces_dir / workspace_id / "out/build/zephyr"
+
+    return ec_dir / "build/zephyr"
 
 
 def read_kconfig_file(path):

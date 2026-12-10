@@ -230,4 +230,21 @@ void ap_pwrseq_task_start(void);
  */
 k_tid_t get_ap_pwrseq_thread(void);
 
+/**
+ * @brief Diagnostic snapshot of the current AP power state and signals.
+ */
+struct ap_power_info {
+	int state;
+	const char *state_name;
+	uint32_t in_signals;
+};
+
+/**
+ * @brief Retrieve the current AP power state, name, and signal bitmask.
+ *
+ * @param info Pointer to output structure.
+ * @retval 0 on success, negative errno on failure.
+ */
+int ap_power_get_info(struct ap_power_info *info);
+
 #endif /* PLATFORM_EC_ZEPHYR_INCLUDE_AP_POWER_AP_POWER_INTERFACE_H_ */

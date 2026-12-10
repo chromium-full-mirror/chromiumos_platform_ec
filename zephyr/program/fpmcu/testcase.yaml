@@ -173,7 +173,7 @@ tests:
   panic_data:
     extra_configs:
     - CONFIG_HW_TEST_PANIC_DATA=y
-    - CONFIG_PLATFORM_EC_DEBUG_ASSERT_REBOOTS=y
+    - CONFIG_ASSERT=y
     - CONFIG_PLATFORM_EC_PANIC_STRIP_GPR=n
     extra_conf_files:
     - prj_hw_tests.conf
@@ -232,6 +232,11 @@ tests:
     - CONFIG_PM=n
     extra_conf_files:
     - prj_hw_tests.conf
+  rollback_lock:
+    extra_configs:
+    - CONFIG_HW_TEST_ROLLBACK_LOCK=y
+    extra_conf_files:
+    - prj_hw_tests.conf
   rollback_lock_panic:
     extra_configs:
     - CONFIG_HW_TEST_ROLLBACK_LOCK_PANIC=y
@@ -246,6 +251,11 @@ tests:
   rtc_npcx9:
     extra_configs:
     - CONFIG_HW_TEST_RTC_NPCX9=y
+    extra_conf_files:
+    - prj_hw_tests.conf
+  rwsig_info:
+    extra_configs:
+    - CONFIG_HW_TEST_RWSIG_INFO=y
     extra_conf_files:
     - prj_hw_tests.conf
   sbrk:

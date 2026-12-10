@@ -5,6 +5,8 @@
 
 #include "console.h"
 #include "driver/amd_stb.h"
+#include "driver/amd_stt.h"
+#include "driver/sb_rmi.h"
 #include "ec_app_main.h"
 #include "gpio.h"
 #include "gpio/gpio_int.h"
@@ -33,6 +35,10 @@
 #include <dt-bindings/buttons.h>
 
 void set_initial_pwrbtn_state(void);
+
+FAKE_VALUE_FUNC(int, sb_rmi_mailbox_xfer, int, uint32_t, uint32_t *);
+FAKE_VALUE_FUNC(int, board_get_soc_temp_mk, int *);
+FAKE_VALUE_FUNC(int, board_get_ambient_temp_mk, int *);
 
 /* All emulated GPIOS are on one device */
 #define GPIO_DEVICE \
@@ -553,6 +559,12 @@ ZTEST(amd_power, test_power_stb_dump_cmd)
 
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "amdstbdump"));
 	zassert_true(amd_stb_dump_in_progress());
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "stt debug"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "stt apu 300000"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "stt ambient 300000"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "stt gpu 300000"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "stt debug"));
 }
 
 ZTEST(amd_power, test_power_stb_dump_interrupt)
@@ -920,6 +932,53 @@ ZTEST(amd_power, test_power_button_init_ap_idle)
 	zassert_equal(0, interrupt_pwr_btn_monitor_fake.call_count,
 		      "Interrupt pin asserted only %d times.",
 		      interrupt_pwr_btn_monitor_fake.call_count);
+}
+
+static void verify_power_button_init_preserves_press(uint32_t reset_flag)
+{
+	static const struct device *gpio_dev = GPIO_DEVICE;
+
+	/* Clear our counts */
+	RESET_FAKE(interrupt_pwr_btn_monitor);
+
+	system_set_reset_flags(reset_flag);
+
+	/*
+	 * Lock scheduling so power_button_task cannot consume
+	 * PWRBTN_STATE_PRESSED before set_initial_pwrbtn_state() runs.
+	 */
+	k_sched_lock();
+	power_button_simulate_press(300);
+	set_initial_pwrbtn_state();
+	k_sched_unlock();
+
+	zassert_false(system_get_reset_flags() & reset_flag);
+
+	/* Let power_button_task drive PWRBTN_OUT_PIN low for the press */
+	k_sleep(K_MSEC(50));
+	zassert_equal(gpio_emul_output_get(gpio_dev, PWRBTN_OUT_PIN), 0);
+
+	/*
+	 * Wait for the simulated 300 ms press to release and for the chipset
+	 * task's 1 s G3->S5 signal wait to time out back to G3.
+	 */
+	k_sleep(K_MSEC(1000));
+	zassert_equal(gpio_emul_output_get(gpio_dev, PWRBTN_OUT_PIN), 1);
+	zassert_equal(power_get_state(), POWER_G3, "power_state=%d",
+		      power_get_state());
+	zassert_equal(2, interrupt_pwr_btn_monitor_fake.call_count,
+		      "Interrupt pin asserted only %d times.",
+		      interrupt_pwr_btn_monitor_fake.call_count);
+}
+
+ZTEST(amd_power, test_power_button_init_ap_off_already_pressed)
+{
+	verify_power_button_init_preserves_press(EC_RESET_FLAG_AP_OFF);
+}
+
+ZTEST(amd_power, test_power_button_init_ap_idle_already_pressed)
+{
+	verify_power_button_init_preserves_press(EC_RESET_FLAG_AP_IDLE);
 }
 
 ZTEST(amd_power, test_power_button_sysjump_init_pressed)

@@ -2,12 +2,22 @@ common:
   platform_allow:
     - native_sim
 tests:
-  debug_assert.default:
+  debug_assert.verbose:
     extra_configs:
-      - CONFIG_ASSERT_NO_FILE_INFO=n
+      - CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_VERBOSE=y
   debug_assert.normal:
     extra_configs:
       - CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_NORMAL=y
-  debug_assert.no_file_info:
+  debug_assert.terse:
     extra_configs:
-      - CONFIG_ASSERT_NO_FILE_INFO=y
+      - CONFIG_ASSERT_MODULE_DEFAULT_LEVEL_TERSE=y
+  debug_assert.disabled:
+    extra_configs:
+      - CONFIG_ASSERT=n
+      - CONFIG_SHELL=y
+      - CONFIG_SERIAL=y
+      - CONFIG_SHELL_BACKEND_DUMMY=y
+      - CONFIG_SHELL_BACKEND_DUMMY_BUF_SIZE=1000
+      - CONFIG_SHELL_BACKEND_SERIAL=n
+      - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH=y
+      - CONFIG_PLATFORM_EC_CONSOLE_CMD_CRASH_NESTED=y

@@ -23,6 +23,8 @@
 
 #include <string.h>
 
+#include <zephyr/shell/shell.h>
+
 #define CPRINTS(format, args...) cprints(CC_KEYBOARD, format, ##args)
 
 /* Buttons state. */
@@ -193,18 +195,19 @@ static void simulate_key(int row, int col, int pressed)
 	mkbp_fifo_add((uint8_t)EC_MKBP_EVENT_KEY_MATRIX, simulated_key);
 }
 
-static int command_mkbp_keyboard_press(int argc, const char **argv)
+static int command_mkbp_keyboard_press(const struct shell *sh, size_t argc,
+				       const char **argv)
 {
 	if (argc == 1) {
 		int c, r;
 
-		ccputs("Simulated keys:\n");
+		shell_print(sh, "Simulated keys:");
 		for (c = 0; c < keyboard_cols; ++c) {
 			if (simulated_key[c] == 0)
 				continue;
 			for (r = 0; r < KEYBOARD_ROWS; ++r)
 				if (simulated_key[c] & BIT(r))
-					ccprintf("\t%d %d\n", c, r);
+					shell_print(sh, "\t%d %d", c, r);
 		}
 	} else if (argc == 2 && !strncmp(argv[1], "clear", 6)) {
 		int c, r;
@@ -222,11 +225,11 @@ static int command_mkbp_keyboard_press(int argc, const char **argv)
 
 		c = strtoi(argv[1], &e, 0);
 		if (*e || c < 0 || c >= keyboard_cols)
-			return EC_ERROR_PARAM1;
+			return -EINVAL;
 
 		r = strtoi(argv[2], &e, 0);
 		if (*e || r < 0 || r >= KEYBOARD_ROWS)
-			return EC_ERROR_PARAM2;
+			return -EINVAL;
 
 		if (argc == 3) {
 			/* Simulate a press and release */
@@ -235,15 +238,17 @@ static int command_mkbp_keyboard_press(int argc, const char **argv)
 		} else {
 			p = strtoi(argv[3], &e, 0);
 			if (*e || p < 0 || p > 1)
-				return EC_ERROR_PARAM3;
+				return -EINVAL;
 
 			simulate_key(r, c, p);
 		}
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(kbpress, command_mkbp_keyboard_press,
-			"[col row [0 | 1]]", "Simulate keypress");
+SHELL_CMD_ARG_REGISTER(kbpress, NULL,
+		       "Simulate keypress\n"
+		       "Usage: kbpress [col row [0 | 1]]",
+		       command_mkbp_keyboard_press, 1, 3);
 
 #endif /* !defined(HAS_TASK_KEYSCAN) */

@@ -71,8 +71,9 @@ ZTEST(shell, test_shell_stop_read_raw_data)
 
 ZTEST(shell, test_help_command)
 {
-	/* Verify that the `help` subcommand works for a random command */
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "accelinfo help"));
+	/* Verify that the `--help` option works for a random command */
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "accelinfo --help"),
+		      SHELL_CMD_HELP_PRINTED);
 }
 
 ZTEST(shell, test_rx_bypass)
@@ -85,4 +86,34 @@ ZTEST(shell, test_rx_bypass)
 	 * we cannot pull values from the uart buffer directly.
 	 */
 	zassert_equal(-1, uart_getc());
+}
+
+extern int irq_count[];
+void sys_trace_isr_enter_user(void);
+
+uint32_t __get_IPSR(void)
+{
+	return 16;
+}
+
+ZTEST(shell, test_irq_command)
+{
+	sys_trace_isr_enter_user();
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "irq"));
+	irq_count[0] = 0;
+}
+
+ZTEST(shell, test_mkbp_kbpress_command)
+{
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress 1 2 1"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress clear"));
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "kbpress 1 2"));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress -1 0"),
+		      -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress 0 -1"),
+		      -EINVAL);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "kbpress 0 0 2"),
+		      -EINVAL);
 }

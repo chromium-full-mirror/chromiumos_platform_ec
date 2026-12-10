@@ -105,6 +105,7 @@ ZTEST(rollback, test_erased_flash)
 	/* Update rollback version should fail when no valid regions exist */
 	zassert_equal(rollback_update_version(0), EC_ERROR_UNKNOWN);
 	zassert_equal(rollback_get_minimum_version(), -1);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackinfo"), -EIO);
 }
 
 ZTEST(rollback, test_entropy_trivial)
@@ -471,14 +472,23 @@ ZTEST(rollback, test_console_rollbackupdate)
 ZTEST(rollback, test_console_rollbackupdate_bad_parameters)
 {
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate"),
-		      EC_ERROR_PARAM_COUNT);
+		      -EINVAL);
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate -1"),
-		      EC_ERROR_PARAM1);
+		      -EINVAL);
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate abc"),
-		      EC_ERROR_PARAM1);
+		      -EINVAL);
 
 	/* Make sure that rollback minimum version was not changed. */
 	zassert_equal(rollback_get_minimum_version(), 0);
+
+	/* Erase both rollback regions so rollbackinfo fails with -EIO */
+	zassert_ok(crec_flash_erase(ROLLBACK0_ADDR, ROLLBACK0_SIZE));
+	zassert_ok(crec_flash_erase(ROLLBACK1_ADDR, ROLLBACK1_SIZE));
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackinfo"), -EIO);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate 1"),
+		      -EIO);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackaddent"),
+		      -EIO);
 }
 
 ZTEST(rollback, test_console_rollbackaddent_rng)

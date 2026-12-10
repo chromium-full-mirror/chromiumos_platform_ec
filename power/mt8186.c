@@ -240,6 +240,9 @@ DECLARE_DEFERRED(chipset_force_shutdown_button);
 
 void chipset_power_on(void)
 {
+	if (!chipset_in_or_transitioning_to_state(CHIPSET_STATE_ANY_OFF))
+		return;
+
 	is_exiting_off = true;
 	chipset_exit_hard_off();
 }
@@ -443,8 +446,9 @@ enum power_state power_handle_state(enum power_state state)
 
 	case POWER_S0:
 #ifdef CONFIG_PLATFORM_EC_POWERSEQ_MTK_FW_SUSPEND
-		/* Off state exited. */
-		is_exiting_off = false;
+		/* Off state exited once AP releases suspend signal. */
+		if (!(power_get_signals() & IN_SUSPEND_ASSERTED))
+			is_exiting_off = false;
 #endif
 		if (next_state != POWER_S0)
 			return POWER_S0S3;

@@ -258,27 +258,29 @@ DECLARE_HOOK(HOOK_TICK, update_leds, HOOK_PRIO_DEFAULT);
 #endif /* CONFIG_LED_PWM_TASK_DISABLED */
 
 #ifdef CONFIG_CMD_LEDTEST
-static int command_ledtest(int argc, const char **argv)
+static int command_ledtest(const struct shell *sh, size_t argc,
+			   const char **argv)
 {
 	int enable;
 	int pwm_led_id;
 	int led_id;
 
 	if (argc < 2)
-		return EC_ERROR_PARAM_COUNT;
+		return -EINVAL;
 
 	pwm_led_id = atoi(argv[1]);
 	if ((pwm_led_id < 0) || (pwm_led_id >= CONFIG_LED_PWM_COUNT))
-		return EC_ERROR_PARAM1;
+		return -EINVAL;
 	led_id = supported_led_ids[pwm_led_id];
 
 	if (argc == 2) {
-		ccprintf("PWM LED %d: led_id=%d, auto_control=%d\n", pwm_led_id,
-			 led_id, led_auto_control_is_enabled(led_id) != 0);
-		return EC_SUCCESS;
+		shell_print(sh, "PWM LED %d: led_id=%d, auto_control=%d",
+			    pwm_led_id, led_id,
+			    led_auto_control_is_enabled(led_id) != 0);
+		return 0;
 	}
 	if (!parse_bool(argv[2], &enable))
-		return EC_ERROR_PARAM2;
+		return -EINVAL;
 
 	/* Inverted because this drives auto control. */
 	led_auto_control(led_id, !enable);
@@ -300,11 +302,12 @@ static int command_ledtest(int argc, const char **argv)
 		else if (!strncmp(argv[3], "off", 3))
 			set_pwm_led_color(pwm_led_id, -1);
 		else
-			return EC_ERROR_PARAM3;
+			return -EINVAL;
 	}
 
-	return EC_SUCCESS;
+	return 0;
 }
-DECLARE_CONSOLE_COMMAND(ledtest, command_ledtest,
-			"<pwm led idx> <enable|disable> [color|off]", "");
+SHELL_CMD_REGISTER(ledtest, NULL,
+		   SHELL_HELP("", "<pwm led idx> <enable|disable> [color|off]"),
+		   command_ledtest);
 #endif /* defined(CONFIG_CMD_LEDTEST) */

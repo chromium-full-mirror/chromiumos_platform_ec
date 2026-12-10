@@ -123,13 +123,13 @@
 			gpios = <RTS5912_GPIO021 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH)>;
 		};
 
-		/* ACPRESENT */
-		gpio_acpresent: acpresent{
-			gpios = <RTS5912_GPIO090 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH | GPIO_VOLTAGE_1P8)>;
+		/* EC_B10 */
+		gpio_ec_b10: ec_b10{
+			gpios = <RTS5912_GPIO090 GPIO_INPUT>;
 		};
 		/* EC_SSD_PLN */
 		gpio_ec_ssd_pln: ec_ssd_pln {
-			gpios = <RTS5912_GPIO088 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <RTS5912_GPIO088 GPIO_INPUT>;
 		};
 		/* EC_A8 EC_EDP_BL_LS_EN */
 		gpio_ec_edp_bl_ls_en: ec_edp_bl_ls_en {
@@ -141,7 +141,7 @@
 		};
 		/* EC_B1 EC_EN_EDP_BL*/
 		gpio_ec_edp_bl: ec_edp_bl {
-			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+			gpios = <RTS5912_GPIO120 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_LOW)>;
 		};
 		/* EC_PD0_INT */
 		gpio_ec_pd0_int: ec_pd0_int {
@@ -170,10 +170,6 @@
 		/* EC_D2 CAM_AE_PRIV_SOC_R */
 		gpio_cam_ae_priv_soc_r: cam_ae_priv_soc_r {
 			gpios = <RTS5912_GPIO125 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH)>;
-		};
-		/* EC_E1 EC_ISH_INT_ODL */
-		gpio_ec_ish_int_odl: ec_ish_int_odl {
-			gpios = <RTS5912_GPIO126 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH)>;
 		};
 		/* PROJECT_ID */
 		gpio_project_id: project_id {
@@ -206,8 +202,6 @@
 			<RTS5912_GPIO028 0>,	/* EC_KB_F11_LED */
 			<RTS5912_GPIO122 0>,	/* EC_SOC_EDP_BL_EN */
 			<RTS5912_GPIO016 0>,	/* EC_SMB3_SCL_R */
-			<RTS5912_GPIO128 0>,	/* EC_F1 */
-			<RTS5912_GPIO130 0>,	/* SPI_FLASH2_HOLD_R */
 			<RTS5912_GPIO111 0>,	/* EC_FLASH_SPI_CLK */
 			<RTS5912_GPIO107 0>,	/* EC_FLASH_SPI_CS_N */
 			<RTS5912_GPIO108 0>,	/* EC_STRAP0 EC_FLASH_SPI_MOSI_R */
