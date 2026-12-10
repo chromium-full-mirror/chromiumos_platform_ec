@@ -223,6 +223,10 @@ void battery_get_params(struct batt_params *batt)
 	if (!battery_flag(&flag) && (flag & MM8013_FLAG_CHG))
 		batt_new.flags |= BATT_FLAG_WANT_CHARGE;
 
+	batt_new.display_charge = batt->display_charge;
+	battery_compensate_params(&batt_new);
+	board_battery_compensate_params(&batt_new);
+
 batt_out:
 	/* Update visible battery parameters */
 	memcpy(batt, &batt_new, sizeof(*batt));

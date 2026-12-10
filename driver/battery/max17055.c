@@ -329,6 +329,10 @@ void battery_get_params(struct batt_params *batt)
 	if (battery_status(&batt_new.status))
 		batt_new.flags |= BATT_FLAG_BAD_STATUS;
 
+	batt_new.display_charge = batt->display_charge;
+	battery_compensate_params(&batt_new);
+	board_battery_compensate_params(&batt_new);
+
 batt_out:
 	/* Update visible battery parameters */
 	memcpy(batt, &batt_new, sizeof(*batt));

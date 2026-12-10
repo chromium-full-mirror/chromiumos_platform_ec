@@ -333,6 +333,13 @@ void battery_get_params(struct batt_params *batt)
 		batt->desired_voltage = battery_get_info()->voltage_max;
 		batt->desired_current = 4096;
 	}
+
+	if (batt->is_present == BP_YES) {
+		battery_compensate_params(batt);
+		board_battery_compensate_params(batt);
+	} else {
+		batt->display_charge = 0;
+	}
 }
 
 /* Wait until battery is totally stable */

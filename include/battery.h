@@ -525,9 +525,6 @@ extern struct i2c_stress_test_dev battery_i2c_stress_test_dev;
  * was seeing the compensated charge. Now we do it in EC. It has more
  * knowledge on the charger and the battery. So, it can perform more
  * granular and precise compensation.
- *
- * TODO: Currently, this is applied only to smart battery. Apply it to other
- *       battery drivers as needed.
  */
 void battery_compensate_params(struct batt_params *batt);
 
