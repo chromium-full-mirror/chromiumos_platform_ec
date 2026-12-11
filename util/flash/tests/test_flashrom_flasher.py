@@ -982,6 +982,83 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
             <= bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"]
         )
 
+    @patch("time.sleep")
+    def test_servod_ec_spi_vref_and_hold_cold_reset_controls(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Honor servod ec_spi_vref/ec_spi_hold_cold_reset and warn on bad values."""
+        del mock_sleep
+        # Servod overrides unlisted board to pp1800 + hold cold_reset.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={
+                "ec_spi_vref": "pp1800",
+                "ec_spi_hold_cold_reset": "yes",
+            },
+        )
+        args = MagicMock(
+            board="future_reef_model",
+            chip="npcx_spi",
+            dry_run=False,
+            raiden=False,
+        )
+        NpcxSpiFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+        servo.set.assert_any_call("cold_reset", "on")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Empty ec_spi_vref falls back to chip default (pp1800 for it8xxx2).
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="krabby", chip="it8xxx2", dry_run=False, raiden=False
+        )
+        FlashromFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+
+        # Explicit pp3300 override from servod wins over fallback list.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "pp3300", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="future_3300_board",
+            chip="it8xxx2",
+            dry_run=False,
+            raiden=False,
+        )
+        FlashromFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp3300")
+
+        # Listed reef board still holds cold_reset if servod reports "no".
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="pyro", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        NpcxSpiFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Unrecognized non-empty ec_spi_vref logs a warning and falls back.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "1800mv"},
+        )
+        args = MagicMock(
+            board="pyro", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        with self.assertLogs("flash.flashrom_flasher", level="WARNING") as logs:
+            NpcxSpiFlasher(servo, args).prepare_dut()
+        self.assertTrue(
+            any("unrecognized ec_spi_vref" in msg for msg in logs.output)
+        )
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -608,6 +608,61 @@ exit 0
                 self.assertIn("SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash)
                 self.assertIn("SET cold_reset:off", pre_flash)
 
+    def test_bash_honors_servod_ec_spi_vref_and_hold_cold_reset(self) -> None:
+        """Bash util/flash_ec honors servod ec_spi_vref/hold_cold_reset."""
+        result, calls = self._run_bash_flashrom(
+            board="future_reef_model",
+            chip="npcx_spi",
+            servo_type="servo_v4_with_servo_micro_and_ccd_cr50",
+            active_dut_controller="servo_micro",
+            extra_controls={
+                "ec_spi_vref": "pp1800",
+                "ec_spi_hold_cold_reset": "yes",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+        self.assertIn("SET cold_reset:on", pre_flash)
+        self.assertNotIn("SET cold_reset:off", pre_flash)
+
+        # Empty ec_spi_vref preserves it8xxx2 pp1800 chip default.
+        result, calls = self._run_bash_flashrom(
+            board="krabby",
+            chip="it8xxx2",
+            extra_controls={
+                "ec_spi_vref": "",
+                "ec_spi_hold_cold_reset": "no",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+
+        # Unrecognized non-empty ec_spi_vref warns and falls back safely.
+        result, calls = self._run_bash_flashrom(
+            board="pyro",
+            chip="npcx_spi",
+            extra_controls={
+                "ec_spi_vref": "1800mv",
+                "ec_spi_hold_cold_reset": "no",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("Ignoring unrecognized ec_spi_vref value", result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+        self.assertNotIn("SET cold_reset:off", pre_flash)
+
 
 if __name__ == "__main__":
     unittest.main()

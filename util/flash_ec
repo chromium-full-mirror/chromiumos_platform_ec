@@ -1498,15 +1498,42 @@ function flash_flashrom() {
 	# Eventually remove ite_spi_ccd_i2c once all references are removed
 	if ! on_raiden || [[ "${SERVO_TYPE}" =~ "servo_micro" ]] ; then
 		local BOARD_LOWER="${BOARD,,}"
-		if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD_LOWER}"; then
-			SPI_VOLTAGE="pp1800"
-		elif [[ "${CHIP}" == "ite_spi" ||
-		        "${CHIP}" == "ite_spi_ccd_i2c" ||
-		        "${CHIP}" == "ite_spi_ccd_uart" ||
-			"${CHIP}" == "it8xxx2" ]]; then
-			SPI_VOLTAGE="pp1800"
-		else
-			SPI_VOLTAGE="pp3300"
+		SPI_VOLTAGE=""
+		if dut_has_control ec_spi_vref; then
+			local SERVO_EC_SPI_VREF
+			SERVO_EC_SPI_VREF="$(dut_control_get ec_spi_vref || true)"
+			if [[ "${SERVO_EC_SPI_VREF}" == "pp1800" ||
+			      "${SERVO_EC_SPI_VREF}" == "pp3300" ]]; then
+				SPI_VOLTAGE="${SERVO_EC_SPI_VREF}"
+			elif [[ -n "${SERVO_EC_SPI_VREF}" ]]; then
+				warn "Ignoring unrecognized ec_spi_vref value:" \
+				     "${SERVO_EC_SPI_VREF}"
+			fi
+		fi
+		if [[ -z "${SPI_VOLTAGE}" ]]; then
+			if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD_LOWER}"; then
+				SPI_VOLTAGE="pp1800"
+			elif [[ "${CHIP}" == "ite_spi" ||
+			        "${CHIP}" == "ite_spi_ccd_i2c" ||
+			        "${CHIP}" == "ite_spi_ccd_uart" ||
+				"${CHIP}" == "it8xxx2" ]]; then
+				SPI_VOLTAGE="pp1800"
+			else
+				SPI_VOLTAGE="pp3300"
+			fi
+		fi
+
+		# Check static reef-family list before servod's ec_spi_hold_cold_reset
+		# because ec_common.xml defaults that control to "no"; this keeps
+		# listed boards protected even when servod uses an un-overridden base.
+		local HOLD_COLD_RESET=0
+		if in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
+		   "${BOARD_LOWER}"; then
+			HOLD_COLD_RESET=1
+		elif dut_has_control ec_spi_hold_cold_reset &&
+		     [[ "$(dut_control_get ec_spi_hold_cold_reset || true)" \
+		        == "yes" ]]; then
+			HOLD_COLD_RESET=1
 		fi
 
 		dut_control cold_reset:on
@@ -1518,8 +1545,7 @@ function flash_flashrom() {
 			# Set GP_SEL# as low then start ec
 			dut_control fw_up:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
-			   "${BOARD_LOWER}"; then
+			if [[ "${HOLD_COLD_RESET}" -eq 0 ]]; then
 				dut_control cold_reset:off
 			fi
 		# Gang programmer mode for npcx_spi requires using dev_mode
@@ -1529,8 +1555,7 @@ function flash_flashrom() {
 
 			dut_control dev_mode:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
-			   "${BOARD_LOWER}"; then
+			if [[ "${HOLD_COLD_RESET}" -eq 0 ]]; then
 				dut_control cold_reset:off
 			fi
 		fi

@@ -58,6 +58,7 @@ BOARDS_HOLD_COLD_RESET_DBG_HDR = frozenset(
 # Boards whose EC SPI flash operates at 1.8 V (e.g. W25Q40EW/GD25LQ40).
 BOARDS_SPI_1800MV = BOARDS_HOLD_COLD_RESET_DBG_HDR | frozenset({"gru", "kevin"})
 
+_VALID_SPI_VREF = frozenset({"pp1800", "pp3300"})
 _ITE_SPI_CHIPS = frozenset(
     {
         "ite_spi",
@@ -104,6 +105,39 @@ class FlashromFlasher(BaseEcFlasher):
             prefix = ""
         return self.servo.get(f"{prefix}serialname", default="")
 
+    def _resolve_spi_vref(self, board: str, chip: str) -> str:
+        """Determine spi1_vref voltage from servod, board list, or chip."""
+        if self.servo and self.servo.has_control("ec_spi_vref"):
+            servo_vref = self.servo.get("ec_spi_vref", default="")
+            if isinstance(servo_vref, str):
+                servo_vref = servo_vref.strip()
+                if servo_vref in _VALID_SPI_VREF:
+                    return servo_vref
+                if servo_vref:
+                    logger.warning(
+                        "Ignoring unrecognized ec_spi_vref value: %r",
+                        servo_vref,
+                    )
+        if board in BOARDS_SPI_1800MV or chip in _ITE_SPI_CHIPS:
+            return "pp1800"
+        return "pp3300"
+
+    def _should_hold_cold_reset_dbg_hdr(self, board: str) -> bool:
+        """Return True if cold_reset must stay asserted over a debug header.
+
+        Checks BOARDS_HOLD_COLD_RESET_DBG_HDR before servod's
+        ec_spi_hold_cold_reset because ec_common.xml defaults that control to
+        "no", keeping listed reef-family boards protected even when servod runs
+        an un-overridden base config.
+        """
+        if board in BOARDS_HOLD_COLD_RESET_DBG_HDR:
+            return True
+        if self.servo and self.servo.has_control("ec_spi_hold_cold_reset"):
+            val = self.servo.get("ec_spi_hold_cold_reset", default="")
+            if isinstance(val, str) and val.strip() == "yes":
+                return True
+        return False
+
     def prepare_dut(self) -> None:
         """Configure SPI muxes, voltages, and resets prior to SPI flashing."""
         if not self.servo:
@@ -115,11 +149,8 @@ class FlashromFlasher(BaseEcFlasher):
         servo_type = self.servo.get("servo_type", default="")
         dbg_hdr = not self.on_raiden() or "servo_micro" in servo_type
 
-        vref = "pp3300"
-        if board in BOARDS_SPI_1800MV or chip in _ITE_SPI_CHIPS:
-            vref = "pp1800"
-
         if dbg_hdr:
+            vref = self._resolve_spi_vref(board, chip)
             for ctrl in ["spi1_vref", "spi1_buf_en"]:
                 self.servo.save_state(ctrl)
 
@@ -133,7 +164,7 @@ class FlashromFlasher(BaseEcFlasher):
             except ServoError:
                 pass
 
-        hold_reset = board in BOARDS_HOLD_COLD_RESET_DBG_HDR and dbg_hdr
+        hold_reset = dbg_hdr and self._should_hold_cold_reset_dbg_hdr(board)
 
         if chip in _ITE_SPI_CHIPS:
             self.servo.save_state("fw_up")
