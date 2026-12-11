@@ -79,7 +79,7 @@ config PLATFORM_EC_USB_PD_INITIAL_DEBUG_LEVEL
 
 config PLATFORM_EC_USB_PD_DEBUG_INTERVALS
 	bool "Whether to build USB PD interval debugging support"
-	default false
+	default n
 	help
 	  Enable this to build a framework to record custom time intervals and
 	  print them out at convenient points with respect to each USB-C port.
@@ -88,7 +88,7 @@ config PLATFORM_EC_USB_PD_DEBUG_INTERVALS
 
 config PLATFORM_EC_USB_PD_FLAGS
 	bool "Whether to build USB PD flag support"
-	default 1
+	default y
 	help
 	  Enable this to support checking the USB PD configuration via flags.
 	  The usb_pd_flags modules provides functions such as
@@ -99,7 +99,7 @@ if PLATFORM_EC_USB_PD_FLAGS
 
 config PLATFORM_EC_USB_PD_RUNTIME_FLAGS
 	bool "Whether to set PD flags at runtime"
-	default false
+	default n
 	help
 	  Sets PD flag values at runtime instead of based on static CONFIG_*
 	  settings. The usb_pd_flags module provides functions such as
