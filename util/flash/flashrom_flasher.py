@@ -23,7 +23,49 @@ logger = logging.getLogger(__name__)
 
 # Boards whose EC must stay in cold_reset while flashing over a debug header
 # (e.g. servo_micro); a running or crash-looping EC disturbs the SPI bus.
-BOARDS_HOLD_COLD_RESET_DBG_HDR = ("coral", "reef")
+BOARDS_HOLD_COLD_RESET_DBG_HDR = frozenset(
+    {
+        "alan",
+        "astronaut",
+        "babymega",
+        "babytiger",
+        "basking",
+        "bigdaddy",
+        "blacktip",
+        "blacktip360",
+        "blacktiplte",
+        "blue",
+        "bruce",
+        "coral",
+        "electro",
+        "epaulette",
+        "lava",
+        "nasher",
+        "nasher360",
+        "porbeagle",
+        "pyro",
+        "rabbid",
+        "reef",
+        "robo",
+        "robo360",
+        "sand",
+        "santa",
+        "snappy",
+        "whitetip",
+    }
+)
+
+# Boards whose EC SPI flash operates at 1.8 V (e.g. W25Q40EW/GD25LQ40).
+BOARDS_SPI_1800MV = BOARDS_HOLD_COLD_RESET_DBG_HDR | frozenset({"gru", "kevin"})
+
+_ITE_SPI_CHIPS = frozenset(
+    {
+        "ite_spi",
+        "it8xxx2",
+        "ite_spi_ccd_i2c",
+        "ite_spi_ccd_uart",
+    }
+)
 
 
 class FlashromFlasher(BaseEcFlasher):
@@ -68,19 +110,13 @@ class FlashromFlasher(BaseEcFlasher):
             return
 
         chip = getattr(self.args, "chip", "")
-        board = getattr(self.args, "board", "")
+        raw_board = getattr(self.args, "board", "")
+        board = raw_board.lower().strip() if isinstance(raw_board, str) else ""
         servo_type = self.servo.get("servo_type", default="")
         dbg_hdr = not self.on_raiden() or "servo_micro" in servo_type
 
         vref = "pp3300"
-        if board in ("coral", "reef") or chip in (
-            "ite_spi",
-            "it8xxx2",
-            "ite_spi_ccd_i2c",
-            "ite_spi_ccd_uart",
-            "npcx_int_spi",
-            "npcx_spi",
-        ):
+        if board in BOARDS_SPI_1800MV or chip in _ITE_SPI_CHIPS:
             vref = "pp1800"
 
         if dbg_hdr:
@@ -99,12 +135,7 @@ class FlashromFlasher(BaseEcFlasher):
 
         hold_reset = board in BOARDS_HOLD_COLD_RESET_DBG_HDR and dbg_hdr
 
-        if chip in (
-            "ite_spi",
-            "it8xxx2",
-            "ite_spi_ccd_i2c",
-            "ite_spi_ccd_uart",
-        ):
+        if chip in _ITE_SPI_CHIPS:
             self.servo.save_state("fw_up")
             self.servo.set("cold_reset", "on")
             self.servo.set("fw_up", "on")

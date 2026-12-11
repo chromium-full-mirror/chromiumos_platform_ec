@@ -5,6 +5,9 @@
 
 """Unit tests for FlashromFlasher."""
 
+from collections.abc import Mapping
+import pathlib
+import re
 import subprocess
 import unittest
 from unittest.mock import call
@@ -12,8 +15,10 @@ from unittest.mock import MagicMock
 from unittest.mock import mock_open
 from unittest.mock import patch
 
+from flash import flashrom_flasher
 from flash.flashrom_flasher import FlashromFlasher
 from flash.helpers import FmapArea
+from flash.npcx_flasher import NpcxSpiFlasher
 from flash.servo_utils import ServoDriver
 from flash.servo_utils import ServoError
 
@@ -832,6 +837,149 @@ class TestFlashromRegionSelection(unittest.TestCase):
                 "-w",
                 "/tmp/dir/flash_temp.bin",
             ],
+        )
+
+
+class TestFlashromSpiVoltageAndParity(unittest.TestCase):
+    """Regression tests for 1.8V/3.3V SPI vref, cold_reset, and bash parity."""
+
+    def _make_servo(
+        self,
+        servo_type: str = "servo_micro",
+        controls: Mapping[str, str] | None = None,
+    ) -> MagicMock:
+        ctrl_values = dict(controls or {})
+        servo = MagicMock()
+        servo.has_control.side_effect = lambda ctrl: ctrl in ctrl_values
+        servo.get.side_effect = lambda ctrl, default="": (
+            servo_type
+            if ctrl == "servo_type"
+            else ctrl_values.get(ctrl, default)
+        )
+        return servo
+
+    def test_reef_family_1800mv_and_hold_cold_reset(self) -> None:
+        """Reef/coral boards use pp1800 and hold cold_reset (b/583739343)."""
+        reef_boards = (
+            "pyro",
+            "PYRO",
+            "  Snappy ",
+            "sand",
+            "electro",
+            "nasher",
+            "basking",
+            "alan",
+            "bigdaddy",
+            "astronaut",
+            "lava",
+            "nasher360",
+            "coral",
+            "reef",
+        )
+        for servo_type in ("servo_micro", "servo_v2"):
+            for board in reef_boards:
+                with self.subTest(servo=servo_type, board=board):
+                    servo = self._make_servo(servo_type=servo_type)
+                    args = MagicMock(
+                        board=board,
+                        chip="npcx_spi",
+                        dry_run=False,
+                        raiden=False,
+                    )
+                    NpcxSpiFlasher(servo, args).prepare_dut()
+                    servo.set.assert_any_call("spi1_vref", "pp1800")
+                    servo.set.assert_any_call("cold_reset", "on")
+                    self.assertNotIn(
+                        call("cold_reset", "off"),
+                        servo.set.call_args_list,
+                    )
+
+    def test_legacy_gru_kevin_1800mv_without_holding_cold_reset(self) -> None:
+        """gru/kevin use pp1800 without holding cold_reset."""
+        for board in ("gru", "kevin"):
+            with self.subTest(board=board):
+                servo = self._make_servo(servo_type="servo_micro")
+                args = MagicMock(
+                    board=board, chip="npcx_spi", dry_run=False, raiden=False
+                )
+                FlashromFlasher(servo, args).prepare_dut()
+                servo.set.assert_any_call("spi1_vref", "pp1800")
+                servo.set.assert_any_call("cold_reset", "off")
+
+    @patch("time.sleep")
+    def test_npcx_3300mv_boards_not_undervolted(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Non-reef npcx_spi (W25X40) and npcx_int_spi boards stay at pp3300."""
+        del mock_sleep
+        cases = (
+            ("npcx_spi", "eve"),
+            ("npcx_spi", "fizz"),
+            ("npcx_spi", "endeavour"),
+            ("npcx_spi", "excelsior"),
+            ("npcx_spi", "kalista"),
+            ("npcx_spi", "nami"),
+            ("npcx_spi", "nautilus"),
+            ("npcx_spi", "poppy"),
+            ("npcx_spi", "rammus"),
+            ("npcx_spi", "soraka"),
+            ("npcx_spi", "zoombini"),
+            ("npcx_spi", "buccaneer"),
+            ("npcx_spi", "helipilot"),
+            ("npcx_spi", "rosalia"),
+            ("npcx_spi", None),
+            ("npcx_int_spi", "atlas"),
+            ("npcx_int_spi", "nocturne"),
+            ("npcx_int_spi", "puff"),
+            ("npcx_int_spi", "volteer"),
+            ("npcx_int_spi", "grunt"),
+            ("npcx_int_spi", "octopus"),
+            ("npcx_int_spi", "zork"),
+        )
+        for chip, board in cases:
+            with self.subTest(chip=chip, board=board):
+                servo = self._make_servo(servo_type="servo_micro")
+                args = MagicMock(
+                    board=board, chip=chip, dry_run=False, raiden=False
+                )
+                NpcxSpiFlasher(servo, args).prepare_dut()
+                servo.set.assert_any_call("spi1_vref", "pp3300")
+                self.assertNotIn(
+                    call("spi1_vref", "pp1800"),
+                    servo.set.call_args_list,
+                )
+                servo.set.assert_any_call("cold_reset", "off")
+
+    def test_spi_board_lists_match_bash_flash_ec(self) -> None:
+        """Keep BOARDS_SPI_1800MV and BOARDS_HOLD_COLD_RESET_DBG_HDR synced."""
+        flash_ec_path = pathlib.Path(__file__).resolve().parents[2] / "flash_ec"
+        bash_src = flash_ec_path.read_text(encoding="utf-8")
+        bash_arrays = {}
+        for match in re.finditer(
+            r"^(BOARDS_(?:SPI_1800MV|HOLD_COLD_RESET_DBG_HDR))=\((.*?)\)",
+            bash_src,
+            re.M | re.S,
+        ):
+            entries = set()
+            for line in match.group(2).splitlines():
+                entries.update(line.split("#", 1)[0].split())
+            bash_arrays[match.group(1)] = entries
+
+        self.assertEqual(
+            flashrom_flasher.BOARDS_SPI_1800MV,
+            bash_arrays["BOARDS_SPI_1800MV"],
+        )
+        self.assertEqual(
+            flashrom_flasher.BOARDS_HOLD_COLD_RESET_DBG_HDR,
+            bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"],
+        )
+        self.assertTrue(
+            {"pyro", "sand", "snappy", "electro", "nasher", "astronaut", "lava"}
+            <= bash_arrays["BOARDS_SPI_1800MV"]
+        )
+        self.assertTrue(
+            {"pyro", "sand", "snappy", "electro", "nasher", "astronaut", "lava"}
+            <= bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"]
         )
 
 

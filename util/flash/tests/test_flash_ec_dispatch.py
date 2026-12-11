@@ -5,7 +5,7 @@
 
 """Tests for the FLASH_EC_IMPLEMENTATION dispatch in util/flash_ec."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import os
 import pathlib
 import signal
@@ -428,6 +428,185 @@ exit {tool_exit_code}
             any("cold_reset:off" in line for line in dry_lines[hold_idx:]),
             f"Unexpected cold_reset:off after hold: {dry_lines[hold_idx:]}",
         )
+
+
+class TestBashFlashEcSpiVrefAndReset(unittest.TestCase):
+    """End-to-end tests for bash util/flash_ec SPI vref and cold_reset."""
+
+    def setUp(self) -> None:
+        self.shflags = _find_shflags()
+        if self.shflags is None:
+            self.skipTest("shflags not found")
+
+    def _run_bash_flashrom(
+        self,
+        *,
+        board: str,
+        chip: str,
+        servo_type: str = "servo_v4_with_servo_micro",
+        active_dut_controller: str = "",
+        extra_controls: Mapping[str, str] | None = None,
+        extra_flags: Sequence[str] = (),
+        flashrom_size_exit: int = 0,
+        flashrom_size_stdout: str = "64",
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Runs bash util/flash_ec through flash_flashrom with fake tools."""
+        ctrl_map = dict(extra_controls or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            log_file = tmp_path / "calls.log"
+            log_file.write_text("", encoding="utf-8")
+            image_file = tmp_path / "ec.bin"
+            image_file.write_bytes(b"\x00" * 64)
+
+            info_cases = "\n".join(
+                f"    {k}) exit 0 ;;" for k in sorted(ctrl_map)
+            )
+            get_cases = "\n".join(
+                f'    {k}) echo "{v}" ;;' for k, v in sorted(ctrl_map.items())
+            )
+            dut_control_script = f"""#!/bin/bash
+log_file="{log_file}"
+args=()
+mode=""
+for arg in "$@"; do
+  case "${{arg}}" in
+    --port=*|--host=*) ;;
+    -i) mode="info" ;;
+    --value_only|-o) mode="get" ;;
+    *) args+=("${{arg}}") ;;
+  esac
+done
+if [[ "${{mode}}" == "info" ]]; then
+  ctrl="${{args[0]}}"
+  base="${{ctrl##*.}}"
+  case "${{base}}" in
+    cold_reset|spi1_vref|spi1_buf_en|dev_mode|fw_up) exit 0 ;;
+{info_cases}
+    *) exit 1 ;;
+  esac
+fi
+if [[ "${{mode}}" == "get" ]]; then
+  ctrl="${{args[0]}}"
+  base="${{ctrl##*.}}"
+  case "${{base}}" in
+    servo_type) echo "{servo_type}" ;;
+    active_dut_controller) echo "{active_dut_controller}" ;;
+    *serialname) echo "SM123" ;;
+{get_cases}
+    *) echo "off" ;;
+  esac
+  exit 0
+fi
+if [[ "${{#args[@]}}" -eq 1 && "${{args[0]}}" != *:* ]]; then
+  echo "${{args[0]}}:off"
+  exit 0
+fi
+echo "SET ${{args[*]}}" >> "${{log_file}}"
+"""
+            _write_executable(bin_dir / "dut-control", dut_control_script)
+            _write_executable(
+                bin_dir / "sudo",
+                f'#!/bin/bash\necho "SUDO $*" >> "{log_file}"\nexec "$@"\n',
+            )
+            _write_executable(
+                bin_dir / "timeout",
+                f"""#!/bin/bash
+echo "TIMEOUT $*" >> "{log_file}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -k|-s) shift 2 ;;
+    -*) shift ;;
+    *) shift; break ;;
+  esac
+done
+exec "$@"
+""",
+            )
+            _write_executable(
+                bin_dir / "flashrom",
+                f"""#!/bin/bash
+echo "FLASHROM $*" >> "{log_file}"
+for arg in "$@"; do
+  if [[ "${{arg}}" == "--flash-size" ]]; then
+    printf '%s\\n' "{flashrom_size_stdout}"
+    exit {flashrom_size_exit}
+  fi
+done
+exit 0
+""",
+            )
+            _write_executable(bin_dir / "sleep", "#!/bin/bash\nexit 0\n")
+
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+                SHFLAGS=str(self.shflags),
+                FLASH_EC_IMPLEMENTATION="",
+            )
+            cmd = [
+                str(FLASH_EC),
+                f"--board={board}",
+                f"--chip={chip}",
+                "--no_preserve",
+                *extra_flags,
+            ]
+            if not any(flag.startswith("--read") for flag in extra_flags):
+                cmd.append(f"--image={image_file}")
+            result = subprocess.run(
+                cmd,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            calls = log_file.read_text(encoding="utf-8").splitlines()
+            return result, calls
+
+    def test_bash_reef_family_uses_pp1800_and_holds_cold_reset(self) -> None:
+        """Bash util/flash_ec protects pyro/sand/snappy/coral models at 1.8V."""
+        for board in (
+            "pyro",
+            "PYRO",
+            "sand",
+            "snappy",
+            "astronaut",
+            "lava",
+            "nasher360",
+        ):
+            with self.subTest(board=board):
+                result, calls = self._run_bash_flashrom(
+                    board=board, chip="npcx_spi"
+                )
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_idx = next(
+                    i
+                    for i, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash = calls[:first_flash_idx]
+                self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+                self.assertIn("SET cold_reset:on", pre_flash)
+                self.assertNotIn("SET cold_reset:off", pre_flash)
+
+    def test_bash_npcx_3300mv_boards_keep_pp3300_and_release_reset(
+        self,
+    ) -> None:
+        """Bash util/flash_ec keeps 3.3V npcx_spi/npcx_int_spi boards at pp3300."""
+        for board, chip in (("eve", "npcx_spi"), ("atlas", "npcx_int_spi")):
+            with self.subTest(board=board, chip=chip):
+                result, calls = self._run_bash_flashrom(board=board, chip=chip)
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_idx = next(
+                    i
+                    for i, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash = calls[:first_flash_idx]
+                self.assertIn("SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash)
+                self.assertIn("SET cold_reset:off", pre_flash)
 
 
 if __name__ == "__main__":

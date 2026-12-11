@@ -114,14 +114,66 @@ BOARDS_NPCX_INT_SPI_UUT=(
 )
 
 BOARDS_SPI_1800MV=(
+	alan
+	astronaut
+	babymega
+	babytiger
+	basking
+	bigdaddy
+	blacktip
+	blacktip360
+	blacktiplte
+	blue
+	bruce
 	coral
+	electro
+	epaulette
+	gru
+	kevin
+	lava
+	nasher
+	nasher360
+	porbeagle
+	pyro
+	rabbid
 	reef
+	robo
+	robo360
+	sand
+	santa
+	snappy
+	whitetip
 )
 
 # hold cold_reset:on when using debug header (e.g. servo header)
 BOARDS_HOLD_COLD_RESET_DBG_HDR=(
+	alan
+	astronaut
+	babymega
+	babytiger
+	basking
+	bigdaddy
+	blacktip
+	blacktip360
+	blacktiplte
+	blue
+	bruce
 	coral
+	electro
+	epaulette
+	lava
+	nasher
+	nasher360
+	porbeagle
+	pyro
+	rabbid
 	reef
+	robo
+	robo360
+	sand
+	santa
+	snappy
+	whitetip
 )
 
 BOARDS_RAIDEN=(
@@ -1445,7 +1497,8 @@ function flash_flashrom() {
 
 	# Eventually remove ite_spi_ccd_i2c once all references are removed
 	if ! on_raiden || [[ "${SERVO_TYPE}" =~ "servo_micro" ]] ; then
-		if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD}"; then
+		local BOARD_LOWER="${BOARD,,}"
+		if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD_LOWER}"; then
 			SPI_VOLTAGE="pp1800"
 		elif [[ "${CHIP}" == "ite_spi" ||
 		        "${CHIP}" == "ite_spi_ccd_i2c" ||
@@ -1465,7 +1518,8 @@ function flash_flashrom() {
 			# Set GP_SEL# as low then start ec
 			dut_control fw_up:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" "${BOARD}"; then
+			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
+			   "${BOARD_LOWER}"; then
 				dut_control cold_reset:off
 			fi
 		# Gang programmer mode for npcx_spi requires using dev_mode
@@ -1475,7 +1529,8 @@ function flash_flashrom() {
 
 			dut_control dev_mode:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" "${BOARD}"; then
+			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
+			   "${BOARD_LOWER}"; then
 				dut_control cold_reset:off
 			fi
 		fi
