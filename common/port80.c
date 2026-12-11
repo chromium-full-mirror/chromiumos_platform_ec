@@ -102,10 +102,8 @@ static void port80_dump_buffer(void)
 			printed = 0;
 			break;
 		default:
-			if (!(printed++ % 20)) {
+			if (!(printed++ % 20))
 				ccputs("\n ");
-				cflush();
-			}
 			ccprintf(" %02x", e);
 		}
 	}
