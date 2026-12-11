@@ -85,10 +85,13 @@ int uart_tx_char_raw(void *context, int c)
 	(void) tx_buf_new_tail;
 	uart_write_char(c);
 #else
+	uint32_t key = irq_lock();
 
 	tx_buf_next = TX_BUF_NEXT(tx_buf_head);
-	if (tx_buf_next == tx_buf_tail)
+	if (tx_buf_next == tx_buf_tail) {
+		irq_unlock(key);
 		return 1;
+	}
 
 	/*
 	 * If we do a READ_RECENT, the buffer may have wrapped around, and
@@ -110,6 +113,8 @@ int uart_tx_char_raw(void *context, int c)
 
 	if (IS_ENABLED(CONFIG_PRESERVE_LOGS))
 		tx_checksum = uart_buffer_calc_checksum();
+
+	irq_unlock(key);
 #endif
 	return 0;
 }
