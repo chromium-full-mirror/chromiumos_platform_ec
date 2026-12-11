@@ -1,0 +1,11 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+source "Kconfig.zephyr"
+
+config TEST_LIGHTBAR_POLICY_ALT
+	bool "Enable lightbar alternate policy unit tests"
+	select TEST_DISABLE_INLINE_CHIPSET_IN_STATE
+	help
+	  Build and run unit tests for led_lb_policy_alt.c.
