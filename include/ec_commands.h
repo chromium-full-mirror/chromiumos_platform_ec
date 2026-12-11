@@ -8454,6 +8454,17 @@ struct ec_params_ap_fw_state {
 } __ec_align1;
 
 /*
+ * Opaque AP firmware UI state. The word layout and values are defined by
+ * AP firmware (depthcharge src/vboot/ui.h); the layout is append-only.
+ */
+#define EC_AP_FW_STATE_MAX_WORDS 8
+struct ec_params_ap_fw_state_v1 {
+	/* Number of valid words (1..EC_AP_FW_STATE_MAX_WORDS). */
+	uint32_t len;
+	uint32_t words[EC_AP_FW_STATE_MAX_WORDS];
+} __ec_align4;
+
+/*
  * UCSI OPM-PPM commands
  *
  * These commands are used for communication between OPM and PPM.
