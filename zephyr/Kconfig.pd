@@ -22,7 +22,7 @@ if PLATFORM_EC_USB_POWER_DELIVERY
 config PLATFORM_EC_CONSOLE_CMD_MFALLOW
 	bool "Console command: mfallow"
 	default y
-	depends on CONFIG_USB_PD_DP_MODE
+	depends on PLATFORM_EC_USB_PD_DP_MODE
 	help
 	  Controls whether multi-function support is allowed for DP (Display
 	  Port) connections. Default setting allows multi-function support when

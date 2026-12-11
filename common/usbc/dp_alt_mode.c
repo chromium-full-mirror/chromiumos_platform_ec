@@ -425,7 +425,7 @@ int pd_dfp_dp_get_pin_mode(int port, uint32_t status)
 	 * if UFP_D supports it.
 	 */
 
-	if (IS_ENABLED(CONFIG_CMD_MFALLOW))
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_CONSOLE_CMD_MFALLOW))
 		mf_pref = PD_VDO_DPSTS_MF_PREF(dp_status[port]) &&
 			  dp_port_mf_allow[port];
 	else
@@ -464,7 +464,7 @@ mux_state_t svdm_dp_get_mux_mode(int port)
 	/* Default dp_port_mf_allow is true */
 	int mf_pref;
 
-	if (IS_ENABLED(CONFIG_CMD_MFALLOW))
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_CONSOLE_CMD_MFALLOW))
 		mf_pref = PD_VDO_DPSTS_MF_PREF(dp_status[port]) &&
 			  dp_port_mf_allow[port];
 	else
@@ -610,7 +610,7 @@ __overridable int svdm_dp_config(int port, uint32_t *payload)
 	/* Default dp_port_mf_allow is true */
 	int mf_pref;
 
-	if (IS_ENABLED(CONFIG_CMD_MFALLOW))
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_CONSOLE_CMD_MFALLOW))
 		mf_pref = PD_VDO_DPSTS_MF_PREF(dp_status[port]) &&
 			  dp_port_mf_allow[port];
 	else
@@ -704,7 +704,7 @@ __overridable void svdm_exit_dp_mode(int port)
 #endif
 }
 
-#ifdef CONFIG_CMD_MFALLOW
+#ifdef CONFIG_PLATFORM_EC_CONSOLE_CMD_MFALLOW
 static int command_mfallow(const struct shell *sh, size_t argc,
 			   const char **argv)
 {
