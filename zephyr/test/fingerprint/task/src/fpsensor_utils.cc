@@ -100,6 +100,23 @@ ZTEST(fpsensor_utils, test_skip_image_offset)
 	zassert_true(skip_image_offset(FP_CAPTURE_RESET_TEST));
 	zassert_true(skip_image_offset(FP_CAPTURE_PATTERN2));
 	zassert_true(skip_image_offset(FP_CAPTURE_TYPE_MAX));
+
+	/*
+	 * Verify constexpr evaluation at compile time while keeping the
+	 * zassert_* checks above so runtime code coverage exercises every path.
+	 */
+	static_assert(skip_image_offset(FP_CAPTURE_TYPE_INVALID));
+	static_assert(!skip_image_offset(FP_CAPTURE_VENDOR_FORMAT));
+	static_assert(skip_image_offset(FP_CAPTURE_DEFECT_PXL_TEST));
+	static_assert(skip_image_offset(FP_CAPTURE_ABNORMAL_TEST));
+	static_assert(skip_image_offset(FP_CAPTURE_NOISE_TEST));
+	static_assert(skip_image_offset(FP_CAPTURE_SIMPLE_IMAGE));
+	static_assert(skip_image_offset(FP_CAPTURE_PATTERN0));
+	static_assert(skip_image_offset(FP_CAPTURE_PATTERN1));
+	static_assert(!skip_image_offset(FP_CAPTURE_QUALITY_TEST));
+	static_assert(skip_image_offset(FP_CAPTURE_RESET_TEST));
+	static_assert(skip_image_offset(FP_CAPTURE_PATTERN2));
+	static_assert(skip_image_offset(FP_CAPTURE_TYPE_MAX));
 }
 
 ZTEST(fpsensor_utils, test_fp_match_success)
