@@ -11,6 +11,7 @@ _common_dir:=$(dir $(lastword $(MAKEFILE_LIST)))
 
 common-y=util.o
 common-y+=version.o printf.o queue.o queue_policies.o
+common-$(CONFIG_COMMON_RUNTIME)+=irq_locking.o
 
 common-$(CONFIG_ACCELGYRO_BMA255)+=math_util.o
 common-$(CONFIG_ACCELGYRO_BMI160)+=math_util.o
