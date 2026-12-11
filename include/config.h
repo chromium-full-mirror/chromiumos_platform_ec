@@ -3697,17 +3697,7 @@
 #undef CONFIG_PWM_DISPLIGHT
 
 /*
- * Support keyboard backlight control
- *
- * You need to define board_kblight_init unless CONFIG_PWM_KBLIGHT is used.
- * For example, lm3509 can be registered as a driver in board_kblight_init.
- */
-#undef CONFIG_KEYBOARD_BACKLIGHT
-
-/*
  * Support PWM output to keyboard backlight
- *
- * This implies CONFIG_KEYBOARD_BACKLIGHT.
  */
 #undef CONFIG_PWM_KBLIGHT
 
@@ -6648,10 +6638,6 @@
  */
 #ifndef CONFIG_HARD_SLEEP_HANG_TIMEOUT
 #define CONFIG_HARD_SLEEP_HANG_TIMEOUT 10000
-#endif
-
-#ifdef CONFIG_PWM_KBLIGHT
-#define CONFIG_KEYBOARD_BACKLIGHT
 #endif
 
 /*****************************************************************************/
