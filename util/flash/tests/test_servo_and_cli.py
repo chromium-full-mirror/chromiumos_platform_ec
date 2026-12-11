@@ -722,6 +722,27 @@ class TestFlashEcCli(unittest.TestCase):
         mock_create.assert_not_called()
         self.assertEqual(main(["--board=veluza", "--read=/tmp/ec.bin"]), 0)
 
+    @patch("flash.flash_ec.FlasherFactory.create")
+    @patch("flash.flash_ec.ServoDriver")
+    def test_main_rejects_non_positive_timeout(
+        self, mock_servo: MagicMock, mock_create: MagicMock
+    ) -> None:
+        """Verify main() rejects --timeout <= 0 before touching servo."""
+        for bad in ("0", "-5"):
+            with self.subTest(timeout=bad):
+                self.assertEqual(
+                    main(
+                        [
+                            "--board=veluza",
+                            "--image=/tmp/ec.bin",
+                            f"--timeout={bad}",
+                        ]
+                    ),
+                    1,
+                )
+        mock_servo.assert_not_called()
+        mock_create.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

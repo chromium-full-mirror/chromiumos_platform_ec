@@ -304,6 +304,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if not args.read and not args.image:
             raise ValueError("--image is required unless --read is given")
+        if args.timeout <= 0:
+            raise ValueError(f"--timeout must be positive, got {args.timeout}")
 
         need_servo = True
         if args.chip == "stm32_dfu" or args.interface == "dfu":

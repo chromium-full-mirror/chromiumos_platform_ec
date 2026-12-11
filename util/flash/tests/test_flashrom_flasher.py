@@ -9,6 +9,7 @@ from collections.abc import Mapping
 import pathlib
 import re
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import call
 from unittest.mock import MagicMock
@@ -182,7 +183,17 @@ class TestFlashromFlasher(unittest.TestCase):
         self.servo.get.return_value = "servo_v3"
         self.flasher.execute_flash()
         mock_run.assert_called_once_with(
-            ["sudo", "flashrom", "--programmer=linux_spi", "-r", "read.bin"],
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
+                "flashrom",
+                "--programmer=linux_spi",
+                "-r",
+                "read.bin",
+            ],
             check=True,
         )
 
@@ -224,7 +235,16 @@ class TestFlashromFlasher(unittest.TestCase):
         self.flasher.execute_flash()
 
         mock_check_output.assert_called_once_with(
-            ["sudo", "flashrom", "--programmer=linux_spi", "--flash-size"],
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "60",
+                "flashrom",
+                "--programmer=linux_spi",
+                "--flash-size",
+            ],
             encoding="utf-8",
         )
         self.assertGreaterEqual(mock_run.call_count, 2)
@@ -275,6 +295,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:serial=SM123",
                 "-w",
@@ -331,6 +355,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:target=EC",
                 "-w",
@@ -493,6 +521,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_once_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:target=EC",
                 "-i",
@@ -531,6 +563,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_once_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=linux_spi",
                 "-i",
@@ -592,7 +628,17 @@ class TestFlashromSerial(unittest.TestCase):
                 args = MagicMock(read="out.bin", dry_run=False, raiden=False)
                 FlashromFlasher(servo, args).execute_flash()
                 mock_run.assert_called_with(
-                    ["sudo", "flashrom", programmer, "-r", "out.bin"],
+                    [
+                        "sudo",
+                        "timeout",
+                        "-k",
+                        "10",
+                        "600",
+                        "flashrom",
+                        programmer,
+                        "-r",
+                        "out.bin",
+                    ],
                     check=True,
                 )
 
@@ -1058,6 +1104,168 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
             any("unrecognized ec_spi_vref" in msg for msg in logs.output)
         )
         servo.set.assert_any_call("spi1_vref", "pp1800")
+
+
+class TestFlashromTimeout(unittest.TestCase):
+    """Tests for graceful flashrom timeout (-k 10, no -s 9) and probe cap."""
+
+    def _make_args(self, image: str | None, **overrides: object) -> MagicMock:
+        defaults = {
+            "board": "pyro",
+            "chip": "npcx_spi",
+            "read": None,
+            "image": image,
+            "dry_run": False,
+            "raiden": False,
+            "no_preserve": True,
+            "ro": False,
+            "rw": False,
+            "verify": True,
+            "timeout": 120,
+        }
+        defaults.update(overrides)
+        return MagicMock(**defaults)
+
+    @patch("flash.flashrom_flasher.parse_fmap_areas", return_value={})
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output", return_value="8\n")
+    def test_timeout_bva_and_probe_cap(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+        mock_parse_areas: MagicMock,
+    ) -> None:
+        """Honor --timeout without -s 9 and cap --flash-size at min(60, timeout)."""
+        del mock_locate, mock_parse_areas
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            for timeout_arg, exp_probe, exp_write in (
+                (30, "30", "30"),
+                (59, "59", "59"),
+                (60, "60", "60"),
+                (61, "60", "61"),
+                (120, "60", "120"),
+            ):
+                with self.subTest(timeout=timeout_arg):
+                    mock_check_output.reset_mock()
+                    mock_run.reset_mock()
+                    args = self._make_args(str(image), timeout=timeout_arg)
+                    FlashromFlasher(servo, args).execute_flash()
+                    probe_cmd = mock_check_output.call_args.args[0]
+                    write_cmd = mock_run.call_args.args[0]
+                    self.assertEqual(
+                        probe_cmd[:5],
+                        ["sudo", "timeout", "-k", "10", exp_probe],
+                    )
+                    self.assertEqual(
+                        write_cmd[:5],
+                        ["sudo", "timeout", "-k", "10", exp_write],
+                    )
+                    self.assertNotIn("-s", probe_cmd)
+                    self.assertNotIn("-s", write_cmd)
+
+    @patch("flash.flashrom_flasher.preserve_sections_with_cur_image")
+    @patch("flash.flashrom_flasher.parse_fmap_areas", return_value={})
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output", return_value="8\n")
+    def test_read_and_preserve_preread_honor_timeout(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+        mock_parse_areas: MagicMock,
+        mock_preserve: MagicMock,
+    ) -> None:
+        """Both --read and preserve-sections pre-read honor --timeout."""
+        del mock_check_output, mock_locate, mock_parse_areas, mock_preserve
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        FlashromFlasher(
+            servo, self._make_args(None, read="out.bin", timeout=120)
+        ).execute_flash()
+        self.assertEqual(
+            mock_run.call_args.args[0][:5],
+            ["sudo", "timeout", "-k", "10", "120"],
+        )
+
+        mock_run.reset_mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            args = self._make_args(str(image), no_preserve=False, timeout=120)
+            FlashromFlasher(servo, args).execute_flash()
+            self.assertEqual(mock_run.call_count, 2)
+            for run_call in mock_run.call_args_list:
+                self.assertEqual(
+                    run_call.args[0][:5],
+                    ["sudo", "timeout", "-k", "10", "120"],
+                )
+
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output")
+    def test_flash_size_timeout_fails_fast(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+    ) -> None:
+        """Timeout exit codes 124/137 from --flash-size abort before writing."""
+        del mock_locate
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            for exit_code in (124, 137):
+                with self.subTest(exit_code=exit_code):
+                    mock_run.reset_mock()
+                    mock_check_output.side_effect = (
+                        subprocess.CalledProcessError(exit_code, "flashrom")
+                    )
+                    with self.assertRaisesRegex(
+                        RuntimeError, "timed out after 60s"
+                    ):
+                        FlashromFlasher(
+                            servo, self._make_args(str(image), timeout=120)
+                        ).execute_flash()
+                    mock_run.assert_not_called()
+
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    def test_timeout_validation_and_defaults(
+        self, mock_run: MagicMock, mock_locate: MagicMock
+    ) -> None:
+        """Reject explicit non-positive ints; default non-int/bool to 600."""
+        del mock_locate
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        for bad in (0, -5):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "must be positive"):
+                    FlashromFlasher(
+                        servo,
+                        self._make_args(None, read="out.bin", timeout=bad),
+                    ).execute_flash()
+        mock_run.assert_not_called()
+
+        for unset in (True, None, MagicMock()):
+            with self.subTest(unset=unset):
+                mock_run.reset_mock()
+                FlashromFlasher(
+                    servo,
+                    self._make_args(None, read="out.bin", timeout=unset),
+                ).execute_flash()
+                self.assertEqual(
+                    mock_run.call_args.args[0][:5],
+                    ["sudo", "timeout", "-k", "10", "600"],
+                )
 
 
 if __name__ == "__main__":

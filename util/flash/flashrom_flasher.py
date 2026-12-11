@@ -7,6 +7,7 @@
 import logging
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -59,6 +60,10 @@ BOARDS_HOLD_COLD_RESET_DBG_HDR = frozenset(
 BOARDS_SPI_1800MV = BOARDS_HOLD_COLD_RESET_DBG_HDR | frozenset({"gru", "kevin"})
 
 _VALID_SPI_VREF = frozenset({"pp1800", "pp3300"})
+_DEFAULT_FLASHROM_TIMEOUT_S = 600
+_FLASHROM_PROBE_TIMEOUT_S = 60
+_FLASHROM_KILL_AFTER_S = 10
+_TIMEOUT_EXIT_CODES = frozenset({124, 128 + signal.SIGKILL})
 _ITE_SPI_CHIPS = frozenset(
     {
         "ite_spi",
@@ -202,10 +207,21 @@ class FlashromFlasher(BaseEcFlasher):
         if not self._hold_reset_active:
             self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
 
+    def _get_timeout(self) -> int:
+        """Return a positive flashrom timeout in seconds."""
+        raw = getattr(self.args, "timeout", _DEFAULT_FLASHROM_TIMEOUT_S)
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            if raw <= 0:
+                raise ValueError(f"--timeout must be positive, got {raw}")
+            return raw
+        return _DEFAULT_FLASHROM_TIMEOUT_S
+
     def execute_flash(self) -> None:
         """Read or write the EC SPI flash using flashrom."""
         flashrom_bin = locate_tool("flashrom", self.args.board)
-        cmd = ["sudo", flashrom_bin]
+        timeout_sec = self._get_timeout()
+        probe_timeout_sec = min(_FLASHROM_PROBE_TIMEOUT_S, timeout_sec)
+        prog_args = []
 
         servo_type = (
             self.servo.get("servo_type", default="") if self.servo else ""
@@ -213,7 +229,7 @@ class FlashromFlasher(BaseEcFlasher):
         serial = self._get_serial(servo_type) if self.servo else ""
 
         if self.on_servov3():
-            cmd.append("--programmer=linux_spi")
+            prog_args.append("--programmer=linux_spi")
         elif self.on_raiden():
             if "servo_micro" in servo_type:
                 param = "--programmer=raiden_debug_spi"
@@ -223,12 +239,24 @@ class FlashromFlasher(BaseEcFlasher):
                 param = "--programmer=raiden_debug_spi:target=EC"
                 if serial and "unknown" not in serial:
                     param += f",serial={serial}"
-            cmd.append(param)
+            prog_args.append(param)
         else:
             param = "--programmer=ft2232_spi:type=google-servo-v2,port=B"
             if serial and "unknown" not in serial:
                 param += f",serial={serial}"
-            cmd.append(param)
+            prog_args.append(param)
+
+        # Keep sudo ahead of timeout so timeout can signal the root flashrom
+        # process with SIGTERM first, then SIGKILL 10s later if still wedged.
+        timeout_prefix = ["sudo", "timeout", "-k", str(_FLASHROM_KILL_AFTER_S)]
+        cmd = [*timeout_prefix, str(timeout_sec), flashrom_bin, *prog_args]
+        size_cmd = [
+            *timeout_prefix,
+            str(probe_timeout_sec),
+            flashrom_bin,
+            *prog_args,
+            "--flash-size",
+        ]
 
         if self.args.read:
             cmd.extend(["-r", self.args.read])
@@ -246,9 +274,7 @@ class FlashromFlasher(BaseEcFlasher):
         chip_size = img_size
         if not self.args.dry_run:
             try:
-                out = subprocess.check_output(
-                    cmd + ["--flash-size"], encoding="utf-8"
-                )
+                out = subprocess.check_output(size_cmd, encoding="utf-8")
                 # flashrom prints the size on its own line; skip any banner or
                 # warning lines around it.
                 sizes = re.findall(r"^\d+$", out, flags=re.MULTILINE)
@@ -257,6 +283,11 @@ class FlashromFlasher(BaseEcFlasher):
                 else:
                     logger.warning("No flash size in flashrom output: %r", out)
             except subprocess.CalledProcessError as err:
+                if err.returncode in _TIMEOUT_EXIT_CODES:
+                    raise RuntimeError(
+                        f"flashrom --flash-size timed out after "
+                        f"{probe_timeout_sec}s"
+                    ) from err
                 logger.warning(
                     "Could not dynamically determine SPI flash size: %s",
                     err,

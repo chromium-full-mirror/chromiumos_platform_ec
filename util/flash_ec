@@ -262,6 +262,9 @@ eval set -- "${FLAGS_ARGV}"
 if [[ $# -gt 0 ]]; then
 	die "invalid arguments: \"$*\""
 fi
+if (( FLAGS_timeout <= 0 )); then
+	die "--timeout must be a positive integer (got ${FLAGS_timeout})"
+fi
 
 # Error messages
 MSG_PROGRAM_FAIL="Failed to flash EC firmware image"
@@ -1607,14 +1610,25 @@ function flash_flashrom() {
 	if [[ -z "${FLAGS_read}" ]]; then
 		# Program EC image.
 		# flashrom should report the image size at the end of the output.
-		local FLASHROM_GETSIZE=(sudo "${FLASHROM_CMDLINE[@]}" --flash-size)
+		local FLASHROM_PROBE_TIMEOUT=60
+		if (( FLAGS_timeout < FLASHROM_PROBE_TIMEOUT )); then
+			FLASHROM_PROBE_TIMEOUT="${FLAGS_timeout}"
+		fi
+		local FLASHROM_GETSIZE=(
+			sudo timeout -k 10 "${FLASHROM_PROBE_TIMEOUT}"
+			"${FLASHROM_CMDLINE[@]}" --flash-size
+		)
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 			echo " ${FLASHROM_GETSIZE[*]}" 1>&2
 		fi
-		SPI_SIZE=$("${FLASHROM_GETSIZE[@]}" | grep -oe '[0-9]\+$' |
-			   tail -n1) || die "Failed to determine chip size!"
-		[[ ${SPI_SIZE} -eq 0 ]] && die "Chip size is 0!"
+		local GETSIZE_OUT
+		GETSIZE_OUT="$("${FLASHROM_GETSIZE[@]}")" ||
+			die "Failed to determine chip size!"
+		SPI_SIZE="$(printf '%s\n' "${GETSIZE_OUT}" |
+			    grep -oe '[0-9]\+$' | tail -n1 || true)"
+		[[ -z "${SPI_SIZE}" ]] && die "Failed to determine chip size!"
+		[[ "${SPI_SIZE}" -eq 0 ]] && die "Chip size is 0!"
 
 		PATCH_SIZE=$(( SPI_SIZE - IMG_SIZE ))
 
@@ -1722,7 +1736,7 @@ function flash_flashrom() {
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 		fi
-		print_or_run sudo timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 			"${FLASHROM_WRITE[@]}" -w "${T}" \
 			|| die "${MSG_PROGRAM_FAIL}"
 	else
@@ -1731,7 +1745,7 @@ function flash_flashrom() {
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 		fi
-		print_or_run sudo timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 			"${FLASHROM_CMDLINE[@]}" -r "${FLAGS_read}" \
 			|| die "${MSG_READ_FAIL}"
 	fi
@@ -3132,9 +3146,9 @@ function read_chip_partially() {
 	elif [ "${CHIP_TYPE}" == "spi" ]; then
 		local FLASHROM_FMAP_RD
 
-		FLASHROM_FMAP_RD=( "sudo" "${CHIP_CMD_PREFIX[@]}" \
+		FLASHROM_FMAP_RD=( "${CHIP_CMD_PREFIX[@]}" \
 			"--extract" "--include=${SECTION}:${FILE_PATH}")
-		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 					"${FLASHROM_FMAP_RD[@]}" || die "${MSG_READ_FAIL}"
 
 	elif [ "${CHIP_TYPE}" == "rtk_uart" ]; then
@@ -3200,8 +3214,8 @@ function read_chip() {
 		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
 					"${UUT_CUR_RD[@]}" || die "${MSG_READ_FAIL}"
 	elif [ "${CHIP_TYPE}" == "spi" ]; then
-		FLASHROM_RD=( "sudo" "${CHIP_CMD_PREFIX[@]}" "--read=${FILE_PATH}" )
-		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		FLASHROM_RD=( "${CHIP_CMD_PREFIX[@]}" "--read=${FILE_PATH}" )
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 					"${FLASHROM_RD[@]}" || die "${MSG_READ_FAIL}"
 	else
 		die "${MSG_CHIP_READ_INVALID}"

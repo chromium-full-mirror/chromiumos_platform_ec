@@ -663,6 +663,102 @@ exit 0
         self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
         self.assertNotIn("SET cold_reset:off", pre_flash)
 
+    def test_bash_flashrom_graceful_timeout_and_probe_cap(self) -> None:
+        """Bash util/flash_ec uses graceful timeout (no -s 9) and bounds probe."""
+        result, calls = self._run_bash_flashrom(board="pyro", chip="npcx_spi")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertGreaterEqual(len(timeout_calls), 2, msg=calls)
+        self.assertTrue(
+            any(
+                "--flash-size" in line and "-k 10 60 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected bounded --flash-size timeout, got: {timeout_calls}",
+        )
+        self.assertTrue(
+            any(
+                " -w " in line and "-k 10 600 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected graceful write timeout, got: {timeout_calls}",
+        )
+        for line in timeout_calls:
+            self.assertNotIn("-s", line.split(), msg=f"Unexpected -s: {line}")
+
+        # Small --timeout caps both probe and write.
+        result, calls = self._run_bash_flashrom(
+            board="pyro", chip="npcx_spi", extra_flags=("--timeout=30",)
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertTrue(
+            any(
+                "--flash-size" in line and "-k 10 30 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected 30s probe cap, got: {timeout_calls}",
+        )
+        self.assertTrue(
+            any(
+                " -w " in line and "-k 10 30 " in line for line in timeout_calls
+            ),
+            msg=f"Expected 30s write timeout, got: {timeout_calls}",
+        )
+
+        # --read honors custom --timeout without -s 9.
+        with tempfile.TemporaryDirectory() as tmp:
+            read_out = pathlib.Path(tmp, "out.bin")
+            result, calls = self._run_bash_flashrom(
+                board="pyro",
+                chip="npcx_spi",
+                extra_flags=(f"--read={read_out}", "--timeout=120"),
+            )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertTrue(
+            any(
+                " -r " in line and "-k 10 120 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected 120s read timeout, got: {timeout_calls}",
+        )
+        for line in timeout_calls:
+            self.assertNotIn("-s", line.split(), msg=f"Unexpected -s: {line}")
+
+    def test_bash_flash_size_timeout_fails_fast_and_rejects_bad_timeout(
+        self,
+    ) -> None:
+        """Timeout exit 124 on --flash-size fails fast; --timeout<=0 rejected."""
+        result, calls = self._run_bash_flashrom(
+            board="pyro",
+            chip="npcx_spi",
+            flashrom_size_stdout="flashrom v1.2-1234",
+            flashrom_size_exit=124,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Failed to determine chip size!", result.stderr)
+        self.assertFalse(
+            any(" -w " in line for line in calls),
+            msg=f"Should not invoke flashrom -w after probe timeout: {calls}",
+        )
+
+        for bad_timeout in ("0", "-5"):
+            with self.subTest(timeout=bad_timeout):
+                result, calls = self._run_bash_flashrom(
+                    board="pyro",
+                    chip="npcx_spi",
+                    extra_flags=(f"--timeout={bad_timeout}",),
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "--timeout must be a positive integer", result.stderr
+                )
+                self.assertFalse(
+                    any(line.startswith("SET ") for line in calls),
+                    msg=f"Unexpected servo writes on invalid timeout: {calls}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
