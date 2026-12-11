@@ -15,7 +15,8 @@ from typing import List, Optional
 
 
 DEFAULT_REGISTRY_IMAGE = (
-    "us-docker.pkg.dev/chromeos-partner-moblab/satlab/ec-builder"
+    "us-docker.pkg.dev/chromeos-partner-moblab/"
+    "satlab-firmware-plugins-internal/ec-builder"
 )
 SETUP_SCRIPT_NAME = "setup_satlab.sh"
 
@@ -56,7 +57,17 @@ def deploy_remote(target_host: str, remote_image: Optional[str]) -> int:
 
     if remote_image:
         print(f"[*] Pulling {remote_image} on {target_host}...")
-        run_ssh_cmd(target_host, ["docker", "pull", remote_image])
+        run_ssh_cmd(
+            target_host,
+            [
+                "docker",
+                "exec",
+                "compose",
+                "/usr/local/bin/docker",
+                "pull",
+                remote_image,
+            ],
+        )
         run_ssh_cmd(
             target_host, ["docker", "tag", remote_image, "ec-builder:latest"]
         )

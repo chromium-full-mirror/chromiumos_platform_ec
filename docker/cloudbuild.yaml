@@ -5,12 +5,14 @@
 # Google Cloud Build configuration for building and publishing the ec-builder
 # Docker image to Google Artifact Registry.
 #
-# Intended for a Cloud Build trigger in project chromeos-partner-moblab on
+# Intended for a Cloud Build trigger in project firmware-bigquery (running as
+# ec-builder-cloudbuild@firmware-bigquery.iam.gserviceaccount.com) on
 # chromiumos/platform/ec (branch ^main$, includedFiles: ["docker/**"]).
+# Automated builds publish to :autopush; promote to :release separately.
 
 substitutions:
-  _REGISTRY_URI: "us-docker.pkg.dev/chromeos-partner-moblab/satlab"
-  _TAG: "release"
+  _REGISTRY_URI: "us-docker.pkg.dev/chromeos-partner-moblab/satlab-firmware-plugins-internal"
+  _TAG: "autopush"
 
 steps:
   - name: "gcr.io/cloud-builders/docker"
@@ -32,6 +34,7 @@ images:
   - "${_REGISTRY_URI}/ec-builder:latest"
 
 options:
+  logging: "CLOUD_LOGGING_ONLY"
   machineType: "E2_HIGHCPU_8"
 
 timeout: "1800s"

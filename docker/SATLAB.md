@@ -284,29 +284,31 @@ docker ps -a --filter "name=ec-builder-keepalive"
 For fleet-wide deployment across Satlab bots without manual `docker load` steps:
 
 1. **Publish to Google Artifact Registry**:
-   Use `publish_image.py` (or CI CloudBuild/Kokoro) to build and push to the
-   partner Satlab registry:
+   Use Cloud Build (`docker/cloudbuild.yaml`, which publishes automated builds
+   to `:autopush`) or `publish_image.py` to build and push to the internal
+   Satlab firmware plugins registry:
    ```bash
    ./publish_image.py --build
    # Pushes to:
-   #   us-docker.pkg.dev/chromeos-partner-moblab/satlab/ec-builder:release
+   #   us-docker.pkg.dev/chromeos-partner-moblab/satlab-firmware-plugins-internal/ec-builder:release
    ```
 
-2. **Satlab Auto-Updates via Watchtower**:
-   On Satlab, Watchtower periodically scans registered containers for image
-   updates from Artifact Registry (`WATCHTOWER_POLL_INTERVAL=3600`).
-   Once `ec-builder` is launched from the remote registry:
+2. **Pulling from the Private Registry on Satlab**:
+   Because `satlab-firmware-plugins-internal` is a private registry and
+   `satlab_remote_access` does not mount `docker_config`, pull via the
+   authenticated `compose` container (which `deploy_satlab.py --pull` does
+   automatically):
    ```bash
-   REGISTRY_IMG="us-docker.pkg.dev/chromeos-partner-moblab/satlab/ec-builder:release"
-   docker pull "${REGISTRY_IMG}"
+   REGISTRY_IMG="us-docker.pkg.dev/chromeos-partner-moblab/satlab-firmware-plugins-internal/ec-builder:release"
+   docker exec compose /usr/local/bin/docker pull "${REGISTRY_IMG}"
    docker tag "${REGISTRY_IMG}" ec-builder:latest
    docker create \
      --name ec-builder-keepalive \
      --label "skip.while.pruning.docker.system=yes" \
      "${REGISTRY_IMG}"
    ```
-   Watchtower will automatically detect new releases pushed to the registry,
-   download the updated layer blobs, and keep the image up to date.
+   On Satlab, Watchtower periodically scans registered containers for image
+   updates from Artifact Registry (`WATCHTOWER_POLL_INTERVAL=3600`).
 
 ---
 
