@@ -2759,6 +2759,17 @@ enum ec_led_colors {
 	EC_LED_COLOR_COUNT,
 };
 
+/*
+ * LED control request parameters.
+ *
+ * The brightness array is variable-length for compatibility as new colors are
+ * appended to enum ec_led_colors:
+ * - Requests must include at least led_id and flags (otherwise
+ *   EC_RES_REQUEST_TRUNCATED is returned); omitted trailing color channels are
+ *   treated as 0.
+ * - For non-QUERY requests, non-zero channels beyond EC_LED_COLOR_COUNT are
+ *   rejected with EC_RES_INVALID_PARAM.
+ */
 struct ec_params_led_control {
 	uint8_t led_id; /* Which LED to control */
 	uint8_t flags; /* Control flags */
@@ -2766,6 +2777,14 @@ struct ec_params_led_control {
 	uint8_t brightness[EC_LED_COLOR_COUNT];
 } __ec_align1;
 
+/*
+ * LED control response.
+ *
+ * The response length matches the number of brightness channels in the
+ * request, capped at EC_LED_COLOR_COUNT and the transport output buffer size.
+ * A header-only EC_LED_FLAGS_QUERY request (0 brightness channels) returns up
+ * to EC_LED_COLOR_COUNT entries.
+ */
 struct ec_response_led_control {
 	/*
 	 * Available brightness value range.
