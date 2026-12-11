@@ -8,7 +8,10 @@
  */
 
 #include "common.h"
+#include "console.h"
+#include "task.h"
 #include "test_util.h"
+#include "timer.h"
 #include "uart.h"
 
 #include <stddef.h>
@@ -45,12 +48,105 @@ test_static int test_uart_buffer_empty(void)
 	return EC_SUCCESS;
 }
 
+test_static int test_uart_tx_char_raw_preserves_irq_state(void)
+{
+	int i;
+	int rv;
+	int used;
+	int used_after_flush;
+	bool full;
+	bool irq_enabled;
+
+	uart_flush_output();
+	/*
+	 * Busy-wait (without yielding to lower-priority tasks such as fp_task)
+	 * for any trailing TX-complete (TC) interrupt to finish and disarm
+	 * before filling tx_buf with interrupts enabled.
+	 */
+	udelay(500);
+	TEST_ASSERT(is_interrupt_enabled());
+
+	/* Enabled-IRQ normal and overflow paths leave IRQs enabled. */
+	for (i = 0; i < CONFIG_UART_TX_BUF_SIZE - 1; i++) {
+		int c = ((i & 63) == 63 || i == CONFIG_UART_TX_BUF_SIZE - 2) ?
+				'\n' :
+				'x';
+
+		rv = uart_tx_char_raw(NULL, c);
+		if (rv != 0 || !is_interrupt_enabled()) {
+			irq_enabled = is_interrupt_enabled();
+			if (!irq_enabled)
+				interrupt_enable();
+			uart_flush_output();
+			ccputs("\n");
+			uart_flush_output();
+			TEST_ASSERT(rv == 0);
+			TEST_ASSERT(irq_enabled);
+		}
+	}
+	rv = uart_tx_char_raw(NULL, (int)'y');
+	used = uart_buffer_used();
+	full = uart_buffer_full();
+	irq_enabled = is_interrupt_enabled();
+	if (!irq_enabled)
+		interrupt_enable();
+	uart_flush_output();
+	used_after_flush = uart_buffer_used();
+	ccputs("\n");
+	uart_flush_output();
+	TEST_EQ(rv, 1, "%d");
+	TEST_ASSERT(full);
+	TEST_ASSERT(irq_enabled);
+	TEST_EQ(used, CONFIG_UART_TX_BUF_SIZE - 1, "%d");
+	TEST_EQ(used_after_flush, 0, "%d");
+
+	/* Drain TEST_EQ pass logs before disabling interrupts. */
+	uart_flush_output();
+
+	/* Disabled-IRQ normal and overflow paths preserve disabled IRQs. */
+	interrupt_disable();
+	for (i = 0; i < CONFIG_UART_TX_BUF_SIZE - 1; i++) {
+		int c = ((i & 63) == 63 || i == CONFIG_UART_TX_BUF_SIZE - 2) ?
+				'\n' :
+				'x';
+
+		rv = uart_tx_char_raw(NULL, c);
+		if (rv != 0 || is_interrupt_enabled()) {
+			interrupt_enable();
+			uart_flush_output();
+			ccputs("\n");
+			uart_flush_output();
+			TEST_ASSERT(rv == 0);
+			TEST_ASSERT(0);
+		}
+	}
+
+	rv = uart_tx_char_raw(NULL, (int)'y');
+	used = uart_buffer_used();
+	full = uart_buffer_full();
+	irq_enabled = is_interrupt_enabled();
+	interrupt_enable();
+	uart_flush_output();
+	used_after_flush = uart_buffer_used();
+	ccputs("\n");
+	uart_flush_output();
+
+	TEST_EQ(rv, 1, "%d");
+	TEST_ASSERT(full);
+	TEST_ASSERT(!irq_enabled);
+	TEST_EQ(used, CONFIG_UART_TX_BUF_SIZE - 1, "%d");
+	TEST_EQ(used_after_flush, 0, "%d");
+
+	return EC_SUCCESS;
+}
+
 void run_test(int argc, const char **argv)
 {
 	test_reset();
 
 	RUN_TEST(test_uart_buffer_used);
 	RUN_TEST(test_uart_buffer_empty);
+	RUN_TEST(test_uart_tx_char_raw_preserves_irq_state);
 
 	test_print_result();
 }

@@ -38,8 +38,8 @@ static int test_simple_lock_unlock(void)
 
 	irq_unlock(key);
 
-	TEST_EQ(interrupt_disable_count, 1, "%u");
-	TEST_EQ(interrupt_enable_count, 1, "%u");
+	TEST_ASSERT(interrupt_disable_count == 1);
+	TEST_ASSERT(interrupt_enable_count == 1);
 
 	return EC_SUCCESS;
 }
@@ -49,15 +49,15 @@ static int test_unlock_when_all_keys_removed(void)
 	uint32_t key0 = irq_lock();
 	uint32_t key1 = irq_lock();
 
-	TEST_EQ(interrupt_disable_count, 2, "%u");
+	TEST_ASSERT(interrupt_disable_count == 2);
 
 	irq_unlock(key1);
 
-	TEST_EQ(interrupt_enable_count, 0, "%u");
+	TEST_ASSERT(interrupt_enable_count == 0);
 
 	irq_unlock(key0);
 
-	TEST_EQ(interrupt_enable_count, 1, "%u");
+	TEST_ASSERT(interrupt_enable_count == 1);
 
 	return EC_SUCCESS;
 }
@@ -67,11 +67,11 @@ static int test_unlock_from_root_key(void)
 	uint32_t key0 = irq_lock();
 	uint32_t key1 = irq_lock();
 
-	TEST_NE(key0, key1, "%u");
-	TEST_EQ(interrupt_disable_count, 2, "%u");
+	TEST_ASSERT(key0 != key1);
+	TEST_ASSERT(interrupt_disable_count == 2);
 
 	irq_unlock(key0);
-	TEST_EQ(interrupt_enable_count, 1, "%u");
+	TEST_ASSERT(interrupt_enable_count == 1);
 
 	return EC_SUCCESS;
 }
@@ -83,29 +83,29 @@ static int test_preserve_interrupt_disable(void)
 
 	interrupt_disable();
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_disable_count, 1, "%u");
-	TEST_EQ(interrupt_enable_count, 0, "%u");
+	TEST_ASSERT(interrupt_disable_count == 1);
+	TEST_ASSERT(interrupt_enable_count == 0);
 
 	key0 = irq_lock();
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_disable_count, 2, "%u");
+	TEST_ASSERT(interrupt_disable_count == 2);
 
 	irq_unlock(key0);
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_enable_count, 0, "%u");
+	TEST_ASSERT(interrupt_enable_count == 0);
 
 	key0 = irq_lock();
 	key1 = irq_lock();
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_disable_count, 4, "%u");
+	TEST_ASSERT(interrupt_disable_count == 4);
 
 	irq_unlock(key1);
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_enable_count, 0, "%u");
+	TEST_ASSERT(interrupt_enable_count == 0);
 
 	irq_unlock(key0);
 	TEST_ASSERT(!is_interrupt_enabled());
-	TEST_EQ(interrupt_enable_count, 0, "%u");
+	TEST_ASSERT(interrupt_enable_count == 0);
 
 	return EC_SUCCESS;
 }
