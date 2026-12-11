@@ -140,7 +140,7 @@ test_mockable void interrupt_enable(void)
 	set_interrupt_enabled(1);
 }
 
-inline int is_interrupt_enabled(void)
+test_mockable int is_interrupt_enabled(void)
 {
 	return !interrupt_disabled;
 }
