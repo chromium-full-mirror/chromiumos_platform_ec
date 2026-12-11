@@ -170,6 +170,48 @@ static int test_hostcmd_invalid_checksum(void)
 	return EC_SUCCESS;
 }
 
+static int test_hostcmd_rate_limiting_under_preemption(void)
+{
+	int i;
+	uint32_t max_cmd_us = 0;
+
+	hostcmd_fill_in_default();
+
+	/*
+	 * Simulate sustained host command flood across > 500ms where each
+	 * command arrives <= 1ms after the previous response (< 3ms
+	 * CONFIG_HOSTCMD_RATE_LIMITING_MIN_REST), but a higher-priority task
+	 * runs for 4ms before HOSTCMD wakes from task_wait_event(). Verify
+	 * that the 20ms rate-limiting recess
+	 * (CONFIG_HOSTCMD_RATE_LIMITING_RECESS) triggers before
+	 * host_send_response().
+	 */
+	for (i = 0; i < 120; i++) {
+		uint64_t t_start, t_end;
+		uint32_t dt;
+
+		if (i & 1)
+			udelay(1 * MSEC);
+		req->checksum = 0;
+		req->checksum = calculate_checksum(req_buf, pkt.request_size);
+		pkt.driver_result = 0;
+		t_start = get_time().val;
+		host_packet_receive(&pkt);
+		/* Higher-priority task runs for 4ms while HOSTCMD is ready */
+		udelay(4 * MSEC);
+		task_wait_event(-1);
+		t_end = get_time().val;
+		dt = (uint32_t)(t_end - t_start);
+		if (dt > max_cmd_us)
+			max_cmd_us = dt;
+	}
+
+	ccprintf("flood max_cmd_us=%u\n", max_cmd_us);
+	TEST_ASSERT(max_cmd_us >= (uint32_t)(20 * MSEC));
+
+	return EC_SUCCESS;
+}
+
 void run_test(void)
 {
 	wait_for_task_started();
@@ -183,6 +225,7 @@ void run_test(void)
 	RUN_TEST(test_hostcmd_wrong_command_version);
 	RUN_TEST(test_hostcmd_wrong_struct_version);
 	RUN_TEST(test_hostcmd_invalid_checksum);
+	RUN_TEST(test_hostcmd_rate_limiting_under_preemption);
 
 	test_print_result();
 }
