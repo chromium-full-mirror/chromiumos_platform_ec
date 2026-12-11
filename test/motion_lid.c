@@ -19,8 +19,12 @@
 #include "test_util.h"
 #include "timer.h"
 #include "util.h"
+#include <string.h>
 
 extern enum chipset_state_mask sensor_active;
+extern uint64_t motion_sense_next_missed_log_ts;
+void increment_sensor_collection(struct motion_sensor_t *sensor,
+				 const timestamp_t *ts);
 
 /*
  * Period in us for the motion task period.
@@ -331,12 +335,72 @@ static int test_lid_angle(void)
 	return EC_SUCCESS;
 }
 
+static int test_missed_collection_log_rate_limit(void)
+{
+	struct motion_sensor_t sensor = {
+		.name = "Test Accel",
+		.collection_rate = 5000,
+	};
+	timestamp_t ts;
+	uint32_t expected_next;
+	uint32_t actual_next;
+
+	hook_notify(HOOK_CHIPSET_SHUTDOWN);
+	msleep(50);
+	motion_sense_next_missed_log_ts = 0;
+
+	/* First missed collection is logged immediately. */
+	cflush();
+	test_capture_console(1);
+	ts.val = 10 * SECOND;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	cflush();
+	test_capture_console(0);
+	TEST_ASSERT(sensor.next_collection == ts.le.lo + motion_min_interval);
+	TEST_ASSERT(strstr(test_get_captured_console(), "Test Accel Missed") !=
+		    NULL);
+
+	/* Subsequent misses within 1 second are suppressed. */
+	cflush();
+	test_capture_console(1);
+	ts.val = 10 * SECOND + 100 * MSEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	expected_next = ts.le.lo + motion_min_interval;
+	actual_next = sensor.next_collection;
+
+	ts.val = 10 * SECOND + 999 * MSEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	cflush();
+	test_capture_console(0);
+	TEST_ASSERT(actual_next == expected_next);
+	TEST_ASSERT(sensor.next_collection == ts.le.lo + motion_min_interval);
+	TEST_ASSERT(strstr(test_get_captured_console(), "Test Accel Missed") ==
+		    NULL);
+
+	/* Once 1 second has elapsed, the warning logs again. */
+	cflush();
+	test_capture_console(1);
+	ts.val = 11 * SECOND;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	cflush();
+	test_capture_console(0);
+	TEST_ASSERT(sensor.next_collection == ts.le.lo + motion_min_interval);
+	TEST_ASSERT(strstr(test_get_captured_console(), "Test Accel Missed") !=
+		    NULL);
+
+	return EC_SUCCESS;
+}
 
 void run_test(void)
 {
 	test_reset();
 
 	RUN_TEST(test_lid_angle);
+	RUN_TEST(test_missed_collection_log_rate_limit);
 
 	test_print_result();
 }
