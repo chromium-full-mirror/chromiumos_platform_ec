@@ -50,7 +50,7 @@ static int cros_flash_write(const struct device *dev, int offset, int size,
 	 * chance to go back to hook task to touch watchdog. Reload watchdog
 	 * on each flash write to prevent the reset.
 	 */
-	if (IS_ENABLED(CONFIG_PLATFORM_EC_WATCHDOG))
+	if (IS_ENABLED(CONFIG_WATCHDOG))
 		watchdog_reload();
 
 	return flash_write(flash_controller, offset, src_data, size);
@@ -64,7 +64,7 @@ static int cros_flash_erase(const struct device *dev, int offset, int size)
 		return -EACCES;
 	}
 
-	if (IS_ENABLED(CONFIG_PLATFORM_EC_WATCHDOG))
+	if (IS_ENABLED(CONFIG_WATCHDOG))
 		watchdog_reload();
 
 	return flash_erase(flash_controller, offset, size);
