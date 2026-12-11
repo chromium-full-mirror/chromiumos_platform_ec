@@ -219,6 +219,10 @@ configure reboot persistence automatically:
 
 # Or pull the released image directly from Artifact Registry on Satlab:
 ./deploy_satlab.py --pull mysatlab
+
+# Optionally lease all Dagwood devboards on the Satlab during deployment
+# (pass --keep-lease to hold the leases for post-deploy smoke testing):
+./deploy_satlab.py --pull --lease mysatlab
 ```
 
 ### Manual Deployment Procedure

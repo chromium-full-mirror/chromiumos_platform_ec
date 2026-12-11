@@ -7,6 +7,7 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -218,6 +219,278 @@ class RemoteTarTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(rm_calls), 1)
                 self.assertFalse(rm_calls[0].kwargs["check"])
+
+
+_DEVBOARD_JSON = json.dumps(
+    [
+        {
+            "name": "satlab-0wgatfqi22088091-dagwood-2",
+            "chromeosMachineLse": {
+                "deviceLse": {
+                    "devboard": {"devboardType": "DEVBOARD_TYPE_DAGWOOD"}
+                }
+            },
+        },
+        {
+            "name": "satlab-0wgatfqi22088091-gsc-1",
+            "chromeosMachineLse": {
+                "deviceLse": {"devboard": {"devboardType": "DEVBOARD_TYPE_GSC"}}
+            },
+        },
+        {
+            "name": "satlab-0wgatfqi22088091-dagwood-1",
+            "chromeosMachineLse": {
+                "deviceLse": {
+                    "devboard": {"devboardType": "DEVBOARD_TYPE_DAGWOOD"}
+                }
+            },
+        },
+    ]
+)
+
+
+class LeaseSupportTests(unittest.TestCase):
+    """Tests --lease / --keep-lease Scheduke lease management."""
+
+    # pylint: disable=protected-access
+
+    def test_get_satlab_dagwood_duts_filters_and_sorts(self):
+        """Only DEVBOARD_TYPE_DAGWOOD entries are returned, sorted by name."""
+        responses = [
+            mock.MagicMock(stdout="0WGATFQI22088091\n"),
+            mock.MagicMock(stdout=_DEVBOARD_JSON),
+        ]
+        with mock.patch("deploy_satlab.subprocess.run", side_effect=responses):
+            duts = deploy_satlab._get_satlab_dagwood_duts("mysatlab")
+
+        self.assertEqual(
+            duts,
+            [
+                "satlab-0wgatfqi22088091-dagwood-1",
+                "satlab-0wgatfqi22088091-dagwood-2",
+            ],
+        )
+
+    def test_no_dagwood_duts_raises(self):
+        """--lease raises RuntimeError if UFS reports no Dagwood devboards."""
+        responses = [
+            mock.MagicMock(stdout="0WGATFQI22088091\n"),
+            mock.MagicMock(stdout=""),
+        ]
+        with mock.patch("deploy_satlab.subprocess.run", side_effect=responses):
+            with self.assertRaises(RuntimeError):
+                with deploy_satlab._lease_satlab_dagwoods(
+                    "mysatlab", lease_minutes=60, keep_lease=False
+                ):
+                    pass
+
+    def test_lease_acquires_and_releases_on_success(self):
+        """--lease leases all Dagwood boards and abandons them after deploy."""
+        lease_outputs = iter(
+            [
+                mock.MagicMock(
+                    stdout=(
+                        "Internal Scheduke lease ID (can be used for "
+                        "cancellation): 1001\n"
+                        "DUT_HOSTNAME=satlab-0wgatfqi22088091-dagwood-1\n"
+                    )
+                ),
+                mock.MagicMock(
+                    stdout=(
+                        "Internal Scheduke lease ID (can be used for "
+                        "cancellation): 1002\n"
+                        "DUT_HOSTNAME=satlab-0wgatfqi22088091-dagwood-2\n"
+                    )
+                ),
+                mock.MagicMock(stdout="1001\n1002\n"),
+            ]
+        )
+
+        def fake_run(cmd, **_kwargs):
+            if cmd[0] == "ssh" and "/usr/local/bin/get_host_identifier" in cmd:
+                return mock.MagicMock(stdout="0WGATFQI22088091\n")
+            if cmd[0] == "shivas":
+                return mock.MagicMock(stdout=_DEVBOARD_JSON)
+            if cmd[0] == "crosfleet":
+                return next(lease_outputs)
+            return mock.MagicMock(stdout="")
+
+        with (
+            mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "deploy_satlab.py",
+                    "mysatlab",
+                    "--pull",
+                    "--lease",
+                    "--lease-minutes",
+                    "45",
+                ],
+            ),
+            mock.patch(
+                "deploy_satlab.subprocess.run", side_effect=fake_run
+            ) as mock_run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            ret = deploy_satlab.main()
+
+        self.assertEqual(ret, 0)
+        crosfleet_cmds = [
+            call.args[0]
+            for call in mock_run.call_args_list
+            if call.args[0][0] == "crosfleet"
+        ]
+        self.assertEqual(
+            crosfleet_cmds,
+            [
+                [
+                    "crosfleet",
+                    "dut",
+                    "lease",
+                    "-host",
+                    "satlab-0wgatfqi22088091-dagwood-1",
+                    "-minutes",
+                    "45",
+                    "-reason",
+                    "deploy ec-builder",
+                ],
+                [
+                    "crosfleet",
+                    "dut",
+                    "lease",
+                    "-host",
+                    "satlab-0wgatfqi22088091-dagwood-2",
+                    "-minutes",
+                    "45",
+                    "-reason",
+                    "deploy ec-builder",
+                ],
+                [
+                    "crosfleet",
+                    "dut",
+                    "abandon",
+                    "-lease-ids",
+                    "1001",
+                    "1002",
+                    "-reason",
+                    "deploy ec-builder done",
+                ],
+            ],
+        )
+
+    def test_keep_lease_skips_abandon_on_success(self):
+        """--keep-lease holds leases when deploy succeeds."""
+
+        def fake_run(cmd, **_kwargs):
+            if cmd[0] == "ssh" and "/usr/local/bin/get_host_identifier" in cmd:
+                return mock.MagicMock(stdout="0WGATFQI22088091\n")
+            if cmd[0] == "shivas":
+                return mock.MagicMock(stdout=_DEVBOARD_JSON)
+            if cmd[0] == "crosfleet" and "lease" in cmd:
+                lid = (
+                    "2001"
+                    if "satlab-0wgatfqi22088091-dagwood-1" in cmd
+                    else "2002"
+                )
+                return mock.MagicMock(
+                    stdout=f"Internal Scheduke lease ID: {lid}\n"
+                )
+            return mock.MagicMock(stdout="")
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "deploy_satlab.py",
+                    "mysatlab",
+                    "--pull",
+                    "--lease",
+                    "--keep-lease",
+                ],
+            ),
+            mock.patch(
+                "deploy_satlab.subprocess.run", side_effect=fake_run
+            ) as mock_run,
+            contextlib.redirect_stdout(out),
+        ):
+            ret = deploy_satlab.main()
+
+        self.assertEqual(ret, 0)
+        abandon_calls = [
+            call.args[0]
+            for call in mock_run.call_args_list
+            if call.args[0][0] == "crosfleet" and "abandon" in call.args[0]
+        ]
+        self.assertEqual(abandon_calls, [])
+        self.assertIn(
+            "crosfleet dut abandon -lease-ids 2001 2002", out.getvalue()
+        )
+
+    def test_partial_lease_failure_releases_acquired_leases(self):
+        """If leasing a second board fails, already-acquired leases are released."""
+
+        def fake_run(cmd, **_kwargs):
+            if cmd[0] == "ssh" and "/usr/local/bin/get_host_identifier" in cmd:
+                return mock.MagicMock(stdout="0WGATFQI22088091\n")
+            if cmd[0] == "shivas":
+                return mock.MagicMock(stdout=_DEVBOARD_JSON)
+            if cmd[0] == "crosfleet" and "lease" in cmd:
+                if "satlab-0wgatfqi22088091-dagwood-1" in cmd:
+                    return mock.MagicMock(
+                        stdout="Internal Scheduke lease ID: 3001\n"
+                    )
+                raise subprocess.CalledProcessError(1, cmd)
+            return mock.MagicMock(stdout="")
+
+        with (
+            mock.patch(
+                "deploy_satlab.subprocess.run", side_effect=fake_run
+            ) as mock_run,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                with deploy_satlab._lease_satlab_dagwoods(
+                    "mysatlab", lease_minutes=60, keep_lease=True
+                ):
+                    pass
+
+        abandon_calls = [
+            call.args[0]
+            for call in mock_run.call_args_list
+            if call.args[0][0] == "crosfleet" and "abandon" in call.args[0]
+        ]
+        self.assertEqual(
+            abandon_calls,
+            [
+                [
+                    "crosfleet",
+                    "dut",
+                    "abandon",
+                    "-lease-ids",
+                    "3001",
+                    "-reason",
+                    "deploy ec-builder done",
+                ]
+            ],
+        )
+
+    def test_keep_lease_requires_lease_flag(self):
+        """--keep-lease without --lease is rejected by argparse."""
+        with (
+            mock.patch.object(
+                sys,
+                "argv",
+                ["deploy_satlab.py", "mysatlab", "--keep-lease"],
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                deploy_satlab.main()
+        self.assertEqual(cm.exception.code, 2)
 
 
 if __name__ == "__main__":
