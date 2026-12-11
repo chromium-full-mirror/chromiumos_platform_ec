@@ -84,6 +84,14 @@ FAKE_VOID_FUNC(lsm6dso_interrupt, enum gpio_signal);
 FAKE_VOID_FUNC(bma4xx_interrupt, enum gpio_signal);
 FAKE_VOID_FUNC(lis2dw12_interrupt, enum gpio_signal);
 
+static int chipset_state;
+
+static int chipset_in_state_mock(int state_mask)
+{
+	return chipset_state != 0 &&
+	       (state_mask & chipset_state) == chipset_state;
+}
+
 static int get_gpio_output(const struct gpio_dt_spec *const spec)
 {
 	return gpio_emul_output_get(spec->port, spec->pin);
@@ -111,6 +119,7 @@ static void test_before(void *fixture)
 	RESET_FAKE(cbi_get_board_version);
 	RESET_FAKE(charger_discharge_on_ac);
 	RESET_FAKE(chipset_in_state);
+	chipset_state = 0;
 	RESET_FAKE(cros_cbi_get_fw_config);
 
 	raa489000_is_acok_fake.custom_fake = raa489000_is_acok_absent;
@@ -489,11 +498,14 @@ ZTEST(uldren, test_usb_c)
 	set_fw_config_value(FW_SUB_BOARD_2);
 	zassert_equal(board_get_usb_pd_port_count(), 2);
 
+	chipset_state = CHIPSET_STATE_HARD_OFF;
+	chipset_in_state_fake.custom_fake = chipset_in_state_mock;
 	init_gpios(NULL);
 	hook_notify(HOOK_INIT);
 
 	ASSERT_GPIO_FLAGS(GPIO_DT_FROM_NODELABEL(gpio_subboard_detect_l),
 			  GPIO_PULL_UP | GPIO_INPUT);
+	zassert_equal(get_gpio_output(GPIO_DT_FROM_NODELABEL(gpio_sb_2)), 0);
 
 	ap_power_ev_send_callbacks(AP_POWER_PRE_INIT);
 	zassert_equal(get_gpio_output(GPIO_DT_FROM_NODELABEL(gpio_sb_2)), 1);
@@ -534,11 +546,14 @@ ZTEST(uldren, test_usb_c_lte)
 	set_fw_config_value(FW_SUB_BOARD_3);
 	zassert_equal(board_get_usb_pd_port_count(), 2);
 
+	chipset_state = CHIPSET_STATE_HARD_OFF;
+	chipset_in_state_fake.custom_fake = chipset_in_state_mock;
 	init_gpios(NULL);
 	hook_notify(HOOK_INIT);
 
 	ASSERT_GPIO_FLAGS(GPIO_DT_FROM_NODELABEL(gpio_subboard_detect_l),
 			  GPIO_PULL_UP | GPIO_INPUT);
+	zassert_equal(get_gpio_output(GPIO_DT_FROM_NODELABEL(gpio_sb_2)), 0);
 
 	ap_power_ev_send_callbacks(AP_POWER_PRE_INIT);
 	zassert_equal(get_gpio_output(GPIO_DT_FROM_NODELABEL(gpio_sb_2)), 1);
@@ -548,6 +563,64 @@ ZTEST(uldren, test_usb_c_lte)
 
 	uldren_cached_sub_board = ULDREN_SB_C_LTE;
 	fw_config_value = -1;
+}
+
+ZTEST(uldren, test_subboard_s5_rails_init_states)
+{
+	const struct gpio_dt_spec *s5_rail = GPIO_DT_FROM_NODELABEL(gpio_sb_2);
+	const uint32_t sb_configs[] = { FW_SUB_BOARD_2, FW_SUB_BOARD_3 };
+	const struct {
+		int state;
+		int expected_output;
+	} cases[] = {
+		/* Uninitialized AP power state fails safe to inactive. */
+		{ 0, 0 },
+		/* Hard off (G3) keeps S5 rails inactive. */
+		{ CHIPSET_STATE_HARD_OFF, 0 },
+		/* Transitional G3S5/S5G3 fails safe to inactive. */
+		{ CHIPSET_STATE_HARD_OFF | CHIPSET_STATE_SOFT_OFF, 0 },
+		/* S5, S3, S0ix, and S0 preserve S5 rails active. */
+		{ CHIPSET_STATE_SOFT_OFF, 1 },
+		{ CHIPSET_STATE_SUSPEND, 1 },
+		{ CHIPSET_STATE_STANDBY, 1 },
+		{ CHIPSET_STATE_ON, 1 },
+	};
+
+	cros_cbi_get_fw_config_fake.custom_fake =
+		get_fake_sub_board_fw_config_field;
+	cbi_get_board_version_fake.custom_fake = cbi_get_board_version_1;
+	chipset_in_state_fake.custom_fake = chipset_in_state_mock;
+
+	for (size_t i = 0; i < ARRAY_SIZE(sb_configs); i++) {
+		for (size_t j = 0; j < ARRAY_SIZE(cases); j++) {
+			uldren_cached_sub_board = ULDREN_SB_UNKNOWN;
+			chipset_state = cases[j].state;
+
+			set_fw_config_value(sb_configs[i]);
+			init_gpios(NULL);
+			/*
+			 * Pre-assert the rail to verify HOOK_INIT preserves
+			 * HIGH when AP is out of G3 and forces LOW when in G3
+			 * or uninitialized/transitional states.
+			 */
+			gpio_pin_configure_dt(s5_rail, GPIO_OUTPUT_ACTIVE);
+
+			hook_notify(HOOK_INIT);
+
+			zassert_equal(get_gpio_output(s5_rail),
+				      cases[j].expected_output,
+				      "sb=%u state=%#x: expected %d",
+				      sb_configs[i], cases[j].state,
+				      cases[j].expected_output);
+
+			/* Power transitions still disable/enable the rail. */
+			ap_power_ev_send_callbacks(AP_POWER_HARD_OFF);
+			zassert_equal(get_gpio_output(s5_rail), 0);
+
+			ap_power_ev_send_callbacks(AP_POWER_PRE_INIT);
+			zassert_equal(get_gpio_output(s5_rail), 1);
+		}
+	}
 }
 
 ZTEST(uldren, test_unset_board)
@@ -561,8 +634,11 @@ ZTEST(uldren, test_unset_board)
 	zassert_equal(uldren_get_sb_type(), ULDREN_SB_NONE);
 	zassert_equal(board_get_usb_pd_port_count(), 1);
 
+	chipset_state = CHIPSET_STATE_ON;
+	chipset_in_state_fake.custom_fake = chipset_in_state_mock;
 	init_gpios(NULL);
 	hook_notify(HOOK_INIT);
+	ASSERT_GPIO_FLAGS(GPIO_DT_FROM_NODELABEL(gpio_sb_2), GPIO_DISCONNECTED);
 }
 
 static int get_fw_config_error(enum cbi_fw_config_field_id field,
@@ -880,16 +956,6 @@ ZTEST(uldren, test_lis2dw12_lsm6dso)
 	zassert_equal(lsm6dso_interrupt_fake.call_count, 1);
 	zassert_equal(bma4xx_interrupt_fake.call_count, 0);
 	zassert_equal(lis2dw12_interrupt_fake.call_count, 1);
-}
-
-static int chipset_state;
-
-static int chipset_in_state_mock(int state_mask)
-{
-	if (state_mask & chipset_state)
-		return 1;
-
-	return 0;
 }
 
 ZTEST(uldren, test_touchpad_enable_switch)

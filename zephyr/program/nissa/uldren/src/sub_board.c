@@ -5,6 +5,7 @@
 
 /* Uldren sub-board hardware configuration */
 
+#include "chipset.h"
 #include "cros_board_info.h"
 #include "cros_cbi.h"
 #include "driver/tcpm/tcpci.h"
@@ -151,8 +152,6 @@ AP_POWER_EVENT_CALLBACK_DEFINE(sub_board_power_handler, AP_POWER_HARD_OFF,
 static void uldren_subboard_config(void)
 {
 	enum uldren_sub_board_type sb = uldren_get_sb_type();
-	gpio_pin_configure_dt(GPIO_DT_FROM_ALIAS(gpio_en_sub_s5_rails),
-			      GPIO_DISCONNECTED);
 
 #if CONFIG_USB_PD_PORT_MAX_COUNT > 1
 	if (sb == ULDREN_SB_C_LTE || sb == ULDREN_SB_C) {
@@ -169,17 +168,22 @@ static void uldren_subboard_config(void)
 	case ULDREN_SB_C:
 	case ULDREN_SB_C_LTE:
 		/*
-		 * LTE: Set up callbacks for enabling/disabling
-		 * sub-board power on S5 state.
+		 * Preserve sub-board S5 rail power if the AP is already out of
+		 * G3 (e.g., RO->RW sysjump in S0). Fail safe to inactive if the
+		 * AP is in G3, uninitialized, or transitioning to/from G3.
 		 */
-		gpio_pin_configure_dt(GPIO_DT_FROM_ALIAS(gpio_en_sub_s5_rails),
-				      GPIO_OUTPUT_INACTIVE);
-		/* Control sub_board power when CPU entering or
-		 * exiting S5 state.
-		 */
+		gpio_pin_configure_dt(
+			GPIO_DT_FROM_ALIAS(gpio_en_sub_s5_rails),
+			chipset_in_state(CHIPSET_STATE_SOFT_OFF |
+					 CHIPSET_STATE_ANY_SUSPEND |
+					 CHIPSET_STATE_ON) ?
+				GPIO_OUTPUT_ACTIVE :
+				GPIO_OUTPUT_INACTIVE);
 		break;
 
 	default:
+		gpio_pin_configure_dt(GPIO_DT_FROM_ALIAS(gpio_en_sub_s5_rails),
+				      GPIO_DISCONNECTED);
 		break;
 	}
 }

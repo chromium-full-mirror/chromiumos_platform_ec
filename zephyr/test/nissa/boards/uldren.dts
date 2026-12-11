@@ -76,6 +76,11 @@
 			enum-name = "GPIO_VOLUME_UP_L";
 		};
     };
+	usba {
+		compatible = "cros-ec,usba-port-enable-pins";
+		enable-pins = <&gpio_usb_a0_enable>;
+		status = "okay";
+	};
     usbc {
 		#address-cells = <1>;
 		#size-cells = <0>;
