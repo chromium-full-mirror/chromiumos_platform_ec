@@ -654,9 +654,12 @@ static int motion_sense_read(struct motion_sensor_t *sensor)
 	return sensor->drv->read(sensor, sensor->raw_xyz);
 }
 
+/* Next timestamp (us) at which a missed-collection warning may be printed. */
+test_export_static uint64_t motion_sense_next_missed_log_ts;
 
-static inline void increment_sensor_collection(struct motion_sensor_t *sensor,
-					       const timestamp_t *ts)
+test_export_static void
+increment_sensor_collection(struct motion_sensor_t *sensor,
+			    const timestamp_t *ts)
 {
 	sensor->next_collection += sensor->collection_rate;
 
@@ -667,13 +670,18 @@ static inline void increment_sensor_collection(struct motion_sensor_t *sensor,
 		 * soon as possible. This should not happen and if it does it
 		 * means that the ec cannot handle the requested data rate.
 		 */
-		int missed_events =
-			time_until(sensor->next_collection, ts->le.lo) /
-			sensor->collection_rate;
+		if (ts->val >= motion_sense_next_missed_log_ts) {
+			int missed_events =
+				time_until(sensor->next_collection, ts->le.lo) /
+				sensor->collection_rate;
 
-		CPRINTS("%s Missed %d data collections at %u - rate: %d",
-			sensor->name, missed_events, sensor->next_collection,
-			sensor->collection_rate);
+			CPRINTS("%s Missed %d data collections at %u"
+				" - rate: %d",
+				sensor->name, missed_events,
+				sensor->next_collection,
+				sensor->collection_rate);
+			motion_sense_next_missed_log_ts = ts->val + SECOND;
+		}
 		sensor->next_collection = ts->le.lo + motion_min_interval;
 	}
 }
