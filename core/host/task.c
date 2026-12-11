@@ -130,12 +130,12 @@ static void set_interrupt_enabled(int enabled)
 	pthread_mutex_unlock(&interrupt_lock);
 }
 
-void interrupt_disable(void)
+test_mockable void interrupt_disable(void)
 {
 	set_interrupt_enabled(0);
 }
 
-void interrupt_enable(void)
+test_mockable void interrupt_enable(void)
 {
 	set_interrupt_enabled(1);
 }
