@@ -35,29 +35,13 @@ if [ "$(id -u)" = "0" ]; then
     fi
 fi
 
-# Default to skipping remote git pulls and pip checks; pass --update to
-# pull the latest upstream changes.
-UPDATE=""
-ARGS=()
-for arg in "$@"; do
-    case "${arg}" in
-        --update)
-            UPDATE=1
-            ;;
-        *)
-            ARGS+=("${arg}")
-            ;;
-    esac
-done
-set -- "${ARGS[@]}"
-
 echo "Entering Docker container..."
 
 # Cache directory in the image
 CACHE_BASE="/opt/repos"
 
-# Populate a repository from the build-time cache if missing, and pull
-# upstream changes when UPDATE is set.
+# Populate a repository from the build-time cache if missing, leaving existing
+# checkouts untouched.
 setup_repo() {
     local target_dir="${1}"
     local repo_name="${2}"
@@ -73,22 +57,7 @@ setup_repo() {
         mkdir -p "$(dirname "${target_dir}")"
         cp -a "${cached_dir}" "${target_dir}"
     fi
-
-    if [ -n "${UPDATE}" ]; then
-        if (cd "${target_dir}" && git diff --quiet && \
-            git diff --cached --quiet); then
-            echo "Updating ${repo_name} (fetching deltas)..."
-            (cd "${target_dir}" && git pull --quiet)
-        else
-            echo "Warning: ${repo_name} has local changes." \
-                 "Skipping automatic update to avoid conflicts."
-        fi
-    fi
 }
-
-if [ -z "${UPDATE}" ]; then
-    echo "Skipping repository updates (pass --update to sync)..."
-fi
 
 # Set up the repositories in parallel. A bare "wait" returns 0 however the
 # jobs exit, so remember which repository each job handles and wait on each.
@@ -166,47 +135,11 @@ PAST_HASH=""
 
 if [ "${CURRENT_HASH}" != "none" ] && \
    [ "${CURRENT_HASH}" = "${PAST_HASH}" ]; then
-    echo "Python dependencies up to date. Skipping pip install."
+    echo "Python dependencies up to date. Skipping zmake install."
 else
     echo "Configuring zmake tool in virtualenv..."
     python3 -m pip install -q --no-deps \
         -e /workspace/src/platform/ec/zephyr/zmake
-
-    if [ -n "${UPDATE}" ]; then
-        # Install standard Zephyr dependencies to support twister executions
-        ZEPHYR_REQS_DIR="/workspace/src/third_party"
-        ZEPHYR_REQS_DIR="${ZEPHYR_REQS_DIR}/zephyrproject/zephyr/scripts"
-        if [ -d "${ZEPHYR_REQS_DIR}" ]; then
-            python3 -m pip install -q --no-cache-dir \
-                -r "${ZEPHYR_REQS_DIR}/requirements.txt"
-        fi
-
-        # Parse .vpython3 and install dependencies
-        VPYTHON_FILE="/workspace/src/platform/ec/zephyr/zmake/.vpython3"
-        if [ -f "${VPYTHON_FILE}" ]; then
-            packages=$(grep -o \
-                'infra/python/wheels/[a-zA-Z0-9_-]*' \
-                "${VPYTHON_FILE}" | \
-                sed 's|infra/python/wheels/||g' | \
-                sed 's|-py2_py3||g; s|-py3||g' | \
-                sort -u)
-            to_install=""
-            for pkg in ${packages}; do
-                case "${pkg}" in
-                    "pyyaml") pkg="PyYAML" ;;
-                    "python-dateutil") pkg="python-dateutil" ;;
-                    "ruamel_yaml") pkg="ruamel.yaml" ;;
-                    "ruamel_yaml_clib"|"coverage"|"pytest"| \
-                    "hypothesis"|"testfixtures") continue ;;
-                esac
-                to_install="${to_install} ${pkg}"
-            done
-            if [ -n "${to_install}" ]; then
-                # shellcheck disable=SC2086
-                python3 -m pip install -q --no-cache-dir ${to_install}
-            fi
-        fi
-    fi
 
     echo "${CURRENT_HASH}" > "${HASH_FILE}"
 fi

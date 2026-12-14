@@ -336,7 +336,6 @@ docker run -it --rm \
   -v /dev:/dev \
   -v /run/udev:/run/udev:ro \
   ec-builder:latest \
-  --update \
   bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher openocd"
 ```
 
@@ -373,7 +372,6 @@ you want to test (see Section 2, Step 2.1):
      -v /dev/bus/usb:/dev/bus/usb \
      $(for d in /sys/class/tty/ttyACM*; do [ -e "$d" ] && echo "-v /dev/${d##*/}:/dev/${d##*/}"; done) \
      ec-builder:latest \
-     --update \
      bash
    ```
 
