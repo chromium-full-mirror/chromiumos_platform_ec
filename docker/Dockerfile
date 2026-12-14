@@ -78,8 +78,8 @@ RUN git clone --depth 1 --no-checkout \
 RUN git clone --depth 1 \
     ${REPO_BASE}/third_party/pigweed/pigweed \
     /opt/repos/src/third_party/pigweed
-# Sparse checkout for u-boot
-RUN git clone --depth 1 --no-checkout \
+# Sparse checkout for u-boot (match chromiumos/manifest branch)
+RUN git clone --depth 1 -b chromeos-v2023.10-next --no-checkout \
         ${REPO_BASE}/third_party/u-boot \
         /opt/repos/src/third_party/u-boot && \
     cd /opt/repos/src/third_party/u-boot && \
