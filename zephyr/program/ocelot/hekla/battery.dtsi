@@ -11,5 +11,8 @@
 		smp-a540734 {
 			compatible = "smp,a540734", "battery-smart";
 		};
+		smp-a560745 {
+			compatible = "smp,a560745", "battery-smart";
+		};
 	};
 };
