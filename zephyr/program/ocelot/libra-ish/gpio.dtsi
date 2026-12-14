@@ -8,12 +8,9 @@
 	named-gpios {
 		compatible = "named-gpios";
 
-		gpio_accel_db_int_l: accel_db_int_l {
-			gpios = <&gpio0 6 GPIO_INPUT>;
-		};
-
+		/* GPP_F10 / ISH_GP6A: base accel interrupt */
 		gpio_accel_mb_int_l: accel_mb_int_l {
-			gpios = <&gpio0 5 GPIO_INPUT>;
+			gpios = <&gpio0 6 GPIO_INPUT>;
 		};
 
 		ec_entering_rw {

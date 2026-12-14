@@ -396,15 +396,16 @@ register_ish_project(
     boards=["ocelot"],
     zephyr_board="intel_ish_5_8_0",
     dts_overlays=[
-        here / "libra-ish" / "libra-ish" / "project.overlay",
+        here / "libra-ish" / "project.overlay",
     ],
     kconfig_files=[
+        here / "dsp_comms.conf",
         here / "libra-ish" / "prj.conf",
         here / "libra-ish" / "motionsense.conf",
-        here / "dsp_comms.conf",
         here / ".." / ".." / "ish.conf",
     ],
 )
+
 # Note for reviews, do not let anyone edit these assertions, the addresses
 # must not change after the first RO release.
 assert_rw_fwid_DO_NOT_EDIT(project_name="bianco", addr=0x60098)
