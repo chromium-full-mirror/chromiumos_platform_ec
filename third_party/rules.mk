@@ -73,6 +73,9 @@ BORINGSSL_DIR ?= ../../third_party/boringssl
 BORINGSSL_OUTDIR := $(out)/third_party/boringssl/crypto
 BORINGSSL_TOOLCHAIN := \
 	$(shell pwd)/third_party/boringssl/boringssl-toolchain.cmake
+# Forward target-arch/ABI flags (-m*) so CMake C/C++ builds match EC's LTO
+# target without passing CFLAGS_CPU's opt/LTO/linker or host flags.
+BORINGSSL_CPU_FLAGS := $(filter -m%,$(CFLAGS_CPU))
 
 $(BORINGSSL_OUTDIR)/libcrypto.a:
 	mkdir -p $(out)/third_party/boringssl/
@@ -80,6 +83,8 @@ $(BORINGSSL_OUTDIR)/libcrypto.a:
 		-DCC_NAME=$(CROSS_COMPILE_CC_NAME) \
 		-DCXX_NAME=$(CROSS_COMPILE_CXX_NAME) \
 		-DCROSS_COMPILE=$(CROSS_COMPILE) \
+		-DCMAKE_C_FLAGS_INIT="$(BORINGSSL_CPU_FLAGS)" \
+		-DCMAKE_CXX_FLAGS_INIT="$(BORINGSSL_CPU_FLAGS)" \
 		-DCMAKE_SYSTEM_PROCESSOR=$(CMAKE_SYSTEM_PROCESSOR) \
 		-DCMAKE_SYSROOT=$(SYSROOT) \
 		-DOPENSSL_NO_ASM=$(OPENSSL_NO_ASM) \
