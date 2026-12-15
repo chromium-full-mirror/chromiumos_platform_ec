@@ -1299,6 +1299,13 @@ tests:
     - CONFIG_CROS_EC_RW=y
     - CONFIG_LINK_TEST_SUITE_PANIC=y
     - CONFIG_PLATFORM_EC_PANIC_HOST_EVENT=y
+  drivers.panic.no_rv32i:
+    extra_configs:
+    - CONFIG_CROS_EC_RW=y
+    - CONFIG_LINK_TEST_SUITE_PANIC=y
+    - CONFIG_PLATFORM_EC_PANIC_HOST_EVENT=y
+    - CONFIG_PLATFORM_EC_INCLUDE_RV32I_PANIC_DATA=n
+    - CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE=116
   drivers.panic_output.ro:
     tags:
     - host_cmd
