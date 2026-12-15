@@ -1,0 +1,13 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+if BOARD_CRAASK
+
+# Offset RW noinit_end_of_ram by 1024 bytes to avoid RO RAM overlap
+# (b/424637632). PLATFORM_EC_NOINIT_END_OF_RAM_SECTION depends on CROS_EC_RW,
+# so set this via configdefault to avoid warning on RO builds.
+configdefault PLATFORM_EC_NOINIT_END_OF_RAM_SECTION_OFFSET
+	default 1024
+
+endif

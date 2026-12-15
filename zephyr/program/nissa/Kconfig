@@ -289,4 +289,6 @@ configdefault PLATFORM_EC_LED_ONOFF_STATES
 configdefault PLATFORM_EC_USB_PORT_ENABLE_DYNAMIC
 	default y
 
+rsource "craask/Kconfig"
+
 source "Kconfig.zephyr"
