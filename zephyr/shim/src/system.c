@@ -161,6 +161,10 @@ int system_get_scratchpad(uint32_t *value)
 
 	BUILD_ASSERT(BBRAM_REGION_SIZE(scratchpad) <= sizeof(scratchpad));
 
+	if (value == NULL) {
+		return -EC_ERROR_INVAL;
+	}
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return -EC_ERROR_INVAL;

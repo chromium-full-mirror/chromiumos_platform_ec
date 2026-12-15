@@ -248,6 +248,11 @@ ZTEST(system, test_system_set_get_scratchpad)
 	zassert_equal(-EINVAL, shell_execute_cmd(sh, "scratchpad invalid"));
 }
 
+ZTEST(system, test_system_get_scratchpad_null)
+{
+	zassert_equal(-EC_ERROR_INVAL, system_get_scratchpad(NULL));
+}
+
 #ifdef CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM
 ZTEST(system, test_system_get_scratchpad_fail)
 {
