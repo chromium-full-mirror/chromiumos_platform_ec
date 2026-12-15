@@ -993,7 +993,11 @@ class AllTests:
                 host_interfaces={HostInterface.UART},
             ),
             TestConfig(test_name="fpsensor_auth_crypto_stateful"),
-            TestConfig(test_name="fpsensor_auth_crypto_stateless"),
+            TestConfig(
+                test_name="fpsensor_auth_crypto_stateless",
+                # TODO(b/485954886): Runs slowly on helipilot Renode.
+                timeout=timedelta(seconds=150),
+            ),
             TestConfig(test_name="fpsensor_crypto"),
             TestConfig(test_name="fpsensor_debug"),
             TestConfig(
