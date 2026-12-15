@@ -31,6 +31,7 @@ BUILD_ASSERT(sizeof(mock_data) >= BBRAM_REGION_OFFSET(chg_limit_flags) +
 
 #define SAVED_RESET_FLAGS_MASK \
 	GENMASK(BBRAM_REGION_SIZE(saved_reset_flags) * 8 - 1, 0)
+#define SCRATCHPAD_MASK GENMASK(BBRAM_REGION_SIZE(scratchpad) * 8 - 1, 0)
 
 int system_preinitialize(const struct device *unused);
 int system_bbram_write(const struct device *dev, size_t offset, size_t size,
@@ -199,20 +200,50 @@ ZTEST(system, test_system_get_hibernate_wake_source)
 	zassert_equal(cros_system_get_hibernate_wake_source_fake.call_count, 2);
 }
 
+static const uint32_t ARBITRARY_SCRATCHPAD_SENTINEL = 0xdeadbeef;
+
 ZTEST(system, test_system_set_get_scratchpad)
 {
 	const struct shell *sh = get_ec_shell();
-	/* Arbitrary values */
-	uint32_t scratch_set = 0x1234;
-	uint32_t scratch_read;
+	/* Arbitrary values with distinct lower 16 bits from 0x5678. */
+	uint32_t scratch_set = 0x1234abcd;
+	uint32_t scratch_read = ARBITRARY_SCRATCHPAD_SENTINEL;
+	const struct device *bbram_dev =
+		DEVICE_DT_GET(DT_CHOSEN(cros_ec_bbram));
+	const size_t adjacent_size =
+		sizeof(uint32_t) - BBRAM_REGION_SIZE(scratchpad);
+	uint8_t adjacent_sentinel[sizeof(uint32_t)];
+	uint8_t adjacent_read[sizeof(uint32_t)];
 
-	system_set_scratchpad(scratch_set);
-	system_get_scratchpad(&scratch_read);
-	zassert_equal(scratch_read, scratch_set);
+	if (adjacent_size > 0) {
+		memset(adjacent_sentinel, 0xa5, adjacent_size);
+		zassert_ok(system_bbram_write(
+			bbram_dev,
+			BBRAM_REGION_OFFSET(scratchpad) +
+				BBRAM_REGION_SIZE(scratchpad),
+			adjacent_size, adjacent_sentinel));
+	}
+
+	zassert_ok(system_set_scratchpad(scratch_set));
+	dirty_stack();
+	zassert_ok(system_get_scratchpad(&scratch_read));
+	zassert_equal(scratch_read, scratch_set & SCRATCHPAD_MASK);
+
+	if (adjacent_size > 0) {
+		zassert_ok(
+			system_bbram_read(bbram_dev,
+					  BBRAM_REGION_OFFSET(scratchpad) +
+						  BBRAM_REGION_SIZE(scratchpad),
+					  adjacent_size, adjacent_read));
+		zassert_mem_equal(adjacent_read, adjacent_sentinel,
+				  adjacent_size);
+	}
 
 	zassert_ok(shell_execute_cmd(sh, "scratchpad"));
 	zassert_ok(shell_execute_cmd(sh, "scratchpad 0x5678"));
-	system_get_scratchpad(&scratch_read);
+	scratch_read = ARBITRARY_SCRATCHPAD_SENTINEL;
+	dirty_stack();
+	zassert_ok(system_get_scratchpad(&scratch_read));
 	zassert_equal(scratch_read, 0x5678);
 	zassert_equal(-EINVAL, shell_execute_cmd(sh, "scratchpad invalid"));
 }
@@ -222,9 +253,13 @@ ZTEST(system, test_system_get_scratchpad_fail)
 {
 	const struct device *bbram_dev =
 		DEVICE_DT_GET(DT_CHOSEN(cros_ec_bbram));
+	uint32_t scratch_read = ARBITRARY_SCRATCHPAD_SENTINEL;
 
+	zassert_ok(system_set_scratchpad(0x12345678));
 	zassert_ok(bbram_emul_set_invalid(bbram_dev, true));
-	zassert_equal(-EC_ERROR_INVAL, system_get_scratchpad(NULL));
+	dirty_stack();
+	zassert_equal(-EC_ERROR_INVAL, system_get_scratchpad(&scratch_read));
+	zassert_equal(scratch_read, ARBITRARY_SCRATCHPAD_SENTINEL);
 }
 #endif /* CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM */
 

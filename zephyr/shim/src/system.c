@@ -143,6 +143,8 @@ uint32_t chip_read_reset_flags(void)
 
 int system_set_scratchpad(uint32_t value)
 {
+	BUILD_ASSERT(BBRAM_REGION_SIZE(scratchpad) <= sizeof(value));
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return -EC_ERROR_INVAL;
@@ -155,6 +157,10 @@ int system_set_scratchpad(uint32_t value)
 
 int system_get_scratchpad(uint32_t *value)
 {
+	uint32_t scratchpad = 0;
+
+	BUILD_ASSERT(BBRAM_REGION_SIZE(scratchpad) <= sizeof(scratchpad));
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return -EC_ERROR_INVAL;
@@ -162,10 +168,11 @@ int system_get_scratchpad(uint32_t *value)
 
 	if (system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(scratchpad),
 			      BBRAM_REGION_SIZE(scratchpad),
-			      (uint8_t *)value)) {
+			      (uint8_t *)&scratchpad)) {
 		return -EC_ERROR_INVAL;
 	}
 
+	*value = scratchpad;
 	return 0;
 }
 
