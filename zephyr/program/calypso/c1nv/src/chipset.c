@@ -65,3 +65,18 @@ static void board_chipset_hard_off_c1nv(void)
 }
 DECLARE_HOOK(HOOK_CHIPSET_HARD_OFF, board_chipset_hard_off_c1nv,
 	     HOOK_PRIO_DEFAULT);
+
+static void board_chipset_suspend_c1nv(void)
+{
+	/* Disable OLED rail during suspend to reduce power consumption. */
+	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 0);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, board_chipset_suspend_c1nv,
+	     HOOK_PRIO_DEFAULT);
+
+static void board_chipset_resume_c1nv(void)
+{
+	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 1);
+}
+DECLARE_HOOK(HOOK_CHIPSET_RESUME, board_chipset_resume_c1nv, HOOK_PRIO_DEFAULT);
+DECLARE_HOOK(HOOK_CHIPSET_RESET, board_chipset_resume_c1nv, HOOK_PRIO_DEFAULT);
