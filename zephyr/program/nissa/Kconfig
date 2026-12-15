@@ -218,4 +218,35 @@ choice PLATFORM_EC_USBC_STACK
 	default PLATFORM_EC_USB_PD_CONTROLLER if BOARD_ORISA
 endchoice
 
+# Tablet mode defaults (when PLATFORM_EC_TABLET_MODE is enabled)
+configdefault PLATFORM_EC_GMR_TABLET_MODE
+	default y
+
+configdefault PLATFORM_EC_TABLET_MODE_SWITCH
+	default y
+
+# Motionsense defaults (when PLATFORM_EC_MOTIONSENSE is enabled)
+configdefault PLATFORM_EC_LID_ANGLE
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE_UPDATE
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCELS
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCEL_INFO
+	default y
+
+configdefault PLATFORM_EC_ACCEL_FIFO
+	default y
+
+configdefault PLATFORM_EC_SENSOR_TIGHT_TIMESTAMPS
+	default y
+
+# EC performance is bad on IT8xxx2; limiting sensor data rate helps keep it
+# from degrading so much that it causes problems. b/240485526, b/230818312
+configdefault PLATFORM_EC_MAX_SENSOR_FREQ_MILLIHZ
+	default 100000 if SOC_SERIES_IT8XXX2
+
 source "Kconfig.zephyr"
