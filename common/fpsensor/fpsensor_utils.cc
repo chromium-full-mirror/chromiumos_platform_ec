@@ -3,7 +3,6 @@
  * found in the LICENSE file.
  */
 
-#include "ec_commands.h"
 #include "fpsensor/fpsensor_utils.h"
 #include "overflow.h"
 
@@ -25,12 +24,6 @@ enum ec_error_list validate_fp_buffer_offset(const uint32_t buffer_size,
 		return EC_ERROR_INVAL;
 
 	return EC_SUCCESS;
-}
-
-bool skip_image_offset(enum fp_capture_type capture_type)
-{
-	return !(capture_type == FP_CAPTURE_VENDOR_FORMAT ||
-		 capture_type == FP_CAPTURE_QUALITY_TEST);
 }
 
 const std::string fourcc_to_string(uint32_t value)
