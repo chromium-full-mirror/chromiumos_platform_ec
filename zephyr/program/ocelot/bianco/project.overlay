@@ -3,6 +3,10 @@
  * found in the LICENSE file.
  */
 
+/* Include the standard and OEM schema templates */
+#include <cros/cbi_ufsc_std_schema.dtsi>
+#include <cros/cbi_ufsc_oem_schema.dtsi>
+
 /* ocelot program common DTS includes */
 
 #include <cros/integrated_fwid.dtsi>
@@ -25,6 +29,7 @@ i2c_port_imvp: &i2c5 {};
 
 #include "adc.dtsi"
 #include "battery.dtsi"
+#include "bianco_ec_ufsc.dtsi"
 #include "fan.dtsi"
 #include "i2c.dtsi"
 #include "interrupts.dtsi"
