@@ -128,4 +128,52 @@ endchoice
 configdefault PLATFORM_EC_USB_PD_DEBUG_LEVEL
 	default 2 if SOC_FAMILY_NPCX
 
+# Tablet mode defaults (when PLATFORM_EC_TABLET_MODE is enabled)
+configdefault PLATFORM_EC_GMR_TABLET_MODE
+	default y
+
+configdefault PLATFORM_EC_TABLET_MODE_SWITCH
+	default y
+
+# Motionsense defaults (when PLATFORM_EC_MOTIONSENSE is enabled)
+configdefault PLATFORM_EC_ACCEL_FIFO
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCELS
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCEL_INFO
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE_UPDATE
+	default y
+
+configdefault PLATFORM_EC_SENSOR_TIGHT_TIMESTAMPS
+	default y
+
+configdefault PLATFORM_EC_MAX_SENSOR_FREQ_MILLIHZ
+	default 100000 if SOC_SERIES_IT8XXX2
+
+configdefault PLATFORM_EC_ACCEL_LIS2DW12
+	default y if SOC_SERIES_IT8XXX2
+
+configdefault PLATFORM_EC_ACCELGYRO_ICM42607
+	default y if SOC_SERIES_IT8XXX2
+
+configdefault PLATFORM_EC_ACCELGYRO_BMI3XX
+	default y if SOC_FAMILY_NPCX
+
+choice PLATFORM_EC_ACCELGYRO_ICM_COMM
+	depends on PLATFORM_EC_MOTIONSENSE && PLATFORM_EC_ACCELGYRO_ICM
+	default PLATFORM_EC_ACCELGYRO_ICM_COMM_I2C
+endchoice
+
+choice PLATFORM_EC_ACCELGYRO_BMI_COMM
+	depends on PLATFORM_EC_MOTIONSENSE && PLATFORM_EC_ACCELGYRO_BMI
+	default PLATFORM_EC_ACCELGYRO_BMI_COMM_I2C
+endchoice
+
 source "Kconfig.zephyr"
