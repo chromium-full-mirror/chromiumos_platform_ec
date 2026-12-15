@@ -909,7 +909,11 @@ class AllTests:
                 # TODO(b/485954886): Runs slowly on helipilot Renode.
                 timeout=timedelta(seconds=150),
             ),
-            TestConfig(test_name="boringssl_crypto"),
+            TestConfig(
+                test_name="boringssl_crypto",
+                # TODO(b/485954886): Runs slowly on helipilot Renode.
+                timeout=timedelta(seconds=150),
+            ),
             # TODO(b/468409589): Add RISC-V FPU test.
             TestConfig(
                 test_name="cortexm_fpu",
