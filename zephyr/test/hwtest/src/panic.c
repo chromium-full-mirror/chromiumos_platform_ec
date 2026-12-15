@@ -132,14 +132,12 @@ static void test_panic_data(void)
 			expected = 0;
 		}
 
-		if (IS_ENABLED(CONFIG_ARM)) {
-			zassert_equal(expected,
-				      pdata->cm.regs[expected_regs[i].index]);
-		} else if (IS_ENABLED(CONFIG_RISCV)) {
-			zassert_equal(
-				expected,
-				pdata->riscv.regs[expected_regs[i].index]);
-		}
+#if defined(CONFIG_ARM)
+		zassert_equal(expected, pdata->cm.regs[expected_regs[i].index]);
+#elif defined(CONFIG_RISCV)
+		zassert_equal(expected,
+			      pdata->riscv.regs[expected_regs[i].index]);
+#endif
 	}
 }
 
