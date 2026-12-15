@@ -98,6 +98,8 @@ static struct ppm_data ppm_data;
 
 static int ucsi_ppm_init(const struct device *device)
 {
+	DEVICE_DT_INST_ASSUME_ANY(device);
+
 	struct ppm_data *data = (struct ppm_data *)device->data;
 
 	return ucsi_ppm_init_and_wait(data->ppm_dev);
@@ -105,6 +107,8 @@ static int ucsi_ppm_init(const struct device *device)
 
 static struct ucsi_ppm_device *ucsi_ppm_get_ppm_dev(const struct device *device)
 {
+	DEVICE_DT_INST_ASSUME_ANY(device);
+
 	struct ppm_data *data = (struct ppm_data *)device->data;
 
 	return data->ppm_dev;
@@ -112,6 +116,8 @@ static struct ucsi_ppm_device *ucsi_ppm_get_ppm_dev(const struct device *device)
 
 static int ucsi_get_active_port_count(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct ppm_data *data = (struct ppm_data *)dev->data;
 
 	return data->active_port_count;
@@ -210,6 +216,8 @@ static int ucsi_ppm_execute_cmd_sync(const struct device *device,
 				     struct ucsi_control_t *control,
 				     uint8_t *lpm_data_out)
 {
+	DEVICE_DT_INST_ASSUME_ANY(device);
+
 	struct ppm_data *data = (struct ppm_data *)device->data;
 	const struct device *lpm;
 	uint8_t ucsi_command = control->command;
@@ -435,6 +443,8 @@ static struct ucsi_pd_driver ppm_drv = {
 
 test_export_static int ppm_init(const struct device *device)
 {
+	DEVICE_DT_INST_ASSUME_ANY(device);
+
 	struct ppm_data *data = (struct ppm_data *)device->data;
 	const struct ucsi_pd_driver *drv = device->api;
 

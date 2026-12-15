@@ -293,6 +293,8 @@ static int write_bbram_flags(uint8_t data)
 static int cros_flash_rtk_write(const struct device *dev, int offset, int size,
 				const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 	const struct cros_flash_rtk_config *cfg = DRV_CONFIG(dev);
 	int ret;
@@ -333,6 +335,8 @@ static int cros_flash_rtk_write(const struct device *dev, int offset, int size,
 
 static int cros_flash_rtk_erase(const struct device *dev, int offset, int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 	const struct cros_flash_rtk_config *cfg = DRV_CONFIG(dev);
 	int ret = 0;
@@ -379,6 +383,8 @@ static int cros_flash_rtk_erase(const struct device *dev, int offset, int size)
 
 static int cros_flash_rtk_get_protect(const struct device *dev, int bank)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	unsigned int addr = bank * CONFIG_FLASH_BANK_SIZE;
 	int ret;
 
@@ -389,6 +395,8 @@ static int cros_flash_rtk_get_protect(const struct device *dev, int bank)
 
 static uint32_t cros_flash_rtk_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint32_t flags = 0;
 	int rv;
 	uint8_t sr1, sr2;
@@ -429,6 +437,8 @@ static uint32_t cros_flash_rtk_get_protect_flags(const struct device *dev)
 static int cros_flash_rtk_protect_at_boot(const struct device *dev,
 					  uint32_t new_flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 	uint32_t lock_flags = 0;
 	int ret = 0;
@@ -460,6 +470,8 @@ static int cros_flash_rtk_protect_at_boot(const struct device *dev,
 
 static int cros_flash_rtk_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 
 	if (all) {
@@ -476,6 +488,8 @@ static int cros_flash_rtk_protect_now(const struct device *dev, bool all)
 static int cros_flash_rtk_get_status(const struct device *dev, uint8_t *sr1,
 				     uint8_t *sr2)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	flash_get_status(dev, sr1, sr2);
 
 	return EC_SUCCESS;
@@ -484,6 +498,8 @@ static int cros_flash_rtk_get_status(const struct device *dev, uint8_t *sr1,
 /* cros ec flash driver implementations */
 static int cros_flash_rtk_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 	uint32_t lock_flags = 0;
 	int ret = 0;
@@ -541,6 +557,8 @@ BUILD_ASSERT(CONFIG_FLASH_INIT_PRIORITY < CONFIG_CROS_FLASH_INIT_PRIORITY);
 
 static int flash_rtk_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_flash_rtk_config *cfg = DRV_CONFIG(dev);
 	struct cros_flash_rtk_data *data = DRV_DATA(dev);
 

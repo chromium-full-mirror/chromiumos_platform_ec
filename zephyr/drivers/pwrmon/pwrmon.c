@@ -142,6 +142,8 @@ static void pwrmon_thread_entry(void *p1, void *p2, void *p3)
 
 static int pwrmon_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pwrmon_config *config = dev->config;
 	struct pwrmon_data *data = dev->data;
 

@@ -63,6 +63,8 @@ void input_kbd_matrix_drive_column_hook(const struct device *dev, int col)
 
 static int col_gpio_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct col_gpio_config *cfg = dev->config;
 	struct col_gpio_data *data = dev->data;
 	int ret;

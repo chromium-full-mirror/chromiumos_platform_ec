@@ -128,6 +128,8 @@ static int flash_andes_xip_get_lock_status(const struct device *dev,
 static int cros_flash_andes_xip_get_status(const struct device *dev,
 					   uint8_t *sr1, uint8_t *sr2)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct andes_xip_ex_ops_get_out op_out;
 	int ret;
 
@@ -232,6 +234,8 @@ static int set_flash_prot(const struct device *dev, uint32_t offset,
 
 static uint32_t cros_flash_andes_xip_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	uint32_t flags = 0;
 	struct andes_xip_ex_ops_get_out op_out;
@@ -321,6 +325,8 @@ unlock_flash:
 
 static int cros_flash_andes_xip_get_protect(const struct device *dev, int bank)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	uint32_t addr_start = bank * CONFIG_FLASH_BANK_SIZE;
 	int ret;
@@ -371,6 +377,8 @@ unlock_flash:
 static int cros_flash_andes_xip_protect_at_boot(const struct device *dev,
 						uint32_t new_flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	int ret;
 	bool status_locked;
@@ -459,6 +467,8 @@ unlock_flash:
 
 static int cros_flash_andes_xip_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	int ret;
 
@@ -499,6 +509,8 @@ static int check_operation_status(const struct device *dev)
 static int cros_flash_andes_xip_write(const struct device *dev, int offset,
 				      int size, const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	int ret = 0;
 
@@ -528,6 +540,8 @@ unlock_flash:
 static int cros_flash_andes_xip_erase(const struct device *dev, int offset,
 				      int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	int ret = 0;
 
@@ -556,6 +570,8 @@ unlock_flash:
 
 static int cros_flash_andes_xip_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 	struct andes_xip_ex_ops_set_in op_in = { .regs = { 0 } };
 	int ret;
@@ -626,6 +642,8 @@ static DEVICE_API(cros_flash, cros_flash_andes_xip_driver_api) = {
 
 static int flash_andes_xip_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_andestech_xip_data *data = DRV_DATA(dev);
 
 	data->flash_dev = DEVICE_DT_GET(FLASH_DEV);

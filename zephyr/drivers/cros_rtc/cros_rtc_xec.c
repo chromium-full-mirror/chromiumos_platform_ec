@@ -40,6 +40,8 @@ struct cros_rtc_xec_data {
 static int cros_rtc_xec_configure(const struct device *dev,
 				  cros_rtc_alarm_callback_t callback)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 	ARG_UNUSED(callback);
 
@@ -50,6 +52,8 @@ static int cros_rtc_xec_configure(const struct device *dev,
 
 static int cros_rtc_xec_get_value(const struct device *dev, uint32_t *value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 
 	/* TODO(b/214988394): Chip has RTC hardware, need to implement code */
@@ -60,6 +64,8 @@ static int cros_rtc_xec_get_value(const struct device *dev, uint32_t *value)
 
 static int cros_rtc_xec_set_value(const struct device *dev, uint32_t value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 	ARG_UNUSED(value);
 
@@ -71,6 +77,8 @@ static int cros_rtc_xec_set_value(const struct device *dev, uint32_t value)
 static int cros_rtc_xec_get_alarm(const struct device *dev, uint32_t *seconds,
 				  uint32_t *microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 
 	/* TODO(b/214988394): Chip has RTC hardware, need to implement code */
@@ -83,6 +91,8 @@ static int cros_rtc_xec_get_alarm(const struct device *dev, uint32_t *seconds,
 static int cros_rtc_xec_set_alarm(const struct device *dev, uint32_t seconds,
 				  uint32_t microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 	ARG_UNUSED(seconds);
 	ARG_UNUSED(microseconds);
@@ -93,6 +103,8 @@ static int cros_rtc_xec_set_alarm(const struct device *dev, uint32_t seconds,
 
 static int cros_rtc_xec_reset_alarm(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 
 	/* TODO(b/214988394): Chip has RTC hardware, need to implement code */
@@ -111,6 +123,8 @@ static DEVICE_API(cros_rtc, cros_rtc_xec_driver_api) = {
 
 static int cros_rtc_xec_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 
 	/* TODO(b/214988394): Chip has RTC hardware, need to implement code */

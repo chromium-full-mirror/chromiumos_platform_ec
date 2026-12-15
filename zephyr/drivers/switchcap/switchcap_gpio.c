@@ -23,6 +23,8 @@ struct switchcap_gpio_config {
 
 static int switchcap_gpio_set_power(const struct device *dev, bool enable)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct switchcap_gpio_config *cfg = dev->config;
 	int ret;
 
@@ -40,6 +42,8 @@ static int switchcap_gpio_set_power(const struct device *dev, bool enable)
 
 static bool switchcap_gpio_is_enabled(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct switchcap_gpio_config *cfg = dev->config;
 
 	return gpio_pin_get_dt(&cfg->enable_gpio);
@@ -47,6 +51,8 @@ static bool switchcap_gpio_is_enabled(const struct device *dev)
 
 static bool switchcap_gpio_is_power_good(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct switchcap_gpio_config *cfg = dev->config;
 
 	return gpio_pin_get_dt(&cfg->power_good_gpio);
@@ -60,6 +66,8 @@ static DEVICE_API(cros_switchcap, switchcap_gpio_api) = {
 
 static int switchcap_gpio_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct switchcap_gpio_config *cfg = dev->config;
 	int ret;
 

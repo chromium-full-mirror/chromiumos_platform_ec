@@ -721,6 +721,8 @@ static void shi_handle_input_buf_full(struct shi_reg *const inst)
 
 static void cros_shi_npcx_isr(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint8_t stat;
 	uint8_t stat2;
 	struct shi_reg *const inst = HAL_INSTANCE(dev);
@@ -867,6 +869,8 @@ static void cros_shi_npcx_reset_prepare(struct shi_reg *const inst)
 
 static int cros_shi_npcx_enable(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_shi_npcx_config *const config = DRV_CONFIG(dev);
 	const struct device *clk_dev = DEVICE_DT_GET(NPCX_CLK_CTRL_NODE);
 	struct shi_reg *const inst = HAL_INSTANCE(dev);
@@ -903,6 +907,8 @@ static int cros_shi_npcx_enable(const struct device *dev)
 
 static int cros_shi_npcx_disable(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_shi_npcx_config *const config = DRV_CONFIG(dev);
 	const struct device *clk_dev = DEVICE_DT_GET(NPCX_CLK_CTRL_NODE);
 	int ret;
@@ -939,6 +945,8 @@ static int cros_shi_npcx_disable(const struct device *dev)
 static void cros_shi_npcx_cs_wui_isr(const struct device *dev,
 				     struct npcx_wui *wui)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct shi_reg *const inst = HAL_INSTANCE(dev);
 
 	if (IS_BIT_SET(inst->SHICFG2, NPCX_SHICFG2_BUSY)) {
@@ -953,6 +961,8 @@ static void cros_shi_npcx_cs_wui_isr(const struct device *dev,
 
 static int shi_npcx_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 	const struct cros_shi_npcx_config *const config = DRV_CONFIG(dev);
 	struct shi_reg *const inst = HAL_INSTANCE(dev);

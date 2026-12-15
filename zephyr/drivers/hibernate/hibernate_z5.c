@@ -42,6 +42,8 @@ __override void board_hibernate_late(void)
 
 static int hibernate_z5_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 	const struct hibernate_z5_config *cfg = dev->config;
 

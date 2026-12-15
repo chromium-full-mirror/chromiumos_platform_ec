@@ -1288,6 +1288,8 @@ SHELL_CMD_REGISTER(imvp, &sub_imvp_cmds, "IMVP commands", NULL);
 
 static int rtq3700_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct rtq3700_data *data = dev->data;
 
 	rtq3700_config = dev->config;
