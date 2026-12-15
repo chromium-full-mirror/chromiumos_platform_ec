@@ -14,7 +14,7 @@
 #include <timer.h>
 
 #define PROCHOT_ASSERTED \
-	!IS_ENABLED(PLATFORM_EC_POWERSEQ_CPU_PROCHOT_ACTIVE_LOW)
+	!IS_ENABLED(CONFIG_PLATFORM_EC_POWERSEQ_CPU_PROCHOT_ACTIVE_LOW)
 
 /* Waits for the debouncing logic to finish. */
 static void debounce_wait(void)
