@@ -1,0 +1,35 @@
+/* Copyright 2026 The ChromiumOS Authors.
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/*
+ * Legacy nami_fp (v2.2.144) and nocturne_fp (v2.2.64) RO images do not
+ * support CONFIG_STM32_EXTENDED_RESET_FLAGS, so saved-reset-flags is 16-bit
+ * (2 bytes) and the subsequent saved-panic-* regions are shifted down by
+ * 2 bytes.
+ */
+/ {
+	named-bbram-regions {
+		saved-reset-flags {
+			offset = <0x02>;
+			size = <0x02>;
+		};
+		saved-panic-reason {
+			offset = <0x04>;
+			size = <0x02>;
+		};
+		saved-panic-info {
+			offset = <0x06>;
+			size = <0x02>;
+		};
+		saved-panic-exception {
+			offset = <0x08>;
+			size = <0x02>;
+		};
+		saved-panic-flags {
+			offset = <0x0a>;
+			size = <0x02>;
+		};
+	};
+};
