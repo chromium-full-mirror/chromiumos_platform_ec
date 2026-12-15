@@ -113,4 +113,19 @@ config CORSOLA_BOARD_CHIPSET_CUSTOM
 	  Enable corsola platform customized AP power callbacks.
 	default n
 
+# USB-A defaults (when PLATFORM_EC_USBA is enabled)
+configdefault PLATFORM_EC_USB_PORT_POWER_DUMB_CUSTOM_HOOK
+	default y
+
+# USB-C PD defaults
+choice PLATFORM_EC_USB_PD_FRS_MODE
+	depends on PLATFORM_EC_USBC && PLATFORM_EC_USB_PD_TCPMV2
+	depends on PLATFORM_EC_USB_PD_FRS && PLATFORM_EC_USB_POWER_DELIVERY
+	default PLATFORM_EC_USB_PD_FRS_PPC if SOC_SERIES_IT8XXX2
+	default PLATFORM_EC_USB_PD_FRS_TCPC if SOC_FAMILY_NPCX
+endchoice
+
+configdefault PLATFORM_EC_USB_PD_DEBUG_LEVEL
+	default 2 if SOC_FAMILY_NPCX
+
 source "Kconfig.zephyr"
