@@ -109,6 +109,8 @@ int system_set_bbram(enum system_bbram_idx idx, uint8_t value)
 
 void chip_save_reset_flags(uint32_t flags)
 {
+	BUILD_ASSERT(BBRAM_REGION_SIZE(saved_reset_flags) <= sizeof(flags));
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return;
@@ -121,16 +123,20 @@ void chip_save_reset_flags(uint32_t flags)
 
 uint32_t chip_read_reset_flags(void)
 {
-	uint32_t flags;
+	uint32_t flags = 0;
+
+	BUILD_ASSERT(BBRAM_REGION_SIZE(saved_reset_flags) <= sizeof(flags));
 
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return 0;
 	}
 
-	system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(saved_reset_flags),
-			  BBRAM_REGION_SIZE(saved_reset_flags),
-			  (uint8_t *)&flags);
+	if (system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(saved_reset_flags),
+			      BBRAM_REGION_SIZE(saved_reset_flags),
+			      (uint8_t *)&flags)) {
+		return 0;
+	}
 
 	return flags;
 }

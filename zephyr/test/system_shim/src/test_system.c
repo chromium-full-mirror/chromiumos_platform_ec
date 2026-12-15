@@ -29,6 +29,9 @@ static char mock_data[64] =
 BUILD_ASSERT(sizeof(mock_data) >= BBRAM_REGION_OFFSET(chg_limit_flags) +
 					  BBRAM_REGION_SIZE(chg_limit_flags));
 
+#define SAVED_RESET_FLAGS_MASK \
+	GENMASK(BBRAM_REGION_SIZE(saved_reset_flags) * 8 - 1, 0)
+
 int system_preinitialize(const struct device *unused);
 int system_bbram_write(const struct device *dev, size_t offset, size_t size,
 		       const uint8_t *data);
@@ -108,14 +111,63 @@ ZTEST(system, test_bbram_set_get)
 	zassert_equal(val, 1);
 }
 
+static void __noinline dirty_stack(void)
+{
+	volatile uint8_t buf[64];
+
+	for (size_t i = 0; i < sizeof(buf); ++i) {
+		buf[i] = 0xff;
+	}
+}
+
 ZTEST(system, test_save_read_chip_reset_flags)
 {
-	uint32_t arbitrary_flags = 0x1234;
+	uint32_t arbitrary_flags = 0x12345678;
+	const struct device *bbram_dev =
+		DEVICE_DT_GET(DT_CHOSEN(cros_ec_bbram));
+	const size_t adjacent_size =
+		sizeof(uint32_t) - BBRAM_REGION_SIZE(saved_reset_flags);
+	uint8_t adjacent_sentinel[sizeof(uint32_t)];
+	uint8_t adjacent_read[sizeof(uint32_t)];
+
+	if (adjacent_size > 0) {
+		memset(adjacent_sentinel, 0xa5, adjacent_size);
+		zassert_ok(system_bbram_write(
+			bbram_dev,
+			BBRAM_REGION_OFFSET(saved_reset_flags) +
+				BBRAM_REGION_SIZE(saved_reset_flags),
+			adjacent_size, adjacent_sentinel));
+	}
 
 	chip_save_reset_flags(0);
 	chip_save_reset_flags(arbitrary_flags);
-	zassert_equal(chip_read_reset_flags(), arbitrary_flags);
+	dirty_stack();
+	zassert_equal(chip_read_reset_flags(),
+		      arbitrary_flags & SAVED_RESET_FLAGS_MASK);
+
+	if (adjacent_size > 0) {
+		zassert_ok(system_bbram_read(
+			bbram_dev,
+			BBRAM_REGION_OFFSET(saved_reset_flags) +
+				BBRAM_REGION_SIZE(saved_reset_flags),
+			adjacent_size, adjacent_read));
+		zassert_mem_equal(adjacent_read, adjacent_sentinel,
+				  adjacent_size);
+	}
 }
+
+#ifdef CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM
+ZTEST(system, test_chip_read_reset_flags_fail)
+{
+	const struct device *bbram_dev =
+		DEVICE_DT_GET(DT_CHOSEN(cros_ec_bbram));
+
+	chip_save_reset_flags(0x12345678);
+	zassert_ok(bbram_emul_set_invalid(bbram_dev, true));
+	dirty_stack();
+	zassert_equal(0, chip_read_reset_flags());
+}
+#endif /* CONFIG_PLATFORM_EC_BBRAM_TYPE_BBRAM */
 
 static int
 custom_cros_system_get_hibernate_wake_source(enum hibernate_wake_source *source)
@@ -272,7 +324,8 @@ ZTEST(system, test_system_reset)
 	}
 
 	zassert_equal(chip_read_reset_flags(),
-		      encoded_arbitrary_flags_w_reset_wait_ext);
+		      encoded_arbitrary_flags_w_reset_wait_ext &
+			      SAVED_RESET_FLAGS_MASK);
 
 	zassert_equal(watchdog_reload_fake.call_count, 1000);
 	zassert_equal(cros_system_soc_reset_fake.call_count, 1);
