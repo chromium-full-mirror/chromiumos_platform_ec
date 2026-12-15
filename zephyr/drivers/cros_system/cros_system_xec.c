@@ -464,7 +464,7 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 					   uint32_t microseconds)
 {
 	struct pcr_regs *const pcr = HAL_PCR_INST();
-#ifdef CONFIG_ADC_XEC_V2
+#ifdef CONFIG_ADC_XEC
 	struct adc_regs *adc0 = STRUCT_ADC_REG_BASE_ADDR;
 #endif
 #ifdef CONFIG_UART_XEC
@@ -498,7 +498,7 @@ static void system_xec_hibernate_by_dsleep(uint32_t seconds,
 	}
 
 	/* Disable blocks */
-#ifdef CONFIG_ADC_XEC_V2
+#ifdef CONFIG_ADC_XEC
 	/* Disable ADC */
 	adc0->CONTROL &= ~(MCHP_ADC_CTRL_ACTV);
 #endif
