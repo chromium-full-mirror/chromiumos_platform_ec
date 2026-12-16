@@ -202,6 +202,11 @@ CFLAGS=$(CPPFLAGS) $(CFLAGS_CPU) $(CFLAGS_DEBUG) $(COMMON_WARN) $(COMMON_WARN-$(
 CFLAGS+= -ffunction-sections
 CFLAGS+= -fno-delete-null-pointer-checks
 CFLAGS+= -fno-PIC
+ifeq ($(BOARD),host)
+ifeq ($(TEST_MSAN),)
+CFLAGS+= -ftrivial-auto-var-init=pattern -Wtrivial-auto-var-init
+endif
+endif
 ifneq ($(CROSS_COMPILE_CC_NAME),clang)
 # GCC 11 and above may generate a warning when dereferencing a constant
 # address pointer whose address is below the value specified by the
