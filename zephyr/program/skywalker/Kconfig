@@ -104,4 +104,8 @@ module = SKYWALKER
 module-str = Skywalker board-specific code
 source "subsys/logging/Kconfig.template.log_config"
 
+# USB-A default (when PLATFORM_EC_USB_PORT_POWER_DUMB is enabled)
+configdefault PLATFORM_EC_USB_PORT_POWER_DUMB_CUSTOM_HOOK
+	default y
+
 source "Kconfig.zephyr"
