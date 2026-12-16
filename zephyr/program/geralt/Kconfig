@@ -23,4 +23,8 @@ config BOARD_CIRI
 
 endchoice
 
+# Shell history buffer default (when SHELL_HISTORY is enabled)
+configdefault SHELL_HISTORY_BUFFER
+	default 256
+
 source "Kconfig.zephyr"
