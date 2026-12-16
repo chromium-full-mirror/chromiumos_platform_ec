@@ -476,7 +476,6 @@ static void dump_host_command_suppressed(int force)
 		hc_suppressed_cnt[i] = 0;
 	}
 	CPRINTF("]\n");
-	cflush();
 
 	/* Reset the timer */
 	suppressed_cmd_deadline.val = get_time().val + SUPPRESSED_CMD_INTERVAL;
