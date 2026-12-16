@@ -18,8 +18,14 @@
 #include "keyboard_protocol.h"
 #include "keyboard_raw.h"
 #include "lid_switch.h"
+#include "system.h"
+
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/pinctrl.h>
 
 LOG_MODULE_REGISTER(hekla_board, LOG_LEVEL_INF);
+
+PINCTRL_DT_DEFINE(DT_NODELABEL(uart0_wrapper));
 
 // static void kb_layout_init(void)
 // {
@@ -46,3 +52,21 @@ static void bl_enable(void)
 	}
 }
 DECLARE_HOOK(HOOK_LID_CHANGE, bl_enable, HOOK_PRIO_DEFAULT);
+
+/*
+ * Called from cros_system_hibernate() with interrupts off, right before
+ * sys_poweroff() enters ULPM. Switch the console UART pins to their sleep
+ * pinctrl state (GPIO input; TX with weak internal pull-up, Schmitt trigger
+ * preserved) so the EC does not drive the UART lines while entering ULPM.
+ */
+__override void board_hibernate_late(void)
+{
+	int ret;
+
+	ret = pinctrl_apply_state(
+		PINCTRL_DT_DEV_CONFIG_GET(DT_NODELABEL(uart0_wrapper)),
+		PINCTRL_STATE_SLEEP);
+	if (ret != 0) {
+		LOG_ERR("Failed to apply UART sleep pinctrl: %d", ret);
+	}
+}

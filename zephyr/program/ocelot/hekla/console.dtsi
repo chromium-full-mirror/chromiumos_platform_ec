@@ -18,5 +18,6 @@
 &uart0_wrapper {
 	status = "okay";
 	pinctrl-0 = <&uart_rx_gpio113 &uart_tx_gpio114>;
-	pinctrl-names = "default";
+	pinctrl-1 = <&uart_rx_sleep_gpio113 &uart_tx_sleep_gpio114>;
+	pinctrl-names = "default", "sleep";
 };

@@ -14,6 +14,11 @@ config TEST_OCELOT_BLANC_BOARD
 	  Enable tests for ocelot/blanc/src/board.c and
 	  ocelot/blanc/src/fan.c.
 
+config TEST_OCELOT_HEKLA_BOARD
+	bool "Hekla board tests"
+	help
+	  Enable tests for ocelot/hekla/src/board.c.
+
 config TEST_DISABLE_INLINE_CHIPSET_IN_STATE
 	bool "Disable chipset_in_state inline method"
 	help

@@ -9,6 +9,7 @@
 #include "realtek.dtsi"
 
 #include <cros/cbi_flash.dtsi>
+#include <zephyr/dt-bindings/pinctrl/realtek-rts5912-pinctrl.h>
 
 &flash0 {
     reg = <0x20000400 0x4f900>;
@@ -100,4 +101,19 @@
 &i2c_7 {
 	sda-timeout-value = <100>;
 	scl-timeout-value = <100>;
+};
+
+&pinctrl {
+	/omit-if-no-ref/ uart_rx_sleep_gpio113: uart0_rx_sleep_gpio113 {
+		pinmux = <REALTEK_RTS5912_PINMUX(113, FUNC0)>;
+		input-enable;
+		input-schmitt-enable;
+	};
+
+	/omit-if-no-ref/ uart_tx_sleep_gpio114: uart0_tx_sleep_gpio114 {
+		pinmux = <REALTEK_RTS5912_PINMUX(114, FUNC0)>;
+		input-enable;
+		input-schmitt-enable;
+		bias-pull-up;
+	};
 };

@@ -37,3 +37,15 @@ tests:
     extra_dtc_overlay_files:
       - "boards/native_sim.overlay"
       - "boards/bianco.overlay"
+  ocelot.hekla_board:
+    extra_configs:
+      - CONFIG_TEST_OCELOT_HEKLA_BOARD=y
+      - CONFIG_GPIO=y
+      - CONFIG_GPIO_EMUL=y
+      - CONFIG_PINCTRL=y
+      - CONFIG_PINCTRL_KEEP_SLEEP_STATE=y
+      - CONFIG_PLATFORM_EC_HOOKS=y
+      - CONFIG_TEST_DISABLE_INLINE_CHIPSET_IN_STATE=y
+    extra_dtc_overlay_files:
+      - "boards/native_sim.overlay"
+      - "boards/hekla_board.overlay"

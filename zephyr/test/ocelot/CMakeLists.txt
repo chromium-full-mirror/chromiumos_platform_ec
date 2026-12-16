@@ -30,6 +30,14 @@ if(CONFIG_TEST_OCELOT_BLANC_BOARD)
 		src/blanc_fan_test.c)
 endif()
 
+if(CONFIG_TEST_OCELOT_HEKLA_BOARD)
+	zephyr_include_directories("include")
+
+	target_sources(app PRIVATE
+		${PLATFORM_EC_PROGRAM_DIR}/ocelot/hekla/src/board.c
+		src/hekla_board_test.c)
+endif()
+
 target_sources_ifdef(CONFIG_TEST_OCELOT_BIANCO_KEYBOARD app PRIVATE
 	${PLATFORM_EC_PROGRAM_DIR}/ocelot/bianco/src/keyboard_customization.c
 	src/bianco_keyboard_test.c

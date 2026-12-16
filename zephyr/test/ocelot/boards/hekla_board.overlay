@@ -1,0 +1,35 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/* Minimal devicetree for the hekla board.c unit test. */
+
+/ {
+	named-gpios {
+		gpio_ec_edp_bl: ec_edp_bl {
+			gpios = <&gpio0 0 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+		};
+	};
+
+	pinctrl: pinctrl {
+		compatible = "vnd,pinctrl-test";
+
+		uart_rx_gpio113: uart0_rx_gpio113 {
+		};
+		uart_tx_gpio114: uart0_tx_gpio114 {
+		};
+		uart_rx_sleep_gpio113: uart0_rx_sleep_gpio113 {
+		};
+		uart_tx_sleep_gpio114: uart0_tx_sleep_gpio114 {
+		};
+	};
+
+	uart0_wrapper: uart0-wrapper {
+		compatible = "vnd,pinctrl-device";
+		pinctrl-0 = <&uart_rx_gpio113 &uart_tx_gpio114>;
+		pinctrl-1 = <&uart_rx_sleep_gpio113 &uart_tx_sleep_gpio114>;
+		pinctrl-names = "default", "sleep";
+		status = "okay";
+	};
+};
