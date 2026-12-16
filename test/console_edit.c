@@ -294,7 +294,7 @@ static int test_output_channel(void)
 static int test_buf_notify_null(void)
 {
 	char buffer[100];
-	uint16_t write_count;
+	uint16_t write_count = 0;
 
 	/* Flush the console buffer before we start. */
 	TEST_ASSERT(uart_console_read_buffer_init() == 0);

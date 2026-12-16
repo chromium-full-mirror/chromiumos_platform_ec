@@ -361,7 +361,9 @@ int uart_console_read_buffer(uint8_t type, char *dest, uint16_t dest_size,
 			     uint16_t *write_count)
 {
 	int *tail;
-	uint16_t local_count = *write_count;
+	uint16_t local_count = 0;
+
+	*write_count = 0;
 
 	switch (type) {
 	case CONSOLE_READ_NEXT:
