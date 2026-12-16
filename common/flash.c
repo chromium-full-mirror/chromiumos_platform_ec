@@ -23,6 +23,8 @@
 #include "vboot_hash.h"
 #include "write_protect.h"
 
+#include <zephyr/spinlock.h>
+
 /*
  * Contents of erased flash, as a 32-bit value.  Most platforms erase flash
  * bits to 1.
@@ -1734,17 +1736,52 @@ BUILD_ASSERT(CONFIG_EC_WRITABLE_STORAGE_SIZE % CONFIG_FLASH_ERASE_SIZE == 0);
 
 #if defined(CONFIG_HAS_HOSTCMD) && defined(CONFIG_HOST_COMMAND_STATUS)
 #ifdef CONFIG_EC_HOST_CMD
-static struct {
+static struct erase_continue_data {
 	int offset;
 	int size;
 } erase_continue_data;
+static struct k_spinlock erase_continue_lock;
+
 static enum ec_host_cmd_status erase_continue(void *user_data)
 {
-	if (crec_flash_erase(erase_continue_data.offset,
-			     erase_continue_data.size))
+	struct erase_continue_data data;
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&erase_continue_lock);
+	data = erase_continue_data;
+	k_spin_unlock(&erase_continue_lock, key);
+
+	if (crec_flash_erase(data.offset, data.size))
 		return EC_HOST_CMD_ERROR;
 
 	return EC_HOST_CMD_SUCCESS;
+}
+
+static enum ec_host_cmd_status erase_start_in_progress(int offset, int size)
+{
+	const struct erase_continue_data data = {
+		.offset = offset,
+		.size = size,
+	};
+	enum ec_host_cmd_status status;
+	k_spinlock_key_t key;
+
+	/*
+	 * Reject overlapping requests before updating erase_continue_data so
+	 * a pending or running erase on sysworkq is not overwritten.
+	 */
+	if (!ec_host_cmd_send_in_progress_ended())
+		return EC_HOST_CMD_BUSY;
+
+	key = k_spin_lock(&erase_continue_lock);
+	erase_continue_data = data;
+	k_spin_unlock(&erase_continue_lock, key);
+
+	status = ec_host_cmd_send_in_progress_continue(erase_continue, NULL);
+	if (status != EC_HOST_CMD_SUCCESS)
+		return status;
+
+	return EC_HOST_CMD_IN_PROGRESS;
 }
 #endif /* CONFIG_EC_HOST_CMD */
 #endif /* CONFIG_HAS_HOSTCMD && CONFIG_HOST_COMMAND_STATUS */
@@ -1793,11 +1830,7 @@ flash_command_erase(struct ec_host_cmd_handler_args *args)
 		args->result = EC_RES_IN_PROGRESS;
 		host_send_response(args);
 #else
-		erase_continue_data.offset = offset;
-		erase_continue_data.size = p->size;
-		ec_host_cmd_send_in_progress_continue(erase_continue, NULL);
-
-		return EC_HOST_CMD_IN_PROGRESS;
+		return erase_start_in_progress(offset, p->size);
 #endif
 #endif
 		if (crec_flash_erase(offset, p->size))

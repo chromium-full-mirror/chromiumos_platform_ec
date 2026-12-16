@@ -5,10 +5,12 @@
 
 #include "console.h"
 #include "ec_commands.h"
+#include "flash.h"
 #include "host_command.h"
 #include "test/drivers/test_state.h"
 #include "uart.h"
 
+#include <zephyr/kernel.h>
 #include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest.h>
 
@@ -105,6 +107,133 @@ ZTEST(host_cmd_host_commands, test_resend_response)
 
 	rv = host_command_process(&args);
 	zassert_equal(EC_RES_UNAVAILABLE, rv);
+}
+
+#define TEST_FLASH_ERASE_OFFSET 0x10000
+
+static K_SEM_DEFINE(sysworkq_block_started, 0, 1);
+static K_SEM_DEFINE(sysworkq_block_release, 0, 1);
+
+static void block_sysworkq_handler(struct k_work *work)
+{
+	k_sem_give(&sysworkq_block_started);
+	k_sem_take(&sysworkq_block_release, K_SECONDS(5));
+}
+
+static K_WORK_DEFINE(sysworkq_block_work, block_sysworkq_handler);
+
+static void block_sysworkq(void)
+{
+	k_sem_reset(&sysworkq_block_started);
+	k_sem_reset(&sysworkq_block_release);
+	zassert_true(k_work_submit(&sysworkq_block_work) >= 0);
+	zassert_ok(k_sem_take(&sysworkq_block_started, K_SECONDS(1)));
+}
+
+static void wait_for_in_progress_end(void)
+{
+	zassert_true(WAIT_FOR(ec_host_cmd_send_in_progress_ended(),
+			      USEC_PER_SEC, k_msleep(10)));
+}
+
+static void release_sysworkq_and_wait_in_progress(void)
+{
+	struct k_work_sync sync;
+
+	k_sem_give(&sysworkq_block_release);
+	k_work_flush(&sysworkq_block_work, &sync);
+	wait_for_in_progress_end();
+}
+
+static enum ec_host_cmd_status noop_in_progress_cb(void *user_data)
+{
+	return EC_HOST_CMD_SUCCESS;
+}
+
+ZTEST(host_cmd_host_commands, test_flash_erase_busy_while_in_progress)
+{
+	const uint32_t sector_a = TEST_FLASH_ERASE_OFFSET;
+	const uint32_t sector_b =
+		TEST_FLASH_ERASE_OFFSET + CONFIG_FLASH_ERASE_SIZE;
+	const char sentinel[CONFIG_FLASH_WRITE_SIZE] = { 0x5a };
+	struct host_cmd_handler_args resend_args =
+		(struct host_cmd_handler_args)BUILD_HOST_COMMAND_SIMPLE(
+			EC_CMD_RESEND_RESPONSE, 0);
+	struct ec_params_flash_erase first_params = {
+		.offset = sector_a,
+		.size = CONFIG_FLASH_ERASE_SIZE,
+	};
+	/*
+	 * Use a distinct sector and size = 0 so overwriting either offset or
+	 * size of the pending erase is detected.
+	 */
+	struct ec_params_flash_erase overlapping_params = {
+		.offset = sector_b,
+		.size = 0,
+	};
+	struct ec_params_flash_erase second_params = {
+		.offset = sector_b,
+		.size = CONFIG_FLASH_ERASE_SIZE,
+	};
+	struct ec_response_get_comms_status status_resp;
+	int rv_first;
+	int rv_status;
+	int rv_second;
+
+	zassert_ok(crec_flash_erase(sector_a, 2 * CONFIG_FLASH_ERASE_SIZE));
+	zassert_ok(crec_flash_write(sector_a, sizeof(sentinel), sentinel));
+	zassert_ok(crec_flash_write(sector_b, sizeof(sentinel), sentinel));
+
+	/* Hold sysworkq so the first erase stays pending across the second. */
+	block_sysworkq();
+
+	rv_first = ec_cmd_flash_erase(NULL, &first_params);
+	rv_status = ec_cmd_get_comms_status(NULL, &status_resp);
+	rv_second = ec_cmd_flash_erase(NULL, &overlapping_params);
+
+	release_sysworkq_and_wait_in_progress();
+
+	zassert_equal(EC_RES_IN_PROGRESS, rv_first);
+	zassert_ok(rv_status);
+	zassert_equal(EC_COMMS_STATUS_PROCESSING, status_resp.flags);
+	zassert_equal(EC_RES_BUSY, rv_second);
+
+	/* The first request's parameters must not have been overwritten. */
+	zassert_equal(EC_RES_SUCCESS, host_command_process(&resend_args));
+	zassert_true(crec_flash_is_erased(sector_a, CONFIG_FLASH_ERASE_SIZE));
+	zassert_false(crec_flash_is_erased(sector_b, CONFIG_FLASH_ERASE_SIZE));
+
+	/* Once finished, a subsequent valid erase is accepted and succeeds. */
+	zassert_equal(EC_RES_IN_PROGRESS,
+		      ec_cmd_flash_erase(NULL, &second_params));
+	wait_for_in_progress_end();
+	zassert_equal(EC_RES_SUCCESS, host_command_process(&resend_args));
+	zassert_true(crec_flash_is_erased(sector_b, CONFIG_FLASH_ERASE_SIZE));
+}
+
+ZTEST(host_cmd_host_commands, test_flash_erase_busy_while_other_cmd_in_progress)
+{
+	struct host_cmd_handler_args resend_args =
+		(struct host_cmd_handler_args)BUILD_HOST_COMMAND_SIMPLE(
+			EC_CMD_RESEND_RESPONSE, 0);
+	struct ec_params_flash_erase erase_params = {
+		.offset = TEST_FLASH_ERASE_OFFSET,
+		.size = 0,
+	};
+	enum ec_host_cmd_status start_status;
+	int rv_erase;
+
+	block_sysworkq();
+
+	start_status = ec_host_cmd_send_in_progress_continue(
+		noop_in_progress_cb, NULL);
+	rv_erase = ec_cmd_flash_erase(NULL, &erase_params);
+
+	release_sysworkq_and_wait_in_progress();
+
+	zassert_equal(EC_HOST_CMD_SUCCESS, start_status);
+	zassert_equal(EC_RES_BUSY, rv_erase);
+	zassert_equal(EC_RES_SUCCESS, host_command_process(&resend_args));
 }
 #endif
 
