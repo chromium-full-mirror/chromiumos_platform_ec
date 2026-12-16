@@ -633,7 +633,7 @@ static int test_check_boot_down(void)
 
 void test_init(void)
 {
-	uint32_t state;
+	uint32_t state = 0;
 
 	system_get_scratchpad(&state);
 

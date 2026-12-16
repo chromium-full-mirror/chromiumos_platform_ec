@@ -123,7 +123,7 @@ int test_get_error_count(void)
 
 uint32_t test_get_state(void)
 {
-	uint32_t state;
+	uint32_t state = 0;
 
 	system_get_scratchpad(&state);
 	return state;
