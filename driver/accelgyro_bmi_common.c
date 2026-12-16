@@ -221,8 +221,14 @@ int bmi_read16(const int port, const uint16_t i2c_spi_addr_flags,
 	       const uint8_t reg, int *data_ptr)
 {
 #ifdef CONFIG_ACCELGYRO_BMI_COMM_SPI
-	return bmi_spi_raw_read(ACCEL_GET_SPI_ADDR(i2c_spi_addr_flags), reg,
-				(uint8_t *)data_ptr, 2);
+	uint16_t val;
+	int rv;
+
+	rv = bmi_spi_raw_read(ACCEL_GET_SPI_ADDR(i2c_spi_addr_flags), reg,
+			      (uint8_t *)&val, 2);
+	if (rv == EC_SUCCESS)
+		*data_ptr = val;
+	return rv;
 #else
 	return i2c_read16(port, i2c_spi_addr_flags, reg, data_ptr);
 #endif
