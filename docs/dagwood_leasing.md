@@ -104,34 +104,53 @@ boards while your lease is active.
 > `./build_from_chroot.py` without `--board-id` can reset or reflash an
 > unleased board on the same Satlab.
 
-1.  **SSH to the Satlab host**:
+1.  **SSH to the Satlab host and set board variables**:
+    Shell variables from your workstation do not carry over the SSH session, so
+    set them again on the Satlab host. Do not run `mkdir -p` under `/usr/local`
+    from the SSH `remote-access` container (`moblab` lacks write access there);
+    the Satlab host Docker daemon creates `/usr/local/ec-workspaces/${DUT_NAME}`
+    automatically when `-v` bind-mounts it:
     ```bash
     ssh moblab@<SATLAB_IP>
-    ```
-
-2.  **Launch an isolated `ec-builder` container scoped to your leased board**:
-    Bind-mount `/dev` and `/run/udev:ro` with `--net=host` so `libusb`/`udev`
-    tracks USB re-enumeration across DFU resets and containers share the host
-    network namespace for the abstract-socket DFU lock (`\0dagwood-dfu.lock`).
-    Shell variables from your workstation do not carry over the SSH session, so
-    set them again on the Satlab host:
-    ```bash
     DUT_NAME="<DUT_HOSTNAME>"
     BOARD_SERIAL="<BOARD_SERIAL>"   # dut_id without the "dagwood-" prefix
-    mkdir -p "/usr/local/ec-workspaces/${DUT_NAME}"
+    ```
 
+2.  **(Optional) Update Dagwood STM32 fixture firmware over USB DFU first**:
+    Run DFU flashing non-interactively (without `-t`) before starting an
+    interactive shell. Combining `-t` with `-v /dev:/dev` fails on Satlab's
+    `runc` (`open /dev/console: no such device`), while running DFU outside the
+    interactive shell lets `libusb`/`udev` track USB re-enumeration across DFU
+    resets without needing to exit and re-enter the container afterward:
+    ```bash
+    docker run --rm \
+      --privileged \
+      --net=host \
+      -v "/usr/local/ec-workspaces/${DUT_NAME}:/workspace" \
+      -v /dev:/dev \
+      -v /dev/shm:/dev/shm \
+      -v /run/udev:/run/udev:ro \
+      ec-builder:latest \
+      bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher dfu --board-id ${BOARD_SERIAL}"
+    ```
+
+3.  **Launch an isolated interactive `ec-builder` container scoped to your leased board**:
+    For an interactive `-it` shell on Satlab, mount `/dev/bus/usb` and the
+    currently enumerated `/dev/ttyACM*` nodes instead of `/dev:/dev`:
+    ```bash
     docker run -it --rm \
       --privileged \
       --net=host \
       -e "DAGWOOD_BOARD_ID=${BOARD_SERIAL}" \
       -v "/usr/local/ec-workspaces/${DUT_NAME}:/workspace" \
-      -v /dev:/dev \
+      -v /dev/bus/usb:/dev/bus/usb \
       -v /run/udev:/run/udev:ro \
+      $(for d in /sys/class/tty/ttyACM*; do [ -e "$d" ] && echo "-v /dev/${d##*/}:/dev/${d##*/}"; done) \
       ec-builder:latest \
       bash
     ```
 
-3.  **Run tests and firmware updates inside the container with `--board-id`**:
+4.  **Run tests inside the container with `--board-id`**:
     ```bash
     # Confirm your leased board is attached (prints its sysfs serial path):
     grep -l "${DAGWOOD_BOARD_ID}" /sys/bus/usb/devices/*/serial
@@ -139,10 +158,6 @@ boards while your lease is active.
     # Run Twister / Dagwood tests on your leased board only:
     cd /workspace/src/platform/ec
     ./dagwood --board-id "${DAGWOOD_BOARD_ID}" -p it8xxx2/it82002aw --sram -T zephyr/test/ec-aic
-
-    # Update Dagwood STM32 fixture firmware over USB DFU:
-    cd /workspace/src/platform/dagwood
-    ./build_from_chroot.py -f --flasher dfu --board-id "${DAGWOOD_BOARD_ID}"
     ```
 
 ---

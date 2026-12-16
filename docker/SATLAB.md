@@ -48,7 +48,155 @@ enumerates three CDC-ACM serial ports:
 
 ---
 
-## 2. Registering the Satlab & Dagwood in UFS / Swarming
+## 2. Deploying `ec-builder` to Satlab
+
+### Automated Deployment Helper (Recommended)
+
+Use `deploy_satlab.py` from your workstation to package, transfer, load, and
+configure reboot persistence automatically:
+
+```bash
+# Deploy local image to remote Satlab station:
+./deploy_satlab.py mysatlab
+
+# Or pull the released image directly from Artifact Registry on Satlab:
+./deploy_satlab.py --pull mysatlab
+
+# Optionally lease all Dagwood devboards on the Satlab during deployment
+# (pass --keep-lease to hold the leases for post-deploy smoke testing):
+./deploy_satlab.py --pull --lease mysatlab
+```
+
+### Manual Deployment Procedure
+
+#### 1. Save and Compress the Image Locally
+From your local workstation:
+```bash
+docker save ec-builder:latest | gzip > /tmp/ec-builder_image.tar.gz
+```
+
+#### 2. Transfer to Satlab
+Copy the tarball to Satlab's `/tmp`:
+```bash
+scp /tmp/ec-builder_image.tar.gz mysatlab:/tmp/ec-builder_image.tar.gz
+```
+
+#### 3. Load Image into Docker on Satlab
+Load the image into the Docker daemon:
+```bash
+ssh mysatlab 'PATH=/usr/local/bin:$PATH docker load -i /tmp/ec-builder_image.tar.gz'
+```
+
+#### 4. Configure Reboot Persistence (Critical)
+
+> **Why this step is required**:
+> On Satlab boot, the startup script (`/compose_startup.sh`) executes:
+> ```bash
+> docker system prune --filter "label!=skip.while.pruning.docker.system=yes" -f
+> docker image prune -a -f
+> ```
+> `docker image prune -a -f` deletes **all unused images** (any image without an
+> associated running or stopped container). Because `ec-builder` is typically
+> run interactively with `--rm`, no container exists on reboot, causing the
+> image to be deleted during boot up.
+
+To protect `ec-builder` from being pruned across reboots, create a permanent
+sentinel container bearing Satlab's prune-exemption label:
+
+```bash
+ssh mysatlab '
+export PATH=/usr/local/bin:$PATH
+docker rm -f ec-builder-keepalive 2>/dev/null || true
+docker create \
+  --name ec-builder-keepalive \
+  --label "skip.while.pruning.docker.system=yes" \
+  ec-builder:latest
+'
+```
+
+#### 5. Verify the New Image and Sentinel Container
+```bash
+ssh mysatlab '
+export PATH=/usr/local/bin:$PATH
+docker images | grep ec-builder
+docker ps -a --filter "name=ec-builder-keepalive"
+'
+```
+
+---
+
+## 3. Initial Dagwood Firmware Bootstrap & Manual DFU Recovery (`BOOT0`)
+
+The `test_dagwood_firmware` LUCI recipe automatically checks and updates
+Dagwood fixture firmware over USB DFU (`./build_from_chroot.py -f --flasher dfu`)
+before each test run.
+
+However, a brand-new Dagwood board, a board running older firmware without
+software-triggered DFU support, or a board that fails to enter DFU mode from
+software must be flashed manually by entering STM32 USB DFU mode (`0483:df11`)
+with the **`BOOT0`** button. No ST-Link is required.
+
+> **Important**: `build_from_chroot.py` requires **only one Dagwood board** to
+> be connected to the Satlab during bootstrap flashing. If this Satlab is
+> already registered in UFS/Swarming, lease all Dagwood boards on it first from
+> your workstation (`platform/ec`) so CI jobs do not collide with the update:
+>
+> ```bash
+> ./docker/deploy_satlab.py --pull --tag autopush --lease --keep-lease mysatlab
+> ```
+
+1. **Disconnect all Dagwood boards** from the Satlab.
+
+2. **Connect one Dagwood board** to the Satlab. Note the attached EC Add-In
+   Card silkscreen (`it82002aw`, `rts5912` / `REALTEK MECC`, or `npcx9m7f`).
+
+3. **Enter STM32 DFU mode manually**:
+   Press and hold the **`BOOT0`** button on the Dagwood baseboard, then press
+   and release the **`NRST`** button. When the board is in DFU mode, the green
+   LED stays **off** instead of flashing.
+
+4. **Flash Dagwood firmware over USB DFU** from `ssh mysatlab`:
+   ```bash
+   docker run --rm \
+     --privileged \
+     --net=host \
+     -v "/usr/local/ec-workspaces/temp:/workspace" \
+     -v /dev:/dev \
+     -v /dev/shm:/dev/shm \
+     -v /run/udev:/run/udev:ro \
+     ec-builder:latest \
+     bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher dfu"
+   ```
+
+5. **Reset the board**: Press the **`NRST`** button on the Dagwood baseboard to
+   boot the new firmware.
+
+6. **Verify the firmware version and record `Board id`**:
+   ```bash
+   docker run --rm \
+     --privileged \
+     --net=host \
+     -v "/usr/local/ec-workspaces/temp:/workspace" \
+     -v /dev:/dev \
+     -v /dev/shm:/dev/shm \
+     -v /run/udev:/run/udev:ro \
+     ec-builder:latest \
+     bash -c "cd /workspace/src/platform/dagwood && ./flash.py -l"
+   ```
+   Expected output (save the 24-character `Board id` and EC model for
+   Section 4):
+   ```text
+   Board id: 363538313432511900320019 version: dagwood-0.0.0-58fb029
+   ```
+
+7. **Repeat for remaining boards**: Disconnect this board and repeat Steps 2–6
+   for each remaining Dagwood board on the Satlab. Once all boards are flashed,
+   reconnect all Dagwood boards (and abandon any active leases if this was a
+   recovery on an existing Satlab).
+
+---
+
+## 4. Registering the Satlab & Dagwood in UFS / Swarming
 
 Because the Dagwood fixture is an EC testbed attached over USB rather than a
 full Chromebook DUT with a Servo V4, register each board in UFS as a **Devboard**
@@ -114,11 +262,13 @@ joining `ec-dagwood`.
 ### Step 2: Register Each Dagwood Board (Repeat per Board)
 
 #### 2.1 Connect One Dagwood Board and Discover Its `BOARD_ID`
-Connect one Dagwood fixture at a time so each newly listed 24-character STM32
-USB serial (`18d1:5214`) can be unambiguously matched to its physical EC Add-In
-Card (`it82002aw`, `rts5912`, or `npcx9m7f`). List connected serials via sysfs
-on the Satlab host (the `remote-access` SSH container does not expose
-`/dev/serial/by-id/`):
+If you already recorded each board's 24-character `Board id` and EC model from
+`flash.py -l` during Section 3, you can skip this lookup and reuse those values
+directly. Otherwise, connect one Dagwood fixture at a time so each newly listed
+24-character STM32 USB serial (`18d1:5214`) can be unambiguously matched to its
+physical EC Add-In Card (`it82002aw`, `rts5912`, or `npcx9m7f`). List connected
+serials via sysfs on the Satlab host (the `remote-access` SSH container does
+not expose `/dev/serial/by-id/`):
 
 ```bash
 ssh "${SATLAB}" 'for d in /sys/bus/usb/devices/*; do
@@ -206,84 +356,7 @@ the ChromeOS Swarming dashboard:
 
 ---
 
-## 3. Deploying `ec-builder` to Satlab
-
-### Automated Deployment Helper (Recommended)
-
-Use `deploy_satlab.py` from your workstation to package, transfer, load, and
-configure reboot persistence automatically:
-
-```bash
-# Deploy local image to remote Satlab station:
-./deploy_satlab.py mysatlab
-
-# Or pull the released image directly from Artifact Registry on Satlab:
-./deploy_satlab.py --pull mysatlab
-
-# Optionally lease all Dagwood devboards on the Satlab during deployment
-# (pass --keep-lease to hold the leases for post-deploy smoke testing):
-./deploy_satlab.py --pull --lease mysatlab
-```
-
-### Manual Deployment Procedure
-
-#### 1. Save and Compress the Image Locally
-From your local workstation:
-```bash
-docker save ec-builder:latest | gzip > /tmp/ec-builder_image.tar.gz
-```
-
-#### 2. Transfer to Satlab
-Copy the tarball to Satlab's `/tmp`:
-```bash
-scp /tmp/ec-builder_image.tar.gz mysatlab:/tmp/ec-builder_image.tar.gz
-```
-
-#### 3. Load Image into Docker on Satlab
-Load the image into the Docker daemon:
-```bash
-ssh mysatlab 'PATH=/usr/local/bin:$PATH docker load -i /tmp/ec-builder_image.tar.gz'
-```
-
-#### 4. Configure Reboot Persistence (Critical)
-
-> **Why this step is required**:
-> On Satlab boot, the startup script (`/compose_startup.sh`) executes:
-> ```bash
-> docker system prune --filter "label!=skip.while.pruning.docker.system=yes" -f
-> docker image prune -a -f
-> ```
-> `docker image prune -a -f` deletes **all unused images** (any image without an
-> associated running or stopped container). Because `ec-builder` is typically
-> run interactively with `--rm`, no container exists on reboot, causing the
-> image to be deleted during boot up.
-
-To protect `ec-builder` from being pruned across reboots, create a permanent
-sentinel container bearing Satlab's prune-exemption label:
-
-```bash
-ssh mysatlab '
-export PATH=/usr/local/bin:$PATH
-docker rm -f ec-builder-keepalive 2>/dev/null || true
-docker create \
-  --name ec-builder-keepalive \
-  --label "skip.while.pruning.docker.system=yes" \
-  ec-builder:latest
-'
-```
-
-#### 5. Verify the New Image and Sentinel Container
-```bash
-ssh mysatlab '
-export PATH=/usr/local/bin:$PATH
-docker images | grep ec-builder
-docker ps -a --filter "name=ec-builder-keepalive"
-'
-```
-
----
-
-## 4. Automated CI Publishing and Distribution (Artifact Registry & Watchtower)
+## 5. Automated CI Publishing and Distribution (Artifact Registry & Watchtower)
 
 For fleet-wide deployment across Satlab bots without manual `docker load` steps:
 
@@ -316,31 +389,6 @@ For fleet-wide deployment across Satlab bots without manual `docker load` steps:
 
 ---
 
-## 5. Initial Dagwood DFU Firmware Bootstrap
-
-The `test_dagwood_firmware` LUCI recipe automatically checks and updates the
-Dagwood fixture firmware over USB DFU (`./build_from_chroot.py -f --flasher dfu`)
-before each test run without needing an ST-Link attached.
-
-However, a brand-new Dagwood board (or one running older firmware prior to
-software-triggered DFU support) must be flashed **once** using an ST-Link and
-OpenOCD (`--flasher openocd`) so it can enter STM32 USB DFU mode (`0483:df11`)
-from software on subsequent runs:
-
-```bash
-ssh mysatlab
-docker run -it --rm \
-  --privileged \
-  --net=host \
-  -v /usr/local/ec-workspace:/workspace \
-  -v /dev:/dev \
-  -v /run/udev:/run/udev:ro \
-  ec-builder:latest \
-  bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher openocd"
-```
-
----
-
 ## 6. Running & Scheduling Tests on Satlab
 
 ### Interactive Container Execution on Satlab
@@ -356,7 +404,7 @@ TTY and USB endpoints. Because the `remote-access` SSH container does not
 expose `/dev/ttyACM*` in its own `/dev`, query `/sys/class/tty/ttyACM*` to
 dynamically bind-mount only the `/dev/ttyACM` devices currently present on the
 Satlab host. Set `DAGWOOD_BOARD_ID` to the 24-character USB serial of the board
-you want to test (see Section 2, Step 2.1):
+you want to test (see Section 4, Step 2.1):
 
    > **Caution**: Satlab hosts usually have several Dagwood boards attached,
    > and scheduled CI builds may be using them. Lease the board first via
@@ -424,6 +472,27 @@ Each EC family runs on its own scheduled builder targeting the matching
 | :--- | :--- | :--- |
 | `Entity not found Name:dagwood-<BOARD_ID>` | `shivas add devboard-lse` run before `shivas add asset`. | Run `shivas add asset` first with `-type devboard -zone satlab`. |
 | `Error: Docker TLS certs not found in DOCKER_CERT_PATH or /var/run/docker-certs` | Satlab `drone` container has empty `DOCKER_CERT_PATH` / `DOCKER_HOST` / `DOCKER_TLS_VERIFY` (older ChromeOS Satlab OS image, failed `satlab-dockerd` boot, or Ubuntu Satlab where `DOCKER_TLS_ARGS` is commented out in `satlab_compose`). | Verify `docker volume ls \| grep docker_tls` and `docker inspect drone`. On ChromeOS Satlab, update to a current Satlab OS image and reboot so `satlab-dockerd` generates `/var/docker/certs/.env` and `docker_tls`. On Ubuntu Satlab, use a ChromeOS Satlab image or enable `DOCKER_TLS_ARGS` in `satlab_compose`. |
-| `Timed out waiting for Dagwood to enter DFU mode (0483:df11)` | Missing `--net=host` / `-v /run/udev:/run/udev:ro` on container, or Dagwood is running pre-DFU firmware. | Pass `--net=host -v /dev:/dev -v /run/udev:/run/udev:ro` to `docker run`; if firmware is older than DFU support, flash once via `--flasher openocd`. |
+| `Timed out waiting for Dagwood to enter DFU mode (0483:df11)` | Missing `--net=host` / `-v /run/udev:/run/udev:ro` on container, or Dagwood is running pre-DFU firmware. | Pass `--net=host -v /dev:/dev -v /run/udev:/run/udev:ro` (without `-t`) to `docker run`; if firmware lacks software DFU support, flash once using `BOOT0` + USB DFU (Section 3) or ST-Link / OpenOCD (Section 8). |
 | `Permission denied /dev/ttyACM*` | Container missing device cgroup permissions. | Pass `--privileged` or `--device-cgroup-rule="c *:* rmw"` with `-v /dev:/dev`. |
 | `0 devices found on i2c4` | MECC slot power is off or mux unconfigured. | On `/dev/ttyACM0`: run `ec power on` and `i2c_mux i2c-mux-a 0`. |
+
+---
+
+## 8. Reference: Flashing Dagwood via ST-Link / OpenOCD
+
+If USB DFU via `BOOT0` (Section 3) is unavailable and you have an ST-Link
+debugger attached to the Dagwood board, you can flash the firmware using
+OpenOCD instead:
+
+```bash
+ssh mysatlab
+docker run --rm \
+  --privileged \
+  --net=host \
+  -v /usr/local/ec-workspace:/workspace \
+  -v /dev:/dev \
+  -v /dev/shm:/dev/shm \
+  -v /run/udev:/run/udev:ro \
+  ec-builder:latest \
+  bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher openocd"
+```
