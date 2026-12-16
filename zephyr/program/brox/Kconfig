@@ -59,4 +59,34 @@ choice PLATFORM_EC_BATTERY_PRESENT_MODE
 	default PLATFORM_EC_BATTERY_PRESENT_NONE
 endchoice
 
+# Motionsense defaults (when PLATFORM_EC_MOTIONSENSE is enabled)
+configdefault PLATFORM_EC_ACCEL_FIFO
+	default y
+
+configdefault PLATFORM_EC_DYNAMIC_MOTION_SENSOR_COUNT
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE_UPDATE
+	default y
+
+configdefault PLATFORM_EC_SENSOR_TIGHT_TIMESTAMPS
+	default y
+
+configdefault PLATFORM_EC_SENSOR_EC_RATE_FORCE_MODE
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCELS
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCEL_INFO
+	default y
+
+# Tablet mode switch default (when PLATFORM_EC_TABLET_MODE and
+# PLATFORM_EC_MKBP_INPUT_DEVICES are enabled)
+configdefault PLATFORM_EC_TABLET_MODE_SWITCH
+	default y
+
 source "Kconfig.zephyr"
