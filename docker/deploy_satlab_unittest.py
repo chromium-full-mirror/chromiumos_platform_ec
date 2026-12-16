@@ -371,8 +371,7 @@ class LeaseSupportTests(unittest.TestCase):
                     "dut",
                     "abandon",
                     "-lease-ids",
-                    "1001",
-                    "1002",
+                    "1001,1002",
                     "-reason",
                     "deploy ec-builder done",
                 ],
@@ -426,7 +425,7 @@ class LeaseSupportTests(unittest.TestCase):
         ]
         self.assertEqual(abandon_calls, [])
         self.assertIn(
-            "crosfleet dut abandon -lease-ids 2001 2002", out.getvalue()
+            "crosfleet dut abandon -lease-ids 2001,2002", out.getvalue()
         )
 
     def test_partial_lease_failure_releases_acquired_leases(self):

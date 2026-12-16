@@ -116,7 +116,7 @@ def _abandon_leases(lease_ids: List[str]) -> None:
             "dut",
             "abandon",
             "-lease-ids",
-            *lease_ids,
+            ",".join(lease_ids),
             "-reason",
             f"{LEASE_REASON} done",
         ],
@@ -175,7 +175,7 @@ def _lease_satlab_dagwoods(
     finally:
         if lease_ids:
             if keep_lease and succeeded:
-                ids_str = " ".join(lease_ids)
+                ids_str = ",".join(lease_ids)
                 print(
                     f"[*] Keeping active lease(s): {', '.join(lease_ids)}\n"
                     f"    Release when done: "
