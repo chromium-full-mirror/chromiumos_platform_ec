@@ -74,4 +74,7 @@ choice PLATFORM_EC_USBC_STACK
 		if BOARD_MTLRVP_PD || BOARD_PTLRVP_COMMON
 endchoice
 
+configdefault GPIO_PCA95XX_INIT_PRIORITY
+	default 50 if BOARD_PTLRVP_COMMON
+
 source "Kconfig.zephyr"
