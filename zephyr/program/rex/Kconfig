@@ -48,4 +48,33 @@ module = REX
 module-str = Rex board-specific code
 source "subsys/logging/Kconfig.template.log_config"
 
+# Motionsense defaults (when PLATFORM_EC_MOTIONSENSE is enabled)
+configdefault PLATFORM_EC_ACCEL_FIFO
+	default y
+
+configdefault PLATFORM_EC_DYNAMIC_MOTION_SENSOR_COUNT
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE
+	default y
+
+configdefault PLATFORM_EC_LID_ANGLE_UPDATE
+	default y
+
+configdefault PLATFORM_EC_SENSOR_TIGHT_TIMESTAMPS
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCELS
+	default y
+
+configdefault PLATFORM_EC_CONSOLE_CMD_ACCEL_INFO
+	default y
+
+# Tablet mode defaults (when PLATFORM_EC_TABLET_MODE is enabled)
+configdefault PLATFORM_EC_GMR_TABLET_MODE
+	default y
+
+configdefault PLATFORM_EC_TABLET_MODE_SWITCH
+	default y
+
 source "Kconfig.zephyr"
