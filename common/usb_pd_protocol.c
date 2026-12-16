@@ -472,6 +472,13 @@ static void sink_can_xmit(int port, int rp)
 }
 #endif
 
+/*
+ * Require 14 software DRP toggles before entering PD_STATE_DRP_AUTO_TOGGLE and
+ * LPM, matching PD_DRP_SW_TOGGLE_LIMIT in
+ * common/usbc/usb_tc_drp_acc_trysrc_sm.c.
+ */
+#define PD_DRP_SW_TOGGLE_LIMIT 14
+
 #ifdef CONFIG_USB_PD_TCPC_LOW_POWER
 
 /* 10 ms is enough time for any TCPC transaction to complete. */
@@ -2735,6 +2742,7 @@ void pd_task(void *u)
 	uint64_t next_src_cap = 0;
 	int caps_count = 0, hard_reset_sent = 0;
 	int snk_cap_count = 0;
+	int drp_sw_toggle_count __maybe_unused = 0;
 	int evt;
 
 #ifdef CONFIG_USB_PD_TCPC_LOW_POWER
@@ -3122,7 +3130,8 @@ void pd_task(void *u)
 			if (auto_toggle_supported &&
 			    !(pd[port].flags & PD_FLAGS_TCPC_DRP_TOGGLE) &&
 			    !is_try_src(port) && cc_is_open(cc1, cc2) &&
-			    (drp_state[port] == PD_DRP_TOGGLE_ON)) {
+			    (drp_state[port] == PD_DRP_TOGGLE_ON) &&
+			    drp_sw_toggle_count >= PD_DRP_SW_TOGGLE_LIMIT) {
 				set_state(port, PD_STATE_DRP_AUTO_TOGGLE);
 				timeout = 2 * MSEC;
 				break;
@@ -3153,6 +3162,7 @@ void pd_task(void *u)
 					break;
 #endif
 				pd[port].cc_state = PD_CC_NONE;
+				drp_sw_toggle_count = 0;
 				set_state(port,
 					  PD_STATE_SRC_DISCONNECTED_DEBOUNCE);
 				break;
@@ -3202,6 +3212,8 @@ void pd_task(void *u)
 			 * update next role swap time.
 			 */
 			set_state(port, PD_STATE_SNK_DISCONNECTED);
+			if (drp_state[port] == PD_DRP_TOGGLE_ON)
+				drp_sw_toggle_count++;
 			pd_set_power_role(port, PD_ROLE_SINK);
 			tcpm_set_cc(port, TYPEC_CC_RD);
 			next_role_swap = get_time().val + PD_T_DRP_SNK;
@@ -3806,7 +3818,8 @@ void pd_task(void *u)
 			if (auto_toggle_supported &&
 			    !(pd[port].flags & PD_FLAGS_TCPC_DRP_TOGGLE) &&
 			    !is_try_src(port) && cc_is_open(cc1, cc2) &&
-			    (drp_state[port] == PD_DRP_TOGGLE_ON)) {
+			    (drp_state[port] == PD_DRP_TOGGLE_ON) &&
+			    drp_sw_toggle_count >= PD_DRP_SW_TOGGLE_LIMIT) {
 				set_state(port, PD_STATE_DRP_AUTO_TOGGLE);
 				timeout = 2 * MSEC;
 				break;
@@ -3816,6 +3829,7 @@ void pd_task(void *u)
 			/* Source connection monitoring */
 			if (cc_is_rp(cc1) || cc_is_rp(cc2)) {
 				pd[port].cc_state = PD_CC_NONE;
+				drp_sw_toggle_count = 0;
 				hard_reset_count = 0;
 				new_cc_state = PD_CC_NONE;
 				pd[port].cc_debounce =
@@ -3844,6 +3858,7 @@ void pd_task(void *u)
 				/* Swap roles to source */
 				pd_set_power_role(port, PD_ROLE_SOURCE);
 				set_state(port, PD_STATE_SRC_DISCONNECTED);
+				drp_sw_toggle_count++;
 				tcpm_set_cc(port, TYPEC_CC_RP);
 				next_role_swap = get_time().val + PD_T_DRP_SRC;
 
@@ -4609,6 +4624,7 @@ void pd_task(void *u)
 				tcpm_set_cc(port, TYPEC_CC_RD);
 				pd_set_power_role(port, PD_ROLE_SINK);
 				timeout = 2 * MSEC;
+				drp_sw_toggle_count = 0;
 				set_state(port, PD_STATE_SNK_DISCONNECTED);
 			} else if (next_state == DRP_TC_UNATTACHED_SRC ||
 				   next_state == DRP_TC_ATTACHED_WAIT_SRC) {
@@ -4625,6 +4641,7 @@ void pd_task(void *u)
 				tcpm_set_cc(port, TYPEC_CC_RP);
 				pd_set_power_role(port, PD_ROLE_SOURCE);
 				timeout = 2 * MSEC;
+				drp_sw_toggle_count = 0;
 				set_state(port, PD_STATE_SRC_DISCONNECTED);
 			} else {
 				/*
