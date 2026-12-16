@@ -249,4 +249,33 @@ configdefault PLATFORM_EC_SENSOR_TIGHT_TIMESTAMPS
 configdefault PLATFORM_EC_MAX_SENSOR_FREQ_MILLIHZ
 	default 100000 if SOC_SERIES_IT8XXX2
 
+# Battery defaults (when PLATFORM_EC_BATTERY is enabled)
+choice PLATFORM_EC_BATTERY_PRESENT_MODE
+	depends on PLATFORM_EC_BATTERY
+	default PLATFORM_EC_BATTERY_PRESENT_GPIO
+endchoice
+
+# Charger and OCPC defaults (when PLATFORM_EC_CHARGER / PLATFORM_EC_OCPC are
+# enabled)
+choice PLATFORM_EC_CHARGER_TYPE
+	depends on PLATFORM_EC_CHARGER
+	default PLATFORM_EC_OCPC if SOC_SERIES_IT8XXX2
+endchoice
+
+configdefault PLATFORM_EC_CHARGER_SENSE_RESISTOR
+	default 10
+
+configdefault PLATFORM_EC_CHARGER_SENSE_RESISTOR_AC
+	default 10
+
+configdefault PLATFORM_EC_CHARGER_DISCHARGE_ON_AC
+	default y
+
+configdefault PLATFORM_EC_OCPC_DEF_DRIVELIMIT_MILLIVOLTS
+	default 200
+
+configdefault PLATFORM_EC_OCPC_DEF_RBATT_MOHMS
+	default 21 if SOC_SERIES_IT8XXX2
+	default 22 if SOC_FAMILY_NPCX
+
 source "Kconfig.zephyr"
