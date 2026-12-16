@@ -44,6 +44,8 @@ static int kb800x_read(const struct usb_mux *me, uint32_t address,
 		       uint32_t *data)
 {
 	uint8_t kb800x_config[2] = { 0x00, 0x00 };
+	uint8_t val;
+	int rv;
 
 	/* Validate the register address */
 	if (address > KB800X_REG_OFFSET_MAX)
@@ -51,8 +53,12 @@ static int kb800x_read(const struct usb_mux *me, uint32_t address,
 
 	kb800x_config[0] = (address >> 8) & 0xff;
 	kb800x_config[1] = address & 0xff;
-	return i2c_xfer(me->i2c_port, me->i2c_addr_flags, kb800x_config,
-			sizeof(kb800x_config), (uint8_t *)data, 1);
+	rv = i2c_xfer(me->i2c_port, me->i2c_addr_flags, kb800x_config,
+		      sizeof(kb800x_config), &val, 1);
+	if (rv == EC_SUCCESS)
+		*data = val;
+
+	return rv;
 }
 
 #ifdef CONFIG_KB800X_CUSTOM_XBAR
