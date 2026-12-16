@@ -48,9 +48,10 @@ uint32_t keyboard_scan_get_boot_keys(void);
 static void report_fake(int row, int col, bool val)
 {
 	const struct device *dev = DEVICE_DT_GET(CROS_EC_KEYBOARD_NODE);
-	input_report_abs(dev, INPUT_ABS_X, col, false, K_FOREVER);
-	input_report_abs(dev, INPUT_ABS_Y, row, false, K_FOREVER);
-	input_report_key(dev, INPUT_BTN_TOUCH, val, true, K_FOREVER);
+	input_report_abs(dev, INPUT_ABS_X, col);
+	input_report_abs(dev, INPUT_ABS_Y, row);
+	input_report_key(dev, INPUT_BTN_TOUCH, val);
+	input_sync(dev);
 }
 
 ZTEST(boot_keys, test_recovery_normal)

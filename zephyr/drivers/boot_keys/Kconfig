@@ -6,6 +6,7 @@ config CROS_EC_BOOT_KEYS
 	bool "Boot keys support"
 	depends on DT_HAS_CROS_EC_BOOT_KEYS_ENABLED
 	depends on INPUT
+	select INPUT_SYNC
 	default y
 	help
 	  Enable support for detecting boot keys combination to enter recovery

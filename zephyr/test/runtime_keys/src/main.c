@@ -47,9 +47,10 @@ bool vivaldi_kbd_is_vol_up(uint8_t row, uint8_t col)
 static void report_fake(int row, int col, bool val)
 {
 	const struct device *dev = DEVICE_DT_GET(CROS_EC_KEYBOARD_NODE);
-	input_report_abs(dev, INPUT_ABS_X, col, false, K_FOREVER);
-	input_report_abs(dev, INPUT_ABS_Y, row, false, K_FOREVER);
-	input_report_key(dev, INPUT_BTN_TOUCH, val, true, K_FOREVER);
+	input_report_abs(dev, INPUT_ABS_X, col);
+	input_report_abs(dev, INPUT_ABS_Y, row);
+	input_report_key(dev, INPUT_BTN_TOUCH, val);
+	input_sync(dev);
 }
 
 #define assert_call_count(reset, clear_buffer, hibernate)             \

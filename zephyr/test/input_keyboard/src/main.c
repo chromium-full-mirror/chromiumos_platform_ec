@@ -64,16 +64,18 @@ ZTEST(keyboard_input, test_keyboard_input_events)
 	zassert_equal(keyboard_state_changed_fake.call_count, 0);
 	zassert_equal(mkbp_keyboard_add_fake.call_count, 0);
 
-	input_report_abs(fake_dev, INPUT_ABS_X, 1, false, K_FOREVER);
-	input_report_abs(fake_dev, INPUT_ABS_Y, 2, false, K_FOREVER);
-	input_report_key(fake_dev, INPUT_BTN_TOUCH, 1, true, K_FOREVER);
+	input_report_abs(fake_dev, INPUT_ABS_X, 1);
+	input_report_abs(fake_dev, INPUT_ABS_Y, 2);
+	input_report_key(fake_dev, INPUT_BTN_TOUCH, 1);
+	input_sync(fake_dev);
 
 	zassert_equal(mkbp_keyboard_add_fake.call_count, 1);
 	zassert_equal(mkbp_keyboard_add_fake.arg0_history[0][1], 0x04);
 
-	input_report_abs(fake_dev, INPUT_ABS_X, 1, false, K_FOREVER);
-	input_report_abs(fake_dev, INPUT_ABS_Y, 2, false, K_FOREVER);
-	input_report_key(fake_dev, INPUT_BTN_TOUCH, 0, true, K_FOREVER);
+	input_report_abs(fake_dev, INPUT_ABS_X, 1);
+	input_report_abs(fake_dev, INPUT_ABS_Y, 2);
+	input_report_key(fake_dev, INPUT_BTN_TOUCH, 0);
+	input_sync(fake_dev);
 
 	zassert_equal(keyboard_state_changed_fake.call_count, 2);
 	zassert_equal(mkbp_keyboard_add_fake.call_count, 2);
@@ -259,7 +261,7 @@ ZTEST(keyboard_input, test_kbpress)
 	zassert_equal(last_evt.x, 3);
 	zassert_equal(last_evt.y, 5);
 	zassert_equal(last_evt.touch, 1);
-	zassert_equal(last_evt.count, 3);
+	zassert_equal(last_evt.count, 4);
 
 	zassert_true(test_drive_column_fake.call_count > 0, "call_count = %d",
 		     test_drive_column_fake.call_count);
@@ -299,7 +301,7 @@ ZTEST(keyboard_input, test_mkbp_command_simulate_key)
 	zassert_equal(last_evt.x, 9);
 	zassert_equal(last_evt.y, 7);
 	zassert_equal(last_evt.touch, 1);
-	zassert_equal(last_evt.count, 3);
+	zassert_equal(last_evt.count, 4);
 
 	param.pressed = 0;
 
@@ -308,7 +310,7 @@ ZTEST(keyboard_input, test_mkbp_command_simulate_key)
 	zassert_equal(last_evt.x, 9);
 	zassert_equal(last_evt.y, 7);
 	zassert_equal(last_evt.touch, 0);
-	zassert_equal(last_evt.count, 6);
+	zassert_equal(last_evt.count, 8);
 }
 
 ZTEST(keyboard_input, test_mkbp_command_simulate_key_denied)

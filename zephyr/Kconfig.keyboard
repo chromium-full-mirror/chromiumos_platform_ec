@@ -56,6 +56,7 @@ config CROS_EC_KEYBOARD_INPUT
 	bool "Input subsystem based Keyboard"
 	depends on $(dt_chosen_enabled,$(CHOSEN_CROS_EC_KEYBOARD))
 	depends on INPUT
+	select INPUT_SYNC
 	select PM_DEVICE_RUNTIME if !BOARD_NATIVE_SIM
 	help
 	  Input subsystem based Keyboard implementation, requires a
