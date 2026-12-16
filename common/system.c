@@ -1543,7 +1543,6 @@ static int command_sysjump(int argc, const char **argv)
 		return EC_ERROR_PARAM1;
 
 	ccprintf("Jumping to 0x%08x\n", addr);
-	cflush();
 	jump_to_image(addr);
 	return EC_SUCCESS;
 }
