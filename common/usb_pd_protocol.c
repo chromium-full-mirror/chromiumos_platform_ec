@@ -570,12 +570,14 @@ void pd_prevent_low_power_mode(int port, int prevent)
 }
 
 /* This is only called from the PD tasks that owns the port. */
-static void exit_low_power_mode(int port)
+static bool exit_low_power_mode(int port)
 {
-	if (pd[port].flags & PD_FLAGS_LPM_ENGAGED)
+	if (pd[port].flags & PD_FLAGS_LPM_ENGAGED) {
 		reset_device_and_notify(port);
-	else
-		pd[port].flags &= ~PD_FLAGS_LPM_REQUESTED;
+		return true;
+	}
+	pd[port].flags &= ~PD_FLAGS_LPM_REQUESTED;
+	return false;
 }
 
 #else /* !CONFIG_USB_PD_TCPC_LOW_POWER */
@@ -2982,6 +2984,8 @@ void pd_task(void *u)
 #endif
 
 	while (1) {
+		bool tcpc_reset_done __maybe_unused = false;
+
 #ifdef CONFIG_USB_PD_REV30
 		/* send any pending messages */
 		pd_ca_send_pending(port);
@@ -3003,7 +3007,7 @@ void pd_task(void *u)
 
 #ifdef CONFIG_USB_PD_TCPC_LOW_POWER
 		if (evt & PD_EXIT_LOW_POWER_EVENT_MASK)
-			exit_low_power_mode(port);
+			tcpc_reset_done = exit_low_power_mode(port);
 		if (evt & PD_EVENT_DEVICE_ACCESSED)
 			handle_device_access(port);
 #endif
@@ -3034,7 +3038,8 @@ void pd_task(void *u)
 #else
 		/* if TCPC has reset, then need to initialize it again */
 		if (evt & PD_EVENT_TCPC_RESET) {
-			reset_device_and_notify(port);
+			if (!tcpc_reset_done)
+				reset_device_and_notify(port);
 #ifdef CONFIG_USB_PD_DUAL_ROLE_AUTO_TOGGLE
 		}
 
