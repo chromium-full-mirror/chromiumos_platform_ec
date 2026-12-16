@@ -278,4 +278,15 @@ configdefault PLATFORM_EC_OCPC_DEF_RBATT_MOHMS
 	default 21 if SOC_SERIES_IT8XXX2
 	default 22 if SOC_FAMILY_NPCX
 
+# LED defaults (when PLATFORM_EC_LED_DT is not enabled)
+configdefault PLATFORM_EC_LED_COMMON
+	default y
+
+configdefault PLATFORM_EC_LED_ONOFF_STATES
+	default y
+
+# USB-A defaults (when PLATFORM_EC_USBA is enabled)
+configdefault PLATFORM_EC_USB_PORT_ENABLE_DYNAMIC
+	default y
+
 source "Kconfig.zephyr"
