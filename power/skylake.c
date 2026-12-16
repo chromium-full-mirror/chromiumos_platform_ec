@@ -166,7 +166,6 @@ void chipset_handle_reboot(void)
 		/* Do not issue PMIC reset if board cannot save reset flags */
 		if (!board_has_working_reset_flags()) {
 			CPRINTF("Skip PMIC reset due to board issue.\n");
-			cflush();
 			return;
 		}
 		chip_save_reset_flags(EC_RESET_FLAG_AP_OFF);
