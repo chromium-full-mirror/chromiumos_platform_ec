@@ -272,6 +272,8 @@ static int read_bbram_flags(uint32_t *data)
 	const struct device *bbram_dev = DEVICE_DT_GET(DT_NODELABEL(bbram));
 	int ret;
 
+	BUILD_ASSERT(sizeof(*data) == BBRAM_REGION_SIZE(wp_at_boot));
+
 	ret = bbram_read(bbram_dev, BBRAM_REGION_OFFSET(wp_at_boot),
 			 BBRAM_REGION_SIZE(wp_at_boot), (uint8_t *)data);
 
@@ -282,12 +284,14 @@ static int read_bbram_flags(uint32_t *data)
 	return ret;
 }
 
-static int write_bbram_flags(uint8_t data)
+static int write_bbram_flags(uint32_t data)
 {
 	const struct device *bbram_dev = DEVICE_DT_GET(DT_NODELABEL(bbram));
 
+	BUILD_ASSERT(sizeof(data) == BBRAM_REGION_SIZE(wp_at_boot));
+
 	return bbram_write(bbram_dev, BBRAM_REGION_OFFSET(wp_at_boot),
-			   BBRAM_REGION_SIZE(wp_at_boot), &data);
+			   BBRAM_REGION_SIZE(wp_at_boot), (uint8_t *)&data);
 }
 
 static int cros_flash_rtk_write(const struct device *dev, int offset, int size,
