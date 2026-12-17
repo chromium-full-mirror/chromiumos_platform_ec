@@ -30,8 +30,6 @@
 #include <ap_power/ap_pwrseq.h>
 #include <ap_power_override_functions.h>
 
-void pwr_seq_set_initial_state(void);
-
 LOG_MODULE_REGISTER(test_ap_pwrseq);
 
 static int power_resume_count;
@@ -120,6 +118,8 @@ static void emul_ev_handler(struct ap_power_ev_callback *callback,
 		break;
 
 	case AP_POWER_HARD_OFF:
+		zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF),
+			     "AP_POWER_HARD_OFF fired before entering G3");
 		power_hard_off_count++;
 		break;
 
@@ -699,6 +699,7 @@ ZTEST(ap_pwrseq, test_pwr_seq_initial_state)
 	 * Test 2: Reset without sysjump flag while signals are in S0.
 	 * CPU should be forced to G3 and SLEEP_MASK_AP_RUN should NOT be set.
 	 */
+	ap_pwrseq_reset_ev_counters();
 	enable_sleep(SLEEP_MASK_AP_RUN);
 	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_AP_RUN, 0);
 
@@ -706,6 +707,155 @@ ZTEST(ap_pwrseq, test_pwr_seq_initial_state)
 
 	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
 	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_AP_RUN, 0);
+
+	ap_pwrseq_wake();
+	k_msleep(50);
+	zassert_equal(0, power_hard_off_count,
+		      "Spurious AP_POWER_HARD_OFF on non-sysjump reset");
+
+	/*
+	 * Test 3: Sysjump while AP is already in G3.
+	 * Must remain in G3 without emitting a spurious AP_POWER_HARD_OFF.
+	 */
+	k_msleep(150);
+	power_signal_emul_unload();
+	ap_pwrseq_reset_ev_counters();
+	system_set_reset_flags(EC_RESET_FLAG_SYSJUMP);
+	pwr_seq_set_initial_state();
+	system_clear_reset_flags(EC_RESET_FLAG_SYSJUMP);
+
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	ap_pwrseq_wake();
+	k_msleep(50);
+	zassert_equal(0, power_hard_off_count,
+		      "Spurious AP_POWER_HARD_OFF on G3 sysjump");
+}
+
+static void simulate_in_s0_sysjump(void)
+{
+	if (IS_ENABLED(CONFIG_AP_PWRSEQ_DRIVER)) {
+		return;
+	}
+
+	/*
+	 * Start from G3 and raise hardware signals directly to S0 without
+	 * passing through G3 -> G3S5, simulating an in-S0 sysjump into a fresh
+	 * EC image.
+	 */
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	zassert_equal(0,
+		      power_signal_emul_load(
+			      EMUL_POWER_SIGNAL_TEST_PLATFORM(tp_sys_g3_to_s0)),
+		      "Unable to load test platform `tp_sys_g3_to_s0`");
+	board_ap_power_action_g3_s5();
+	k_msleep(150);
+	power_signal_set(PWR_EC_PCH_RSMRST, 0);
+	k_msleep(100);
+	power_signal_set(PWR_PCH_PWROK, 1);
+	power_signal_set(PWR_EC_PCH_SYS_PWROK, 1);
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+
+	ap_pwrseq_reset_ev_counters();
+	system_set_reset_flags(EC_RESET_FLAG_SYSJUMP);
+	pwr_seq_set_initial_state();
+	system_clear_reset_flags(EC_RESET_FLAG_SYSJUMP);
+	zassert_true(ap_power_in_state(AP_POWER_STATE_ON));
+}
+
+ZTEST(ap_pwrseq, test_pwr_seq_sysjump_hard_off)
+{
+	if (IS_ENABLED(CONFIG_AP_PWRSEQ_DRIVER)) {
+		ztest_test_skip();
+		return;
+	}
+
+	simulate_in_s0_sysjump();
+
+	/* First S0 -> G3 shutdown after in-S0 sysjump must fire HARD_OFF. */
+	power_signal_emul_unload();
+	zassert_equal(0,
+		      power_signal_emul_load(EMUL_POWER_SIGNAL_TEST_PLATFORM(
+			      tp_sys_s0_power_fail)),
+		      "Unable to load test platform `tp_sys_s0_power_fail`");
+	ap_pwrseq_wake();
+	k_msleep(500);
+
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	zassert_equal(1, power_shutdown_count,
+		      "AP_POWER_SHUTDOWN event not generated");
+	zassert_equal(1, power_shutdown_complete_count,
+		      "AP_POWER_SHUTDOWN_COMPLETE event not generated");
+	zassert_equal(
+		1, power_hard_off_count,
+		"AP_POWER_HARD_OFF event not generated after in-S0 sysjump");
+
+	/* Subsequent wakes in G3 must not double-fire AP_POWER_HARD_OFF. */
+	ap_pwrseq_wake();
+	k_msleep(50);
+	zassert_equal(1, power_hard_off_count,
+		      "AP_POWER_HARD_OFF double-fired in G3");
+
+	/*
+	 * Verify S3/S5 -> S5G3 -> G3 after a sysjump (without passing through
+	 * G3 -> G3S5) also fires AP_POWER_HARD_OFF once.
+	 */
+	power_signal_emul_unload();
+	zassert_equal(0,
+		      power_signal_emul_load(
+			      EMUL_POWER_SIGNAL_TEST_PLATFORM(tp_sys_g3_to_s0)),
+		      "Unable to load test platform `tp_sys_g3_to_s0`");
+	board_ap_power_action_g3_s5();
+	k_msleep(150);
+	power_signal_emul_unload();
+	power_signal_set(PWR_EC_PCH_RSMRST, 0);
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+
+	ap_pwrseq_reset_ev_counters();
+	system_set_reset_flags(EC_RESET_FLAG_SYSJUMP);
+	pwr_seq_set_initial_state();
+	system_clear_reset_flags(EC_RESET_FLAG_SYSJUMP);
+	zassert_true(ap_power_in_state(AP_POWER_STATE_SUSPEND));
+
+	ap_pwrseq_wake();
+	k_sleep(K_MSEC(S5_INACTIVITY_TIMEOUT_MS * 1.5));
+
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	zassert_equal(1, power_shutdown_count,
+		      "AP_POWER_SHUTDOWN event not generated");
+	zassert_equal(1, power_shutdown_complete_count,
+		      "AP_POWER_SHUTDOWN_COMPLETE event not generated");
+	zassert_equal(1, power_hard_off_count,
+		      "AP_POWER_HARD_OFF event not generated on S5->S5G3->G3");
+
+	/* Subsequent wakes in G3 must not double-fire AP_POWER_HARD_OFF. */
+	ap_pwrseq_wake();
+	k_msleep(50);
+	zassert_equal(1, power_hard_off_count,
+		      "AP_POWER_HARD_OFF double-fired in G3");
+
+	/*
+	 * Verify ap_power_force_shutdown() after an in-S0 sysjump also
+	 * transitions to G3 and fires AP_POWER_HARD_OFF once.
+	 */
+	simulate_in_s0_sysjump();
+
+	ap_power_force_shutdown(AP_POWER_SHUTDOWN_CONSOLE_CMD);
+	k_msleep(200);
+
+	zassert_true(ap_power_in_state(AP_POWER_STATE_HARD_OFF));
+	zassert_equal(1, power_shutdown_count,
+		      "AP_POWER_SHUTDOWN event not generated");
+	zassert_equal(1, power_shutdown_complete_count,
+		      "AP_POWER_SHUTDOWN_COMPLETE event not generated");
+	zassert_equal(
+		1, power_hard_off_count,
+		"AP_POWER_HARD_OFF event not generated on force shutdown");
+
+	/* Subsequent wakes in G3 must not double-fire AP_POWER_HARD_OFF. */
+	ap_pwrseq_wake();
+	k_msleep(50);
+	zassert_equal(1, power_hard_off_count,
+		      "AP_POWER_HARD_OFF double-fired in G3");
 }
 
 void ap_pwrseq_after_test(void *data)

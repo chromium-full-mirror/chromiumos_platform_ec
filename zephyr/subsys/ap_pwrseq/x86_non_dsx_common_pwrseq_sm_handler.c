@@ -352,17 +352,7 @@ void rsmrst_pass_thru_handler(void)
 static int common_pwr_sm_run(int state)
 {
 	switch (state) {
-	case SYS_POWER_STATE_G3: {
-		/* Callback event `AP_POWER_HARD_OFF` event must be generated
-		 * only when entering G3 from any higher power state.
-		 */
-		static bool gen_hard_off_evt = false;
-
-		if (gen_hard_off_evt) {
-			/* Notify power event before we enter G3 */
-			ap_power_ev_send_callbacks(AP_POWER_HARD_OFF);
-			gen_hard_off_evt = false;
-		}
+	case SYS_POWER_STATE_G3:
 		/*
 		 * If the START_FROM_G3 flag is set, begin starting
 		 * the AP. There may be a delay set, so only start
@@ -379,12 +369,10 @@ static int common_pwr_sm_run(int state)
 					" by !is_startup_ok");
 				break;
 			}
-			gen_hard_off_evt = true;
 			return SYS_POWER_STATE_G3S5;
 		}
 
 		break;
-	}
 	case SYS_POWER_STATE_G3S5:
 		if ((power_get_signals() & PWRSEQ_G3S5_UP_SIGNAL) ==
 		    PWRSEQ_G3S5_UP_VALUE)
@@ -678,8 +666,15 @@ test_export_static void pwr_seq_set_initial_state(void)
 	 */
 	if (((reset_flags & EC_RESET_FLAG_SYSJUMP) == 0) &&
 	    (state != SYS_POWER_STATE_G3)) {
-		ap_power_force_shutdown(AP_POWER_SHUTDOWN_G3);
+		/*
+		 * Transition to G3 before cutting power rails so signal
+		 * interrupts during board_ap_power_force_shutdown() do not
+		 * observe a higher state and emit a spurious AP_POWER_HARD_OFF.
+		 */
 		state = SYS_POWER_STATE_G3;
+		pwr_sm_set_state(state);
+		ap_power_force_shutdown(AP_POWER_SHUTDOWN_G3);
+		return;
 	}
 	if (state == SYS_POWER_STATE_S0) {
 		disable_sleep(SLEEP_MASK_AP_RUN);
@@ -734,6 +729,13 @@ static void pwrseq_loop_thread(void *p1, void *p2, void *p3)
 		if (curr_state != new_state) {
 			pwr_sm_set_state(new_state);
 			ap_power_set_active_wake_mask();
+			if (new_state == SYS_POWER_STATE_G3) {
+				/*
+				 * Notify clients after entering G3 from any
+				 * higher state, including after a sysjump.
+				 */
+				ap_power_ev_send_callbacks(AP_POWER_HARD_OFF);
+			}
 		} else {
 			/*
 			 * No state transition, we can go to sleep and wait
