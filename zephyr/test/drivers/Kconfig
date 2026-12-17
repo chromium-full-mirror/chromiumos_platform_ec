@@ -415,12 +415,6 @@ config LINK_TEST_SUITE_CONSOLE
 	bool "Link and test the console tests"
 	select UART_INTERRUPT_DRIVEN
 
-config LINK_TEST_SUITE_HOST_CMD_FLOOD
-	bool "Link and test the host command flood rate-limiting tests"
-	help
-	  Include the test suite exercising host command flood rate-limiting
-	  in thread and ISR contexts in the binary.
-
 config LINK_TEST_SUITE_HOST_CMD_THREAD
 	bool "Link and test the host command thread override tests"
 

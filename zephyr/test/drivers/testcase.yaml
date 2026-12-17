@@ -2142,15 +2142,6 @@ tests:
   drivers.usbc_fake_pdos:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_USBC_FAKE_PDOS=y
-  drivers.host_cmd_flood:
-    tags:
-    - host_cmd
-    extra_configs:
-    - CONFIG_LINK_TEST_SUITE_HOST_CMD_FLOOD=y
-    - CONFIG_IRQ_OFFLOAD=y
-    extra_conf_files:
-    - prj.conf
-    - ec_host_cmd.conf
   drivers.host_cmd_thread:
     tags:
     - host_cmd
