@@ -469,6 +469,19 @@ ZTEST(rollback, test_console_rollbackupdate)
 	zassert_equal(rollback_get_minimum_version(), 1);
 }
 
+ZTEST(rollback, test_console_rollbackupdate_system_locked)
+{
+	system_is_locked_fake.return_val = true;
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate 1"),
+		      -EACCES);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate -1"),
+		      -EACCES);
+
+	/* Make sure rollback minimum version was not changed. */
+	zassert_equal(rollback_get_minimum_version(), 0);
+}
+
 ZTEST(rollback, test_console_rollbackupdate_bad_parameters)
 {
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate"),
@@ -518,6 +531,22 @@ ZTEST(rollback, test_console_rollbackaddent_provided)
 	/* Confirm that the secret is correct. */
 	zassert_equal(rollback_get_secret(secret), EC_SUCCESS);
 	zassert_mem_equal(secret, entropy1, sizeof(secret));
+}
+
+ZTEST(rollback, test_console_rollbackaddent_system_locked)
+{
+	uint8_t secret[CONFIG_PLATFORM_EC_ROLLBACK_SECRET_SIZE];
+
+	system_is_locked_fake.return_val = true;
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackaddent"),
+		      -EACCES);
+	zassert_equal(shell_execute_cmd(get_ec_shell(),
+					"rollbackaddent some_rollback_entropy"),
+		      -EACCES);
+
+	/* Confirm that the secret remains uninitialized (trivial). */
+	zassert_equal(rollback_get_secret(secret), EC_ERROR_UNKNOWN);
 }
 
 void *rollback_setup(void)
