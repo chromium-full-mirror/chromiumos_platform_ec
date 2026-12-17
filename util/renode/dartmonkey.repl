@@ -4,9 +4,6 @@
 
 using "platforms/cpus/stm32h743.repl"
 
-cpu:
-    fpuInterruptNumber: 81
-
 lptimer1:
     frequency: 32000
 
