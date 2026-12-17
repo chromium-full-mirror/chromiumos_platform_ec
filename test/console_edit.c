@@ -8,6 +8,9 @@
 #include "common.h"
 #include "console.h"
 #include "ec_commands.h"
+#include "hooks.h"
+#include "host_command.h"
+#include "link_defs.h"
 #include "test_util.h"
 #include "timer.h"
 #include "uart.h"
@@ -380,6 +383,54 @@ static int test_cprints_overflow(void)
 	return EC_SUCCESS;
 }
 
+static int test_console_command_section_packing(void)
+{
+	const uintptr_t cmds_start = (uintptr_t)__cmds;
+	const uintptr_t cmds_end = (uintptr_t)__cmds_end;
+	const uintptr_t cmd1_addr = (uintptr_t)&__con_cmd_test1;
+	const uintptr_t cmd2_addr = (uintptr_t)&__con_cmd_test2;
+	char help_cmd[] = "help";
+
+	/*
+	 * Verify linker-assembled __cmds entries are packed at
+	 * sizeof(struct console_command) stride without extra alignment
+	 * padding (e.g., from GCC's DATA_ALIGNMENT on x86_64 host builds
+	 * when CONFIG_CONSOLE_COMMAND_FLAGS grows the struct to 40 bytes).
+	 */
+	TEST_GT(cmds_end, cmds_start, "%" PRIuPTR);
+	TEST_GE(cmd1_addr, cmds_start, "%" PRIuPTR);
+	TEST_LT(cmd2_addr, cmds_end, "%" PRIuPTR);
+	TEST_EQ((size_t)(cmds_end - cmds_start) %
+			sizeof(struct console_command),
+		(size_t)0, "%zu");
+	TEST_EQ((size_t)(cmd1_addr - cmds_start) %
+			sizeof(struct console_command),
+		(size_t)0, "%zu");
+	TEST_EQ((size_t)(cmd2_addr - cmd1_addr), sizeof(struct console_command),
+		"%zu");
+	TEST_EQ(test_send_console_command(help_cmd), EC_SUCCESS, "%d");
+
+	/*
+	 * Also verify adjacent linker-assembled sections stay packed.
+	 * Note: for 16-byte structs on x86_64 host, GCC DATA_ALIGNMENT only
+	 * adds leading padding when a section starts at 8 mod 16, so these
+	 * checks depend on the parity of preceding entries; __mkbp_evt_srcs
+	 * is omitted here because CONFIG_MKBP_EVENT is not enabled.
+	 */
+	TEST_GT((uintptr_t)__hcmds_end, (uintptr_t)__hcmds, "%" PRIuPTR);
+	TEST_EQ((size_t)((uintptr_t)__hcmds_end - (uintptr_t)__hcmds) %
+			sizeof(struct host_command),
+		(size_t)0, "%zu");
+	TEST_GT((uintptr_t)__hooks_init_end, (uintptr_t)__hooks_init,
+		"%" PRIuPTR);
+	TEST_EQ((size_t)((uintptr_t)__hooks_init_end -
+			 (uintptr_t)__hooks_init) %
+			sizeof(struct hook_data),
+		(size_t)0, "%zu");
+
+	return EC_SUCCESS;
+}
+
 void run_test(int argc, const char **argv)
 {
 	test_reset();
@@ -400,6 +451,7 @@ void run_test(int argc, const char **argv)
 	RUN_TEST(test_buf_notify_null);
 	RUN_TEST(test_console_read_write_count_reset_mid_copy);
 	RUN_TEST(test_cprints_overflow);
+	RUN_TEST(test_console_command_section_packing);
 
 	test_print_result();
 }

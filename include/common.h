@@ -70,6 +70,16 @@
 #define __aligned(n) __attribute__((aligned(n)))
 #endif
 
+/*
+ * Pin a linker-section variable to its type's natural alignment so GCC's
+ * DATA_ALIGNMENT optimization on x86_64 host builds (e.g. TEST_COVERAGE=y)
+ * does not promote standalone structs >= 16 bytes to 16- or 32-byte alignment
+ * and insert padding between linker-assembled array entries.
+ */
+#ifndef __decl_align
+#define __decl_align(type) __aligned(__alignof__(type))
+#endif
+
 #ifndef __packed
 #define __packed __attribute__((packed))
 #endif

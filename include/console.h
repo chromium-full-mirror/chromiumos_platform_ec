@@ -270,18 +270,18 @@ void console_has_input(void);
 #define _FLAG_ARGS(F)
 #endif
 
-/* This macro takes all possible args and discards the ones we don't use */
-#define _DCL_CON_CMD_ALL(NAME, ROUTINE, ARGDESC, HELP, FLAGS)       \
-	static int(ROUTINE)(int argc, const char **argv);           \
-	static const char __con_cmd_label_##NAME[] = #NAME;         \
-	_STATIC_ASSERT(sizeof(__con_cmd_label_##NAME) < 16,         \
-		       "command name '" #NAME "' is too long");     \
-	const struct console_command __keep __no_sanitize_address   \
-		__con_cmd_##NAME                                    \
-		__attribute__((section(".rodata.cmds." #NAME))) = { \
-			.name = __con_cmd_label_##NAME,             \
-			.handler = ROUTINE,                         \
-			_HELP_ARGS(ARGDESC, HELP) _FLAG_ARGS(FLAGS) \
+/* This macro takes all possible args and discards the ones we don't use. */
+#define _DCL_CON_CMD_ALL(NAME, ROUTINE, ARGDESC, HELP, FLAGS)         \
+	static int(ROUTINE)(int argc, const char **argv);             \
+	static const char __con_cmd_label_##NAME[] = #NAME;           \
+	_STATIC_ASSERT(sizeof(__con_cmd_label_##NAME) < 16,           \
+		       "command name '" #NAME "' is too long");       \
+	const struct console_command __keep __no_sanitize_address     \
+		__decl_align(struct console_command) __con_cmd_##NAME \
+		__attribute__((section(".rodata.cmds." #NAME))) = {   \
+			.name = __con_cmd_label_##NAME,               \
+			.handler = ROUTINE,                           \
+			_HELP_ARGS(ARGDESC, HELP) _FLAG_ARGS(FLAGS)   \
 		}
 
 /*

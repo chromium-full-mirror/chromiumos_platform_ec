@@ -19,7 +19,7 @@ SECTIONS {
 		*(SORT(.rodata.hcmds*))
 		__hcmds_end = .;
 
-		. = ALIGN(4);
+		. = ALIGN(8);
 		__mkbp_evt_srcs = .;
 		KEEP(*(.rodata.evtsrcs))
 		__mkbp_evt_srcs_end = .;

@@ -724,6 +724,10 @@ int ncp15wb_calculate_temp(uint16_t adc);
 #endif
 #endif
 
+#ifdef TEST_CONSOLE_EDIT
+#define CONFIG_CONSOLE_COMMAND_FLAGS
+#endif
+
 #ifdef HAVE_PRIVATE
 #include "private_test_config.h"
 #endif /* HAVE_PRIVATE */
