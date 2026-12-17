@@ -952,6 +952,45 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
                 servo.set.assert_any_call("spi1_vref", "pp1800")
                 servo.set.assert_any_call("cold_reset", "off")
 
+    def test_given_fizz_family_when_preparing_dut_then_holds_cold_reset_3300mv(
+        self,
+    ) -> None:
+        """Verifies fizz-family boards use pp3300 and hold cold_reset."""
+        fizz_boards = (
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "KARMA",
+            "  kench ",
+            "sion",
+            "teemo",
+            "wukong",
+        )
+        for servo_type in ("servo_micro", "servo_v2"):
+            for board in fizz_boards:
+                with self.subTest(servo=servo_type, board=board):
+                    servo = self._make_servo(servo_type=servo_type)
+                    flash_options = MagicMock(
+                        board=board,
+                        chip="npcx_spi",
+                        dry_run=False,
+                        raiden=False,
+                    )
+                    NpcxSpiFlasher(servo, flash_options).prepare_dut()
+                    servo.set.assert_any_call("spi1_vref", "pp3300")
+                    self.assertNotIn(
+                        call("spi1_vref", "pp1800"),
+                        servo.set.call_args_list,
+                    )
+                    servo.set.assert_any_call("cold_reset", "on")
+                    self.assertNotIn(
+                        call("cold_reset", "off"),
+                        servo.set.call_args_list,
+                    )
+
     @patch("time.sleep")
     def test_npcx_3300mv_boards_not_undervolted(
         self, mock_sleep: MagicMock
@@ -960,10 +999,6 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
         del mock_sleep
         cases = (
             ("npcx_spi", "eve"),
-            ("npcx_spi", "fizz"),
-            ("npcx_spi", "endeavour"),
-            ("npcx_spi", "excelsior"),
-            ("npcx_spi", "kalista"),
             ("npcx_spi", "nami"),
             ("npcx_spi", "nautilus"),
             ("npcx_spi", "poppy"),
@@ -1027,6 +1062,25 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
             {"pyro", "sand", "snappy", "electro", "nasher", "astronaut", "lava"}
             <= bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"]
         )
+        expected_fizz_boards = {
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "kench",
+            "sion",
+            "teemo",
+            "wukong",
+        }
+        self.assertLessEqual(
+            expected_fizz_boards,
+            bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"],
+        )
+        self.assertTrue(
+            expected_fizz_boards.isdisjoint(bash_arrays["BOARDS_SPI_1800MV"])
+        )
 
     @patch("time.sleep")
     def test_servod_ec_spi_vref_and_hold_cold_reset_controls(
@@ -1088,6 +1142,19 @@ class TestFlashromSpiVoltageAndParity(unittest.TestCase):
         )
         NpcxSpiFlasher(servo, args).prepare_dut()
         servo.set.assert_any_call("spi1_vref", "pp1800")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Servod hold_cold_reset="yes" without ec_spi_vref keeps pp3300.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_hold_cold_reset": "yes"},
+        )
+        flash_options = MagicMock(
+            board="", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        NpcxSpiFlasher(servo, flash_options).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp3300")
+        servo.set.assert_any_call("cold_reset", "on")
         self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
 
         # Unrecognized non-empty ec_spi_vref logs a warning and falls back.

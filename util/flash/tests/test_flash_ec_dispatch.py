@@ -591,6 +591,40 @@ exit 0
                 self.assertIn("SET cold_reset:on", pre_flash)
                 self.assertNotIn("SET cold_reset:off", pre_flash)
 
+    def test_given_fizz_family_when_bash_flashing_then_holds_cold_reset_3300mv(
+        self,
+    ) -> None:
+        """Verifies fizz-family bash flashing holds cold_reset at pp3300."""
+        for board in (
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "KARMA",
+            "kench",
+            "sion",
+            "teemo",
+            "wukong",
+        ):
+            with self.subTest(board=board):
+                result, calls = self._run_bash_flashrom(
+                    board=board, chip="npcx_spi"
+                )
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_index = next(
+                    index
+                    for index, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash_calls = calls[:first_flash_index]
+                self.assertIn(
+                    "SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash_calls
+                )
+                self.assertIn("SET cold_reset:on", pre_flash_calls)
+                self.assertNotIn("SET cold_reset:off", pre_flash_calls)
+
     def test_bash_npcx_3300mv_boards_keep_pp3300_and_release_reset(
         self,
     ) -> None:
@@ -644,6 +678,24 @@ exit 0
         )
         pre_flash = calls[:first_flash_idx]
         self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+
+        # Servod hold_cold_reset="yes" without ec_spi_vref or --board keeps
+        # pp3300 and holds cold_reset (e.g. fizz/kalista overlays).
+        result, calls = self._run_bash_flashrom(
+            board="",
+            chip="npcx_spi",
+            extra_controls={"ec_spi_hold_cold_reset": "yes"},
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_index = next(
+            index
+            for index, line in enumerate(calls)
+            if line.startswith("FLASHROM ")
+        )
+        pre_flash_calls = calls[:first_flash_index]
+        self.assertIn("SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash_calls)
+        self.assertIn("SET cold_reset:on", pre_flash_calls)
+        self.assertNotIn("SET cold_reset:off", pre_flash_calls)
 
         # Unrecognized non-empty ec_spi_vref warns and falls back safely.
         result, calls = self._run_bash_flashrom(

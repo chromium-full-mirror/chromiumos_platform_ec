@@ -22,9 +22,9 @@ from flash.servo_utils import ServoError
 
 logger = logging.getLogger(__name__)
 
-# Boards whose EC must stay in cold_reset while flashing over a debug header
-# (e.g. servo_micro); a running or crash-looping EC disturbs the SPI bus.
-BOARDS_HOLD_COLD_RESET_DBG_HDR = frozenset(
+# 1.8 V reef/coral boards (W25Q40EW/GD25LQ40) that also require cold_reset held
+# asserted while flashing EC SPI over a debug header.
+_REEF_FAMILY_BOARDS = frozenset(
     {
         "alan",
         "astronaut",
@@ -56,8 +56,29 @@ BOARDS_HOLD_COLD_RESET_DBG_HDR = frozenset(
     }
 )
 
+# 3.3 V fizz-family boards (GD25Q40(B)/W25X40) whose running EC collides with
+# servo_micro SPI probing unless cold_reset stays asserted (b/476184763).
+_FIZZ_FAMILY_BOARDS = frozenset(
+    {
+        "endeavour",
+        "excelsior",
+        "fizz",
+        "jax",
+        "kalista",
+        "karma",
+        "kench",
+        "sion",
+        "teemo",
+        "wukong",
+    }
+)
+
+# Boards whose EC must stay in cold_reset while flashing over a debug header
+# (e.g. servo_micro); a running or crash-looping EC disturbs the SPI bus.
+BOARDS_HOLD_COLD_RESET_DBG_HDR = _REEF_FAMILY_BOARDS | _FIZZ_FAMILY_BOARDS
+
 # Boards whose EC SPI flash operates at 1.8 V (e.g. W25Q40EW/GD25LQ40).
-BOARDS_SPI_1800MV = BOARDS_HOLD_COLD_RESET_DBG_HDR | frozenset({"gru", "kevin"})
+BOARDS_SPI_1800MV = _REEF_FAMILY_BOARDS | frozenset({"gru", "kevin"})
 
 _VALID_SPI_VREF = frozenset({"pp1800", "pp3300"})
 _DEFAULT_FLASHROM_TIMEOUT_S = 600
@@ -132,8 +153,8 @@ class FlashromFlasher(BaseEcFlasher):
 
         Checks BOARDS_HOLD_COLD_RESET_DBG_HDR before servod's
         ec_spi_hold_cold_reset because ec_common.xml defaults that control to
-        "no", keeping listed reef-family boards protected even when servod runs
-        an un-overridden base config.
+        "no", keeping listed boards protected even when servod runs an
+        un-overridden base config.
         """
         if board in BOARDS_HOLD_COLD_RESET_DBG_HDR:
             return True

@@ -160,7 +160,14 @@ BOARDS_HOLD_COLD_RESET_DBG_HDR=(
 	bruce
 	coral
 	electro
+	endeavour
 	epaulette
+	excelsior
+	fizz
+	jax
+	kalista
+	karma
+	kench
 	lava
 	nasher
 	nasher360
@@ -172,8 +179,11 @@ BOARDS_HOLD_COLD_RESET_DBG_HDR=(
 	robo360
 	sand
 	santa
+	sion
 	snappy
+	teemo
 	whitetip
+	wukong
 )
 
 BOARDS_RAIDEN=(
@@ -1526,9 +1536,10 @@ function flash_flashrom() {
 			fi
 		fi
 
-		# Check static reef-family list before servod's ec_spi_hold_cold_reset
-		# because ec_common.xml defaults that control to "no"; this keeps
-		# listed boards protected even when servod uses an un-overridden base.
+		# Check static hold-cold-reset list before servod's
+		# ec_spi_hold_cold_reset because ec_common.xml defaults that
+		# control to "no"; this keeps listed boards protected even
+		# when servod uses an un-overridden base.
 		local HOLD_COLD_RESET=0
 		if in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
 		   "${BOARD_LOWER}"; then
