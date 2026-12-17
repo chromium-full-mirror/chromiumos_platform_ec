@@ -235,6 +235,26 @@ ZTEST(boot_keys, test_jumped_late)
 	zassert_equal(keyboard_scan_get_boot_keys(), 0);
 }
 
+ZTEST(boot_keys, test_unrelated_input_events)
+{
+	const struct device *dev = DEVICE_DT_GET(CROS_EC_KEYBOARD_NODE);
+
+	system_jumped_late_fake.return_val = 0;
+	system_get_reset_flags_fake.return_val = EC_RESET_FLAG_RESET_PIN;
+
+	power_button_is_pressed_fake.return_val = 1;
+	test_power_button_change();
+
+	input_report_abs(dev, INPUT_ABS_Z, 0);
+	input_report_key(dev, INPUT_KEY_A, 1);
+	input_report(dev, INPUT_EV_SYN, 0xff, 0, K_FOREVER);
+	input_report_rel(dev, INPUT_REL_X, 0);
+
+	test_reinit();
+
+	zassert_equal(keyboard_scan_get_boot_keys(), BIT(BOOT_KEY_POWER));
+}
+
 static void reset(void *fixture)
 {
 	ARG_UNUSED(fixture);

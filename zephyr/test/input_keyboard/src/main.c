@@ -90,6 +90,17 @@ ZTEST(keyboard_input, test_keyboard_input_events)
 	zassert_equal(keyboard_state_changed_fake.arg2_history[1], 0);
 }
 
+ZTEST(keyboard_input, test_keyboard_input_unrelated_events)
+{
+	input_report_abs(fake_dev, INPUT_ABS_Z, 0);
+	input_report_key(fake_dev, INPUT_KEY_A, 1);
+	input_report(fake_dev, INPUT_EV_SYN, 0xff, 0, K_FOREVER);
+	input_report_rel(fake_dev, INPUT_REL_X, 0);
+
+	zassert_equal(keyboard_state_changed_fake.call_count, 0);
+	zassert_equal(mkbp_keyboard_add_fake.call_count, 0);
+}
+
 ZTEST(keyboard_input, test_keyboard_input_enable_disable)
 {
 	enum pm_device_state state;

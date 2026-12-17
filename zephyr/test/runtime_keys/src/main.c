@@ -130,6 +130,21 @@ ZTEST(runtime_keys, test_stray_keys_no_action)
 	report_fake(H_ROW, H_COL, false);
 }
 
+ZTEST(runtime_keys, test_unrelated_input_events)
+{
+	const struct device *dev = DEVICE_DT_GET(CROS_EC_KEYBOARD_NODE);
+
+	report_fake(VOL_UP_ROW, VOL_UP_COL, true);
+	report_fake(LEFT_ALT_ROW, LEFT_ALT_COL, true);
+
+	input_report_abs(dev, INPUT_ABS_Z, 0);
+	input_report_key(dev, INPUT_KEY_A, 1);
+	input_report(dev, INPUT_EV_SYN, 0xff, 0, K_FOREVER);
+	input_report_rel(dev, INPUT_REL_X, 0);
+
+	assert_call_count(0, 0, 0);
+}
+
 int test_reinit(void);
 
 static void reset(void *fixture)
