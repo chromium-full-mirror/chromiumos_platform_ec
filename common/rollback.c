@@ -448,6 +448,9 @@ static int command_rollback_update(int argc, const char **argv)
 	int32_t min_version;
 	char *e;
 
+	if (system_is_locked())
+		return EC_ERROR_ACCESS_DENIED;
+
 	if (argc < 2)
 		return EC_ERROR_PARAM_COUNT;
 
@@ -458,8 +461,9 @@ static int command_rollback_update(int argc, const char **argv)
 
 	return rollback_update_version(min_version);
 }
-DECLARE_CONSOLE_COMMAND(rollbackupdate, command_rollback_update, "min_version",
-			"Update rollback info");
+DECLARE_CONSOLE_COMMAND_FLAGS(rollbackupdate, command_rollback_update,
+			      "min_version", "Update rollback info",
+			      CMD_FLAG_RESTRICTED);
 
 #ifdef CONFIG_ROLLBACK_SECRET_SIZE
 static int command_rollback_add_entropy(int argc, const char **argv)
@@ -467,6 +471,9 @@ static int command_rollback_add_entropy(int argc, const char **argv)
 	uint8_t rand[CONFIG_ROLLBACK_SECRET_SIZE];
 	const uint8_t *data;
 	int len;
+
+	if (system_is_locked())
+		return EC_ERROR_ACCESS_DENIED;
 
 	if (argc < 2) {
 		if (!IS_ENABLED(CONFIG_RNG))
@@ -485,8 +492,9 @@ static int command_rollback_add_entropy(int argc, const char **argv)
 
 	return rollback_add_entropy(data, len);
 }
-DECLARE_CONSOLE_COMMAND(rollbackaddent, command_rollback_add_entropy, "[data]",
-			"Add entropy to rollback block");
+DECLARE_CONSOLE_COMMAND_FLAGS(rollbackaddent, command_rollback_add_entropy,
+			      "[data]", "Add entropy to rollback block",
+			      CMD_FLAG_RESTRICTED);
 
 #ifdef CONFIG_RNG
 static int add_entropy_action;
