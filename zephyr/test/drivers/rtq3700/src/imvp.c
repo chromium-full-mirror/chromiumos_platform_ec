@@ -88,6 +88,15 @@ ZTEST(rtq3700_imvp, test_set_page_out_of_range)
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp set_page 0x58"));
 }
 
+ZTEST(rtq3700_imvp, test_set_page_invalid_arg)
+{
+	/* A non-numeric page argument must be rejected before any I2C access.
+	 */
+	power_set_state(POWER_G3);
+
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp set_page abc"));
+}
+
 ZTEST(rtq3700_imvp, test_page_isolation)
 {
 	uint8_t val;
@@ -454,7 +463,7 @@ ZTEST(rtq3700_imvp, test_update_wrong_identity)
 	rtq3700_emul_set_mfr_model(emul, 0x0000);
 	rtq3700_emul_set_program_checksum(emul, RTQ3700_TEST_EXPECTED_CRC);
 
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -468,7 +477,7 @@ ZTEST(rtq3700_imvp, test_update_load_not_done)
 	rtq3700_emul_set_nvm_stat(emul, 0x00);
 	rtq3700_emul_set_program_checksum(emul, RTQ3700_TEST_EXPECTED_CRC);
 
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -502,12 +511,16 @@ ZTEST(rtq3700_imvp, test_update_requires_off)
 	zassert_false(rtq3700_emul_is_unlocked(emul));
 }
 
-/* Run the update shell command with the given image checksum. */
-static void run_update(void)
+/*
+ * Run the update shell command with the given image checksum and return its
+ * result, so a failed update is reported to the caller instead of being
+ * silently swallowed.
+ */
+static int run_update(void)
 {
 	power_set_state(POWER_G3);
 	rtq3700_emul_set_program_checksum(emul, RTQ3700_TEST_EXPECTED_CRC);
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
+	return shell_execute_cmd(get_ec_shell(), "imvp update");
 }
 
 ZTEST(rtq3700_imvp, test_set_page_write_fail)
@@ -525,7 +538,7 @@ ZTEST(rtq3700_imvp, test_update_set_page_fail)
 	/* The first PAGE write (NVM status poll) succeeds, the next fails. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 1,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	/* Nothing was programmed. */
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
@@ -535,7 +548,7 @@ ZTEST(rtq3700_imvp, test_update_set_page_fail)
 ZTEST(rtq3700_imvp, test_update_mfr_id_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_ID_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -544,7 +557,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_id_read_fail)
 ZTEST(rtq3700_imvp, test_update_mfr_model_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_MODEL_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -554,7 +567,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_short_string)
 {
 	/* A malformed block read (count < 2) must be rejected with -EPROTO. */
 	rtq3700_emul_set_mfr_str_len(emul, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -563,7 +576,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_short_string)
 ZTEST(rtq3700_imvp, test_update_checksum_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_NVM_CHECKSUM_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -574,7 +587,7 @@ ZTEST(rtq3700_imvp, test_update_unlock_fail)
 	/* All unlock password writes are NACKed, so the image is not sent. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_NVM_PASSWORD_REG, 0,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -584,7 +597,7 @@ ZTEST(rtq3700_imvp, test_update_apply_fail)
 {
 	/* The first image register write fails, aborting the replay. */
 	rtq3700_emul_set_write_nack(emul, 0x21, 0, RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -595,7 +608,7 @@ ZTEST(rtq3700_imvp, test_update_store_fail)
 	/* The whole image is written but STORE_USER_ALL is NACKed. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_CMD_STORE_USER_ALL, 0,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 16);
 	/* Without a successful store the checksum must be unchanged. */
@@ -607,7 +620,7 @@ ZTEST(rtq3700_imvp, test_update_pgm_timeout)
 {
 	/* PGM_DONE (bit 6) never reports done after the store. */
 	rtq3700_emul_set_nvm_stat(emul, RTQ3700_NVM_STATUS_LOAD_DONE);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -619,7 +632,7 @@ ZTEST(rtq3700_imvp, test_update_restore_fail)
 	/* Program succeeds but RESTORE_USER_ALL is NACKed. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_CMD_RESTORE_USER_ALL, 0,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -631,7 +644,7 @@ ZTEST(rtq3700_imvp, test_update_status_not_ok)
 	/* Status never reaches 0xE0 (bit 5 stuck low). */
 	rtq3700_emul_set_nvm_stat(emul, RTQ3700_NVM_STATUS_LOAD_DONE |
 						RTQ3700_NVM_STATUS_PGM_DONE);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -643,7 +656,7 @@ ZTEST(rtq3700_imvp, test_update_autocal_set_page_fail)
 	/* The 9th PAGE command selects the NVM page for auto calibration. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 8,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -654,7 +667,7 @@ ZTEST(rtq3700_imvp, test_update_autocal_fail)
 {
 	rtq3700_emul_set_write_nack(emul, RTQ3700_REDO_AUTOK_REG, 0,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -666,7 +679,7 @@ ZTEST(rtq3700_imvp, test_update_verify_set_page_fail)
 	/* The 10th PAGE command selects the global page for verification. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 9,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -678,7 +691,7 @@ ZTEST(rtq3700_imvp, test_update_readback_fail)
 	/* The first checksum read passes, the read-back after programming
 	 * fails. */
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_NVM_CHECKSUM_REG, 1, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -690,7 +703,7 @@ ZTEST(rtq3700_imvp, test_update_checksum_mismatch)
 	/* Program a different checksum than the image expects. */
 	power_set_state(POWER_G3);
 	rtq3700_emul_set_program_checksum(emul, 0x0123);
-	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp update"));
 
 	/* Step 14 retries from step 7 three times before giving up. */
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 17 * 3);
@@ -703,7 +716,7 @@ ZTEST(rtq3700_imvp, test_update_lock_fail)
 	/* The unlock succeeds, but re-locking the bank is NACKed. */
 	rtq3700_emul_set_write_nack(emul, RTQ3700_NVM_PASSWORD_REG, 1,
 				    RTQ3700_TEST_WRITE_RETRIES);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_checksum(emul),
 		      RTQ3700_TEST_EXPECTED_CRC);
@@ -721,6 +734,7 @@ ZTEST(rtq3700_imvp, test_shell_requires_off)
 	zassert_not_ok(
 		shell_execute_cmd(get_ec_shell(), "imvp set_regs 0x01 0x11"));
 	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp dump_regs"));
 }
 
 ZTEST(rtq3700_imvp, test_set_regs_error)
@@ -747,6 +761,80 @@ ZTEST(rtq3700_imvp, test_info_set_page_fail)
 	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
 }
 
+ZTEST(rtq3700_imvp, test_info_mfr_id_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_ID_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_mfr_model_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_MODEL_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_mfr_revision_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_REVISION_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_mfr_config_id_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_CONFIG_ID_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_mfr_project_code_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_PROJECT_CODE_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_fw_version_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_FW_VERSION_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_checksum_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_NVM_CHECKSUM_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_set_page_nvm_fail)
+{
+	power_set_state(POWER_G3);
+
+	/* The first PAGE write (GLOBAL) must pass, the NVM0 one must fail. */
+	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 1,
+				    RTQ3700_TEST_WRITE_RETRIES);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
+ZTEST(rtq3700_imvp, test_info_status_read_fail)
+{
+	power_set_state(POWER_G3);
+
+	rtq3700_emul_set_read_nack(emul, RTQ3700_NVM_STATUS_REG, 0, 1);
+	zassert_not_ok(shell_execute_cmd(get_ec_shell(), "imvp info"));
+}
+
 ZTEST(rtq3700_imvp, test_load_store_shell)
 {
 	power_set_state(POWER_G3);
@@ -755,10 +843,32 @@ ZTEST(rtq3700_imvp, test_load_store_shell)
 	zassert_ok(shell_execute_cmd(get_ec_shell(), "imvp store_cfg"));
 }
 
+ZTEST(rtq3700_imvp, test_config_helpers_set_page_fail)
+{
+	power_set_state(POWER_G3);
+
+	/* Each helper selects a page first; fail that PAGE write in turn. */
+	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 0,
+				    RTQ3700_TEST_WRITE_RETRIES);
+	zassert_equal(rtq3700_unlock_nvm(dev), -EIO);
+
+	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 0,
+				    RTQ3700_TEST_WRITE_RETRIES);
+	zassert_equal(rtq3700_lock_nvm(dev), -EIO);
+
+	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 0,
+				    RTQ3700_TEST_WRITE_RETRIES);
+	zassert_equal(rtq3700_store_config(dev), -EIO);
+
+	rtq3700_emul_set_write_nack(emul, RTQ3700_PAGE_REG, 0,
+				    RTQ3700_TEST_WRITE_RETRIES);
+	zassert_equal(rtq3700_load_config(dev), -EIO);
+}
+
 ZTEST(rtq3700_imvp, test_update_mfr_revision_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_REVISION_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -767,7 +877,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_revision_read_fail)
 ZTEST(rtq3700_imvp, test_update_mfr_config_id_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_CONFIG_ID_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -776,7 +886,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_config_id_read_fail)
 ZTEST(rtq3700_imvp, test_update_mfr_project_code_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_PROJECT_CODE_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -785,7 +895,7 @@ ZTEST(rtq3700_imvp, test_update_mfr_project_code_read_fail)
 ZTEST(rtq3700_imvp, test_update_fw_version_read_fail)
 {
 	rtq3700_emul_set_read_nack(emul, RTQ3700_MFR_FW_VERSION_REG, 0, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -795,7 +905,7 @@ ZTEST(rtq3700_imvp, test_update_block_len_mismatch)
 {
 	/* A malformed block reply must be rejected with -EPROTO. */
 	rtq3700_emul_set_mfr_block_len(emul, 1);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -804,7 +914,7 @@ ZTEST(rtq3700_imvp, test_update_block_len_mismatch)
 ZTEST(rtq3700_imvp, test_update_revision_mismatch)
 {
 	rtq3700_emul_set_mfr_revision(emul, 0x1111);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -813,7 +923,7 @@ ZTEST(rtq3700_imvp, test_update_revision_mismatch)
 ZTEST(rtq3700_imvp, test_update_config_id_mismatch)
 {
 	rtq3700_emul_set_mfr_config_id(emul, 0x5A);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -822,7 +932,7 @@ ZTEST(rtq3700_imvp, test_update_config_id_mismatch)
 ZTEST(rtq3700_imvp, test_update_project_code_mismatch)
 {
 	rtq3700_emul_set_mfr_project_code(emul, 0x1234);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_false(rtq3700_emul_is_unlocked(emul));
@@ -836,7 +946,7 @@ ZTEST(rtq3700_imvp, test_update_fw_version_only_still_programs)
 	 * version register still looks valid would never be repaired.
 	 */
 	rtq3700_emul_set_fw_version(emul, 0x0001);
-	run_update();
+	zassert_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 17);
 	zassert_equal(rtq3700_emul_get_checksum(emul),
@@ -848,7 +958,7 @@ ZTEST(rtq3700_imvp, test_update_downgrade_skip)
 {
 	/* The programmed version is newer than the image: do not downgrade. */
 	rtq3700_emul_set_fw_version(emul, 0x0002);
-	run_update();
+	zassert_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 0);
 	zassert_equal(rtq3700_emul_get_checksum(emul), 0);
@@ -862,7 +972,7 @@ ZTEST(rtq3700_imvp, test_update_erased_fw_still_programs)
 	 * a blank chip still has to be programmed.
 	 */
 	rtq3700_emul_set_fw_version(emul, 0xFFFF);
-	run_update();
+	zassert_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 17);
 	zassert_equal(rtq3700_emul_get_checksum(emul),
@@ -874,7 +984,7 @@ ZTEST(rtq3700_imvp, test_update_post_fw_version_mismatch)
 {
 	/* STORE_USER_ALL commits a FW version that does not match the DT. */
 	rtq3700_emul_set_program_fw_version(emul, 0x0002);
-	run_update();
+	zassert_not_ok(run_update());
 
 	/* The image was programmed but the step 14 check failed every retry. */
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 17 * 3);
@@ -885,7 +995,7 @@ ZTEST(rtq3700_imvp, test_update_post_project_code_mismatch)
 {
 	/* STORE_USER_ALL commits a project code that does not match the DT. */
 	rtq3700_emul_set_program_project_code(emul, 0x1234);
-	run_update();
+	zassert_not_ok(run_update());
 
 	zassert_equal(rtq3700_emul_get_nvm_write_bytes(emul), 17 * 3);
 	zassert_false(rtq3700_emul_is_unlocked(emul));

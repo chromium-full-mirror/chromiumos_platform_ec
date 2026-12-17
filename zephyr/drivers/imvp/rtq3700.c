@@ -75,12 +75,13 @@ static const uint32_t expected_crc = DT_PROP(DT_DRV_INST(0), update_crc);
  * binding so that the step 4 identity checks and the step 5/5-1 version checks
  * always run.
  */
-#define RTQ3700_HAS_MFR_REVISION DT_NODE_HAS_PROP(DT_DRV_INST(0), mfr_revision)
-#define RTQ3700_HAS_MFR_CONFIG_ID \
-	DT_NODE_HAS_PROP(DT_DRV_INST(0), mfr_config_id)
-#define RTQ3700_HAS_MFR_PROJECT_CODE \
-	DT_NODE_HAS_PROP(DT_DRV_INST(0), mfr_project_code)
-#define RTQ3700_HAS_FW_VERSION DT_NODE_HAS_PROP(DT_DRV_INST(0), fw_version)
+static const uint16_t expected_mfr_revision =
+	DT_PROP(DT_DRV_INST(0), mfr_revision);
+static const uint16_t expected_mfr_config_id =
+	DT_PROP(DT_DRV_INST(0), mfr_config_id);
+static const uint16_t expected_mfr_project_code =
+	DT_PROP(DT_DRV_INST(0), mfr_project_code);
+static const uint16_t expected_fw_version = DT_PROP(DT_DRV_INST(0), fw_version);
 
 /*
  * MFR_FW_VERSION does not hold a real version on an erased/blank NVM. Treat
@@ -90,14 +91,6 @@ static const uint32_t expected_crc = DT_PROP(DT_DRV_INST(0), update_crc);
 #define RTQ3700_FW_VERSION_BLANK 0x0000
 #define RTQ3700_FW_VERSION_ERASED 0xFFFF
 
-static const uint16_t expected_mfr_revision =
-	DT_PROP_OR(DT_DRV_INST(0), mfr_revision, 0);
-static const uint16_t expected_mfr_config_id =
-	DT_PROP_OR(DT_DRV_INST(0), mfr_config_id, 0);
-static const uint16_t expected_mfr_project_code =
-	DT_PROP_OR(DT_DRV_INST(0), mfr_project_code, 0);
-static const uint16_t expected_fw_version =
-	DT_PROP_OR(DT_DRV_INST(0), fw_version, 0);
 #endif /* CONFIG_IMVP_FACTORY_UPDATE || CONFIG_IMVP_RTQ3700_CONSOLE */
 
 struct rtq3700_data {
@@ -370,8 +363,13 @@ static int rtq3700_apply_update_data(const struct device *dev)
 			return rv;
 		}
 
-		/* The PAGE command needs a short settling delay before use. */
-		if (cmd == RTQ3700_PAGE_REG) {
+		/*
+		 * The PAGE command needs a short settling delay before use.
+		 * Only a one-byte payload is a PAGE write, matching the parser
+		 * in cmd_rtq3700_dump_regs(), so a zero-length entry never
+		 * reads buf[1] past the bytes that were actually copied in.
+		 */
+		if (cmd == RTQ3700_PAGE_REG && count == 1) {
 			cur_page = buf[1];
 			k_msleep(1);
 		}
@@ -571,20 +569,17 @@ static int rtq3700_update(const struct device *dev)
 		mfr_id, mfr_model, mfr_revision, mfr_config_id,
 		mfr_project_code, fw_version);
 
-	if (RTQ3700_HAS_MFR_REVISION &&
-	    (rv = rtq3700_check_expected("MFR_REVISION", mfr_revision,
+	if ((rv = rtq3700_check_expected("MFR_REVISION", mfr_revision,
 					 expected_mfr_revision))) {
 		goto lock_nvm;
 	}
 
-	if (RTQ3700_HAS_MFR_CONFIG_ID &&
-	    (rv = rtq3700_check_expected("MFR_CONFIG_ID", mfr_config_id,
+	if ((rv = rtq3700_check_expected("MFR_CONFIG_ID", mfr_config_id,
 					 expected_mfr_config_id))) {
 		goto lock_nvm;
 	}
 
-	if (RTQ3700_HAS_MFR_PROJECT_CODE &&
-	    (rv = rtq3700_check_expected("MFR_PROJECT_CODE", mfr_project_code,
+	if ((rv = rtq3700_check_expected("MFR_PROJECT_CODE", mfr_project_code,
 					 expected_mfr_project_code))) {
 		goto lock_nvm;
 	}
@@ -601,7 +596,7 @@ static int rtq3700_update(const struct device *dev)
 	}
 	prev_checksum = checksum;
 
-	if ((!RTQ3700_HAS_FW_VERSION || fw_version == expected_fw_version) &&
+	if (fw_version == expected_fw_version &&
 	    (checksum & RTQ3700_NVM_CHECKSUM_MASK) ==
 		    (expected_crc & RTQ3700_NVM_CHECKSUM_MASK)) {
 		LOG_INF("No IMVP update needed (FW 0x%04x, checksum 0x%04x)",
@@ -617,7 +612,7 @@ static int rtq3700_update(const struct device *dev)
 	 * guard, otherwise a blank part would be treated as newer and never
 	 * get programmed.
 	 */
-	if (RTQ3700_HAS_FW_VERSION && expected_fw_version < fw_version &&
+	if (expected_fw_version < fw_version &&
 	    fw_version != RTQ3700_FW_VERSION_BLANK &&
 	    fw_version != RTQ3700_FW_VERSION_ERASED) {
 		LOG_INF("Skip downgrade: new FW 0x%04x < current 0x%04x",
@@ -736,12 +731,10 @@ static int rtq3700_update(const struct device *dev)
 				(unsigned int)checksum,
 				(unsigned int)expected_crc);
 			rv = -EINVAL;
-		} else if (RTQ3700_HAS_FW_VERSION &&
-			   rtq3700_check_expected("FW version", fw_version,
+		} else if (rtq3700_check_expected("FW version", fw_version,
 						  expected_fw_version)) {
 			rv = -EINVAL;
-		} else if (RTQ3700_HAS_MFR_PROJECT_CODE &&
-			   rtq3700_check_expected("MFR_PROJECT_CODE",
+		} else if (rtq3700_check_expected("MFR_PROJECT_CODE",
 						  mfr_project_code,
 						  expected_mfr_project_code)) {
 			rv = -EINVAL;
@@ -821,26 +814,29 @@ lock_nvm:
 	return rv;
 }
 
-static void rtq3700_initiate_update(const struct device *dev)
+static int rtq3700_initiate_update(const struct device *dev)
 {
+	const struct rtq3700_config *config = dev->config;
 	int rv;
 
-	rtq3700_lock(rtq3700_dev);
+	rtq3700_lock(dev);
 
-	gpio_pin_configure_dt(&rtq3700_config->enable_gpio, GPIO_OUTPUT_ACTIVE);
+	gpio_pin_configure_dt(&config->enable_gpio, GPIO_OUTPUT_ACTIVE);
 
 	/* Reasonable delay for the supply to stabilize. */
 	k_msleep(30);
 
-	rv = rtq3700_update(rtq3700_dev);
+	rv = rtq3700_update(dev);
 
-	rtq3700_unlock(rtq3700_dev);
+	rtq3700_unlock(dev);
 
 	if (!rv) {
 		LOG_INF("IMVP update success");
 	} else {
 		LOG_ERR("IMVP update failed");
 	}
+
+	return rv;
 }
 #endif /* CONFIG_IMVP_FACTORY_UPDATE || CONFIG_IMVP_RTQ3700_CONSOLE */
 
@@ -850,7 +846,8 @@ static void imvp_init_cb(const struct device *dev,
 			 const enum ap_pwrseq_state exit)
 {
 	if (entry == AP_POWER_STATE_S5) {
-		rtq3700_initiate_update(rtq3700_dev);
+		/* Update failures are logged inside; nothing to do here. */
+		(void)rtq3700_initiate_update(rtq3700_dev);
 	}
 }
 AP_PWRSEQ_STATE_EXIT_CALLBACK_DEFINE(imvp_init_cb, AP_POWER_STATE_G3);
@@ -998,12 +995,22 @@ static int cmd_rtq3700_dump_regs(const struct shell *sh, size_t argc,
 	uint8_t active_page;
 	int shown = 0;
 
-	/* Only the cached page is shared state here; it is not written back. */
+	if (!chipset_in_state(CHIPSET_STATE_ANY_OFF)) {
+		shell_error(sh, "Can not dump registers while higher than S5");
+		return -EINVAL;
+	}
+
+	/*
+	 * Hold the lock across the whole dump: the reads below assume the
+	 * hardware PAGE register still holds the cached page, so a concurrent
+	 * imvp command or the G3-exit update must not interleave.  The cached
+	 * page itself is only read here, never written back.
+	 */
 	rtq3700_lock(rtq3700_dev);
 	active_page = data->cur_page;
-	rtq3700_unlock(rtq3700_dev);
 
 	if (active_page == RTQ3700_PAGE_INVALID) {
+		rtq3700_unlock(rtq3700_dev);
 		shell_print(sh, "No active page set");
 		return 0;
 	}
@@ -1040,6 +1047,8 @@ static int cmd_rtq3700_dump_regs(const struct shell *sh, size_t argc,
 	if (!shown) {
 		shell_print(sh, "No NVM entries for this page");
 	}
+
+	rtq3700_unlock(rtq3700_dev);
 
 	return 0;
 }
@@ -1229,6 +1238,7 @@ static int cmd_rtq3700_store(const struct shell *sh, size_t argc, char **argv)
 static int cmd_rtq3700_update(const struct shell *sh, size_t argc, char **argv)
 {
 	struct rtq3700_data *data = rtq3700_dev->data;
+	int rv;
 
 	if (!chipset_in_state(CHIPSET_STATE_ANY_OFF)) {
 		chipset_force_shutdown(CHIPSET_SHUTDOWN_G3);
@@ -1244,18 +1254,17 @@ static int cmd_rtq3700_update(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 
-	rtq3700_initiate_update(rtq3700_dev);
+	rv = rtq3700_initiate_update(rtq3700_dev);
 
-	gpio_pin_set_dt(&rtq3700_config->enable_gpio, 0);
-
-	/* Cutting the rail resets PAGE, so the cached page no longer holds. */
 	rtq3700_lock(rtq3700_dev);
+	gpio_pin_set_dt(&rtq3700_config->enable_gpio, 0);
+	/* Cutting the rail resets PAGE, so the cached page no longer holds. */
 	data->cur_page = RTQ3700_PAGE_INVALID;
 	rtq3700_unlock(rtq3700_dev);
 
 	LOG_INF("Press power button / enter 'powerbtn' to boot the system");
 
-	return EC_SUCCESS;
+	return rv;
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
