@@ -31,4 +31,13 @@ config BOARD_EIRTAE
 	  Build Google Eirtae board. Eirtae is a variant board of
 	  Roach devices.
 
+configdefault PLATFORM_EC_USB_PAIRING
+	default y
+
+configdefault PLATFORM_EC_RSA_KEY_SIZE
+	default 3072
+
+configdefault PLATFORM_EC_RSA_EXPONENT_3
+	default y
+
 source "Kconfig.zephyr"
