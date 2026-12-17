@@ -1695,33 +1695,58 @@ error_recovery:
 	set_state(data, ST_ERROR_RECOVERY);
 }
 
-static void cmd_get_vdo(struct pdc_data_t *data)
+static bool is_identity_vdo(uint8_t vdo_type)
+{
+	switch (vdo_type) {
+	case VDO_ID_HEADER:
+	case VDO_CERT_STATE:
+	case VDO_PRODUCT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool has_identity_vdo(const struct pdc_data_t *data)
+{
+	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
+		if (is_identity_vdo(data->vdo_req_list[i])) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static int get_identity_vdos(const struct pdc_data_t *data, uint32_t *vdo)
 {
 	struct pdc_config_t const *cfg = data->dev->config;
 	union reg_received_identity_data_object received_identity_data_object;
-	uint32_t *vdo = (uint32_t *)data->user_buf;
 	int rv;
 
-	if (data->vdo_req.vdo_origin == VDO_ORIGIN_SOP) {
+	switch (data->vdo_req.vdo_origin) {
+	case VDO_ORIGIN_SOP:
 		rv = tps_rd_received_sop_identity_data_object(
 			&cfg->i2c, &received_identity_data_object);
 		if (rv) {
 			LOG_ERR("TI%d: Failed to read partner identity ACK (%d)",
 				cfg->connector_number, rv);
-			goto error_recovery;
+			return rv;
 		}
-	} else if (data->vdo_req.vdo_origin == VDO_ORIGIN_SOP_PRIME) {
+		break;
+	case VDO_ORIGIN_SOP_PRIME:
 		rv = tps_rd_received_sop_prime_identity_data_object(
 			&cfg->i2c, &received_identity_data_object);
 		if (rv) {
 			LOG_ERR("TI%d: Failed to read cable identity ACK (%d)",
 				cfg->connector_number, rv);
-			goto error_recovery;
+			return rv;
 		}
-	} else {
-		/* Unsupported */
-		LOG_ERR("TI%d: Unsupported VDO origin", cfg->connector_number);
-		goto error_recovery;
+		break;
+	default:
+		LOG_ERR("TI%d: Unsupported identity VDO origin (%d)",
+			cfg->connector_number, data->vdo_req.vdo_origin);
+		return -ENOTSUP;
 	}
 
 	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
@@ -1736,9 +1761,42 @@ static void cmd_get_vdo(struct pdc_data_t *data)
 			vdo[i] = received_identity_data_object.vdo[2];
 			break;
 		default:
-			/* Unsupported */
-			vdo[i] = 0;
+			break;
 		}
+	}
+
+	return 0;
+}
+
+static void cmd_get_vdo(struct pdc_data_t *data)
+{
+	struct pdc_config_t const *cfg = data->dev->config;
+	uint32_t *vdo = (uint32_t *)data->user_buf;
+	int rv = 0;
+
+	memset(vdo, 0, data->vdo_req.num_vdos * sizeof(*vdo));
+
+	/*
+	 * Reject unsupported VDO types before issuing I2C reads. Each family
+	 * helper ignores types outside its family, so without this check
+	 * unsupported types would silently return 0.
+	 */
+	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
+		if (!is_identity_vdo(data->vdo_req_list[i])) {
+			LOG_ERR("TI%d: Unsupported VDO type (%d)",
+				cfg->connector_number, data->vdo_req_list[i]);
+			rv = -ENOTSUP;
+			break;
+		}
+	}
+
+	if (!rv && has_identity_vdo(data)) {
+		rv = get_identity_vdos(data, vdo);
+	}
+
+	if (rv) {
+		set_state(data, ST_ERROR_RECOVERY);
+		return;
 	}
 
 	data->cci_event.command_completed = 1;
@@ -1747,10 +1805,6 @@ static void cmd_get_vdo(struct pdc_data_t *data)
 
 	/* Transition to idle state */
 	set_state(data, ST_IDLE);
-	return;
-
-error_recovery:
-	set_state(data, ST_ERROR_RECOVERY);
 }
 
 static void cmd_get_identity_discovery(struct pdc_data_t *data)
