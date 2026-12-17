@@ -209,7 +209,8 @@ static int btn_ign_in_get_remaining_time(int pressed)
 
 	int ignore_us = 0;
 
-	if (pressed &&
+	/* Do not start ignoring a press that was already reported. */
+	if (pressed && !debounced_power_pressed &&
 	    gpio_pin_get_dt(GPIO_DT_FROM_ALIAS(gpio_btn_ign_in)) == 1) {
 		if (ign_start_time.val == 0) {
 			ign_start_time = get_time();
@@ -279,8 +280,8 @@ test_export_static void power_button_change_deferred(void)
 
 #ifdef CONFIG_PLATFORM_EC_BTN_IGN_IN
 	int ignore_us = btn_ign_in_get_remaining_time(new_pressed);
+
 	if (ignore_us > 0) {
-		debounced_power_pressed = 0;
 		hook_call_deferred(&power_button_change_deferred_data,
 				   ignore_us);
 		CPRINTS("%s ignored", power_button.name);

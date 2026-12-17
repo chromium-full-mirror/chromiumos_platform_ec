@@ -3,12 +3,15 @@
  * found in the LICENSE file.
  */
 
+#include "hooks.h"
 #include "include/power_button.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/ztest.h>
 
+#define TEST_SHORT_PRESS_MS 200
+#define TEST_RELEASE_WAIT_MS (TEST_SHORT_PRESS_MS + 100)
 #define TEST_TIMER_MARGIN_MS 1000
 BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
 	     "Ignore delay must exceed test timer margin");
@@ -19,6 +22,20 @@ BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
 	(TEST_BEFORE_TIMEOUT_MS + TEST_AFTER_TIMEOUT_STEP_MS + \
 	 TEST_TIMER_MARGIN_MS)
 #define TEST_CLEANUP_WAIT_MS (TEST_LONG_PRESS_MS + TEST_TIMER_MARGIN_MS)
+
+static int press_count;
+static int release_count;
+
+static void power_button_change_hook(void)
+{
+	if (power_button_is_pressed()) {
+		press_count++;
+	} else {
+		release_count++;
+	}
+}
+DECLARE_HOOK(HOOK_POWER_BUTTON_CHANGE, power_button_change_hook,
+	     HOOK_PRIO_DEFAULT);
 
 static void assert_btn_ign(void)
 {
@@ -42,6 +59,8 @@ static void btn_ign_in_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	press_count = 0;
+	release_count = 0;
 	deassert_btn_ign();
 }
 
@@ -82,6 +101,75 @@ ZTEST(btn_ign_in, test_btn_ign_set)
 	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
 	zassert_equal(1, power_button_is_pressed(),
 		      "Power button should not be ignored after timeout");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_asserted_mid_press_keeps_press_active)
+{
+	/* Press starts with BTN_IGN deasserted and is reported immediately. */
+	deassert_btn_ign();
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should be pressed when BTN_IGN is low");
+	zassert_equal(1, press_count, "Expected one press event");
+	zassert_equal(0, release_count, "Expected no release event yet");
+
+	/*
+	 * Asserting BTN_IGN and re-evaluating while still held must not clear
+	 * the already-reported press or drop its release.
+	 */
+	assert_btn_ign();
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Already-reported press should remain pressed");
+	zassert_equal(1, press_count, "Expected no duplicate press event");
+	zassert_equal(0, release_count, "Expected no release event yet");
+
+	/* Releasing delivers the release event normally. */
+	k_sleep(K_MSEC(TEST_RELEASE_WAIT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be released");
+	zassert_equal(1, release_count, "Expected one release event");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_set_held_past_timeout_resets_on_release)
+{
+	assert_btn_ign();
+
+	/* Hold past the ignore window until reported. */
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored after 0s");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should be reported after timeout");
+	zassert_equal(1, press_count, "Expected one press event");
+
+	/* Re-evaluating while still held must not clear the press. */
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should remain pressed while held");
+	zassert_equal(1, press_count, "Expected no duplicate press event");
+	zassert_equal(0, release_count, "Expected no release event yet");
+
+	/* Release and verify the next press gets a fresh ignore window. */
+	k_sleep(K_MSEC(TEST_RELEASE_WAIT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be released");
+	zassert_equal(1, release_count, "Expected one release event");
+
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored after release");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should still be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported after timeout");
+	zassert_equal(2, press_count, "Expected second press event");
 }
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);
