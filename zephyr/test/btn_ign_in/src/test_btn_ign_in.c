@@ -3,11 +3,13 @@
  * found in the LICENSE file.
  */
 
+#include "chipset.h"
 #include "hooks.h"
 #include "include/power_button.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 #define TEST_SHORT_PRESS_MS 200
@@ -23,8 +25,14 @@ BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
 	 TEST_TIMER_MARGIN_MS)
 #define TEST_CLEANUP_WAIT_MS (TEST_LONG_PRESS_MS + TEST_TIMER_MARGIN_MS)
 
+static int current_chipset_state;
 static int press_count;
 static int release_count;
+
+int chipset_in_state(int state_mask)
+{
+	return (state_mask & current_chipset_state) != 0;
+}
 
 static void power_button_change_hook(void)
 {
@@ -59,6 +67,7 @@ static void btn_ign_in_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	current_chipset_state = CHIPSET_STATE_ON;
 	press_count = 0;
 	release_count = 0;
 	deassert_btn_ign();
@@ -170,6 +179,114 @@ ZTEST(btn_ign_in, test_btn_ign_set_held_past_timeout_resets_on_release)
 	zassert_equal(1, power_button_is_pressed(),
 		      "Next press should be reported after timeout");
 	zassert_equal(2, press_count, "Expected second press event");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_set_outside_s0)
+{
+	static const int non_s0_states[] = {
+		CHIPSET_STATE_STANDBY,
+		CHIPSET_STATE_SUSPEND,
+		CHIPSET_STATE_SOFT_OFF,
+		CHIPSET_STATE_HARD_OFF,
+	};
+
+	assert_btn_ign();
+
+	for (size_t i = 0; i < ARRAY_SIZE(non_s0_states); i++) {
+		current_chipset_state = non_s0_states[i];
+		power_button_simulate_press(TEST_SHORT_PRESS_MS);
+		zassert_equal(
+			1, power_button_is_pressed(),
+			"Power button should not be ignored in state 0x%x",
+			non_s0_states[i]);
+		k_sleep(K_MSEC(TEST_RELEASE_WAIT_MS));
+		zassert_equal(0, power_button_is_pressed(),
+			      "Power button should be released in state 0x%x",
+			      non_s0_states[i]);
+	}
+}
+
+ZTEST(btn_ign_in, test_btn_ign_set_non_s0_resets_timer)
+{
+	assert_btn_ign();
+
+	/* Start the ignore timer in S0. */
+	current_chipset_state = CHIPSET_STATE_ON;
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored in S0");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should still be ignored before timeout");
+
+	/* Outside S0, the press is reported immediately and resets timer. */
+	current_chipset_state = CHIPSET_STATE_SUSPEND;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should not be ignored in S3");
+	zassert_equal(1, press_count, "Expected one press event in S3");
+	k_sleep(K_MSEC(TEST_RELEASE_WAIT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be released in S3");
+	zassert_equal(1, release_count, "Expected one release event in S3");
+
+	/* Returning to S0 starts a fresh ignore window. */
+	current_chipset_state = CHIPSET_STATE_ON;
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored again in S0");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored for a full window");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should not be ignored after timeout");
+	zassert_equal(2, press_count,
+		      "Expected second press event after timeout");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_set_s3_press_held_into_s0)
+{
+	assert_btn_ign();
+
+	/* Press starts in S3 and is reported immediately. */
+	current_chipset_state = CHIPSET_STATE_SUSPEND;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should not be ignored in S3");
+	zassert_equal(1, press_count, "Expected one press event in S3");
+	zassert_equal(0, release_count, "Expected no release event yet");
+
+	/*
+	 * Transitioning to S0 and re-evaluating while still held (e.g. a
+	 * contact bounce) must keep the press active so release is not lost.
+	 */
+	current_chipset_state = CHIPSET_STATE_ON;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Already-reported press should stay pressed in S0");
+	zassert_equal(1, press_count, "Expected no duplicate press event");
+	zassert_equal(0, release_count, "Expected no release event yet");
+
+	/* Releasing in S0 delivers the release event normally. */
+	k_sleep(K_MSEC(TEST_RELEASE_WAIT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be released in S0");
+	zassert_equal(1, release_count, "Expected one release event in S0");
+
+	/* A subsequent press in S0 gets a fresh ignore window. */
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press in S0 should be ignored");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(
+		0, power_button_is_pressed(),
+		"Next press in S0 should still be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press in S0 should not be ignored after timeout");
+	zassert_equal(2, press_count,
+		      "Expected second press event after timeout");
 }
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);

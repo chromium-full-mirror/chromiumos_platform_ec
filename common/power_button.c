@@ -200,6 +200,9 @@ DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, pb_chipset_shutdown,
 /**
  * Handle button ignore logic for power button.
  *
+ * Only ignore presses while the AP is in S0 so a latched BTN_IGN signal cannot
+ * delay wake or power-on.
+ *
  * @param pressed   Current power button state (1 for pressed, 0 for released).
  * @return Remaining microseconds to ignore the press.
  */
@@ -209,8 +212,12 @@ static int btn_ign_in_get_remaining_time(int pressed)
 
 	int ignore_us = 0;
 
-	/* Do not start ignoring a press that was already reported. */
+	/*
+	 * Do not start ignoring a press that was already reported (e.g.
+	 * started in S3/S0ix and still held on wake into S0).
+	 */
 	if (pressed && !debounced_power_pressed &&
+	    chipset_in_state(CHIPSET_STATE_ON) &&
 	    gpio_pin_get_dt(GPIO_DT_FROM_ALIAS(gpio_btn_ign_in)) == 1) {
 		if (ign_start_time.val == 0) {
 			ign_start_time = get_time();
