@@ -22,16 +22,15 @@ index df86d0bbf9d..3adb8c6cae7 100644
  int ec_host_cmd_add_suppressed(uint16_t cmd_id);
  
 diff --git a/zephyr/subsys/mgmt/ec_host_cmd/Kconfig b/zephyr/subsys/mgmt/ec_host_cmd/Kconfig
-index d17f27c36dc..bfd3e2f3901 100644
+index d17f27c36dc..2109dae74ee 100644
 --- a/zephyr/subsys/mgmt/ec_host_cmd/Kconfig
 +++ b/zephyr/subsys/mgmt/ec_host_cmd/Kconfig
-@@ -114,6 +114,46 @@ config EC_HOST_CMD_IN_PROGRESS_STATUS
+@@ -114,6 +114,45 @@ config EC_HOST_CMD_IN_PROGRESS_STATUS
  	  EC_HOST_CMD_IN_PROGRESS status. The saved status can be get with the
  	  ec_host_cmd_send_in_progress_status function.
  
 +menuconfig EC_HOST_CMD_RATE_LIMITING
 +	bool "Rate limit continuous host command bursts"
-+	default y
 +	help
 +	  Limit continuous bursts of host commands by inserting a short recess
 +	  delay before sending a response once commands have been processed
@@ -633,7 +632,7 @@ index 6113e222d0a..39690ca7bc7 100644
  {
  	ec_host_cmd_backend_sim_install_send_cb(host_send, &sent);
 diff --git a/zephyr/tests/subsys/mgmt/ec_host_cmd/simulator/tests.yaml b/zephyr/tests/subsys/mgmt/ec_host_cmd/simulator/tests.yaml
-index 740714a4f41..e3413dcc36b 100644
+index 740714a4f41..d59c8f795a2 100644
 --- a/zephyr/tests/subsys/mgmt/ec_host_cmd/simulator/tests.yaml
 +++ b/zephyr/tests/subsys/mgmt/ec_host_cmd/simulator/tests.yaml
 @@ -1,7 +1,22 @@
@@ -655,9 +654,9 @@ index 740714a4f41..e3413dcc36b 100644
 +  mgmt.ec_host_cmd.simulator.no_suppressed:
 +    extra_configs:
 +      - CONFIG_EC_HOST_CMD_LOG_SUPPRESSED_NUMBER=0
-+  mgmt.ec_host_cmd.simulator.no_rate_limiting:
++  mgmt.ec_host_cmd.simulator.rate_limiting_defaults:
 +    extra_configs:
-+      - CONFIG_EC_HOST_CMD_RATE_LIMITING=n
++      - CONFIG_EC_HOST_CMD_RATE_LIMITING=y
 +  mgmt.ec_host_cmd.simulator.rate_limiting:
 +    extra_configs:
 +      - CONFIG_EC_HOST_CMD_RATE_LIMITING=y
