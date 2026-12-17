@@ -1443,6 +1443,38 @@ union reg_thunderbolt_configuration {
 };
 
 /**
+ * @brief 4.60 Display Port Status Register (Offset = 0x58)
+ */
+union reg_display_port_status {
+	struct {
+		/* Bits 0 - 7 */
+		uint8_t dp_sid_detected : 1;
+		uint8_t dp_mode_active : 1;
+		uint8_t reserved0 : 6;
+
+		/* Bits 8 - 295 */
+		uint32_t dp_status_tx;
+		uint32_t dp_status_rx;
+		uint32_t dp_configure_message;
+		uint32_t dp_mode_data;
+		uint32_t dp_status_to_plug;
+		uint32_t dp_status_ack_from_plug;
+		uint32_t dp_config_to_plug;
+		uint32_t dp_config_from_plug;
+		uint32_t dp_mode_data_sop_prime;
+
+		/* Bits 296 - 327 */
+		uint32_t dp_signalling_rate : 4;
+		uint32_t cable_uhbr13_5_support : 1;
+		uint32_t cable_active_component : 2;
+		uint32_t dp_ufp_vdo_version : 2;
+		uint32_t reserved1 : 23;
+	} __packed;
+	uint8_t raw_value[41];
+};
+BUILD_ASSERT(sizeof(union reg_display_port_status) == 41);
+
+/**
  * @brief 4.60 Intel VID Status Register (Offset 0x59)
  */
 union reg_intel_vid_status {

@@ -1487,3 +1487,140 @@ ZTEST_USER(tps6699x, test_fw_series)
 			      cases[i].expected);
 	}
 }
+
+ZTEST_USER(tps6699x, test_get_vdo_dp_cfg)
+{
+	union get_vdo_t vdo_req = { 0 };
+	uint8_t vdo_types[3] = {
+		VDO_PD_DP_CFG,
+		VDO_PD_DP_STATUS,
+		VDO_PD_DP_CAPS,
+	};
+	uint8_t id_vdo_types[3] = {
+		VDO_ID_HEADER,
+		VDO_CERT_STATE,
+		VDO_PRODUCT,
+	};
+	uint8_t bad_vdo_types[2] = { VDO_PD_DP_CFG, VDO_ID_HEADER };
+	uint8_t unsupported_emul_vdo = VDO_SVID_RESPONSE_1;
+	uint32_t vdos_in[3] = {
+		0x05 | (MODE_DP_PIN_C << 8),
+		0x81,
+		0x000c0045,
+	};
+	uint32_t id_vdos_in[3] = {
+		0x18d10001,
+		0x00001234,
+		0x56780002,
+	};
+	uint32_t vdos_out[3] = { 0 };
+	struct pdc_callback callback = {
+		.handler = test_cc_cb,
+	};
+
+	pdc_set_cc_callback(dev, &callback);
+
+	/* Null pointer arguments must return -EINVAL */
+	vdo_req.vdo_origin = VDO_ORIGIN_PORT;
+	vdo_req.num_vdos = 1;
+	zassert_equal(pdc_get_vdo(dev, vdo_req, NULL, vdos_out), -EINVAL);
+	zassert_equal(pdc_get_vdo(dev, vdo_req, vdo_types, NULL), -EINVAL);
+
+	/* Unsupported VDO types and origins must return -ENOSYS upfront */
+	const struct {
+		uint8_t origin;
+		uint8_t *types;
+		uint8_t count;
+	} err_cases[] = {
+		{ VDO_ORIGIN_PORT, &unsupported_emul_vdo, 1 },
+		{ VDO_ORIGIN_PORT, bad_vdo_types, 2 },
+		{ VDO_ORIGIN_SOP, bad_vdo_types, 2 },
+		{ VDO_ORIGIN_SOP_PRIME_PRIME, vdo_types, 1 },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(err_cases); i++) {
+		vdo_req.vdo_origin = err_cases[i].origin;
+		vdo_req.num_vdos = err_cases[i].count;
+		zassert_equal(pdc_get_vdo(dev, vdo_req, err_cases[i].types,
+					  vdos_out),
+			      -ENOSYS);
+	}
+
+	/* Emulator rejects unsupported VDO types with -ENOSYS */
+	zassert_equal(emul_pdc_set_vdo(emul, 1, &unsupported_emul_vdo, vdos_in),
+		      -ENOSYS);
+
+	/* SOP identity VDOs configured via emul_pdc_set_vdo */
+	vdo_req.vdo_origin = VDO_ORIGIN_SOP;
+	vdo_req.num_vdos = 3;
+	zassert_ok(emul_pdc_set_vdo(emul, 3, id_vdo_types, id_vdos_in));
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+	memset(vdos_out, 0, sizeof(vdos_out));
+	zassert_ok(pdc_get_vdo(dev, vdo_req, id_vdo_types, vdos_out));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+	zassert_equal(vdos_out[0], id_vdos_in[0]);
+	zassert_equal(vdos_out[1], id_vdos_in[1]);
+	zassert_equal(vdos_out[2], id_vdos_in[2]);
+
+	/* When DP mode is not active, DP VDOs must return 0 */
+	vdo_req.vdo_origin = VDO_ORIGIN_PORT;
+	vdo_req.num_vdos = 3;
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+	memset(vdos_out, 0xff, sizeof(vdos_out));
+	zassert_ok(pdc_get_vdo(dev, vdo_req, vdo_types, vdos_out));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+	zassert_equal(vdos_out[0], 0);
+	zassert_equal(vdos_out[1], 0);
+	zassert_equal(vdos_out[2], 0);
+
+	/* Valid VDO_ORIGIN_PORT DP VDOs read REG_DISPLAY_PORT_STATUS */
+	zassert_ok(emul_pdc_set_vdo(emul, 3, vdo_types, vdos_in));
+
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+	memset(vdos_out, 0, sizeof(vdos_out));
+	zassert_ok(pdc_get_vdo(dev, vdo_req, vdo_types, vdos_out));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+	zassert_equal(vdos_out[0], vdos_in[0]);
+	zassert_equal(vdos_out[1], vdos_in[1]);
+	zassert_equal(vdos_out[2], vdos_in[2]);
+
+	/* Update pin assignment to Pin D and verify updated VDO_PD_DP_CFG */
+	vdo_req.num_vdos = 1;
+	vdos_in[0] = 0x05 | (MODE_DP_PIN_D << 8);
+	zassert_ok(emul_pdc_set_vdo(emul, 1, vdo_types, vdos_in));
+
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+	vdos_out[0] = 0;
+	zassert_ok(pdc_get_vdo(dev, vdo_req, vdo_types, vdos_out));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_false(test_cc_cb_cci.error);
+	zassert_equal(vdos_out[0], vdos_in[0]);
+
+	/* I2C read failure on REG_DISPLAY_PORT_STATUS must report CCI error */
+	zassert_ok(emul_pdc_fail_reg_read(emul, REG_DISPLAY_PORT_STATUS));
+
+	test_cc_cb_called = false;
+	test_cc_cb_cci.raw_value = 0;
+	zassert_ok(pdc_get_vdo(dev, vdo_req, vdo_types, vdos_out));
+	zassert_ok(emul_pdc_idle_wait(emul));
+	zassert_true(test_cc_cb_called);
+	zassert_true(test_cc_cb_cci.command_completed);
+	zassert_true(test_cc_cb_cci.error);
+
+	pdc_set_cc_callback(dev, NULL);
+}

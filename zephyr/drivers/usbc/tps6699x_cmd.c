@@ -250,6 +250,14 @@ int tps_rw_thunderbolt_configuration(const struct i2c_dt_spec *i2c,
 			    sizeof(union reg_thunderbolt_configuration), flag);
 }
 
+int tps_rd_display_port_status(const struct i2c_dt_spec *i2c,
+			       union reg_display_port_status *buf)
+{
+	return tps_xfer_reg(i2c, REG_DISPLAY_PORT_STATUS, buf->raw_value,
+			    sizeof(union reg_display_port_status),
+			    I2C_MSG_READ);
+}
+
 int tps_rw_intel_vid_status(const struct i2c_dt_spec *i2c,
 			    union reg_intel_vid_status *buf, int flag)
 {

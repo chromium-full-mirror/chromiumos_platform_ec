@@ -1614,6 +1614,48 @@ static int emul_tps6699x_get_battery_status(const struct emul *target,
 	return 0;
 }
 
+static int emul_tps6699x_set_vdo(const struct emul *target, uint8_t num_vdos,
+				 const uint8_t *vdo_types, const uint32_t *vdos)
+{
+	struct tps6699x_emul_pdc_data *data =
+		tps6699x_emul_get_pdc_data(target);
+	union reg_display_port_status *dp_status =
+		(union reg_display_port_status *)
+			data->reg_val[REG_DISPLAY_PORT_STATUS];
+	union reg_received_identity_data_object *sop_id =
+		(union reg_received_identity_data_object *)
+			data->reg_val[REG_RECEIVED_SOP_IDENTITY_DATA_OBJECT];
+
+	for (int i = 0; i < num_vdos; i++) {
+		switch (vdo_types[i]) {
+		case VDO_ID_HEADER:
+			sop_id->vdo[0] = vdos[i];
+			break;
+		case VDO_CERT_STATE:
+			sop_id->vdo[1] = vdos[i];
+			break;
+		case VDO_PRODUCT:
+			sop_id->vdo[2] = vdos[i];
+			break;
+		case VDO_PD_DP_CAPS:
+			dp_status->dp_mode_data = vdos[i];
+			break;
+		case VDO_PD_DP_STATUS:
+			dp_status->dp_status_rx = vdos[i];
+			break;
+		case VDO_PD_DP_CFG:
+			dp_status->dp_sid_detected = (vdos[i] != 0);
+			dp_status->dp_mode_active = (vdos[i] != 0);
+			dp_status->dp_configure_message = vdos[i];
+			break;
+		default:
+			return -ENOSYS;
+		}
+	}
+
+	return 0;
+}
+
 static DEVICE_API(emul_pdc, emul_tps6699x_api) = {
 	.reset = emul_tps6699x_reset,
 	.set_response_delay = emul_tps6699x_set_response_delay,
@@ -1655,6 +1697,7 @@ static DEVICE_API(emul_pdc, emul_tps6699x_api) = {
 	.get_max_pdp = emul_tps6699x_get_max_pdp,
 	.get_battery_capability = emul_tps6699x_get_battery_capability,
 	.get_battery_status = emul_tps6699x_get_battery_status,
+	.set_vdo = emul_tps6699x_set_vdo,
 };
 
 struct i2c_common_emul_data *

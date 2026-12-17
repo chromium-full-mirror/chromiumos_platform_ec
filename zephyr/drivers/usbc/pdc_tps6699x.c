@@ -1718,6 +1718,42 @@ static bool has_identity_vdo(const struct pdc_data_t *data)
 	return false;
 }
 
+static bool is_dp_vdo(uint8_t vdo_type)
+{
+	switch (vdo_type) {
+	case VDO_PD_DP_CAPS:
+	case VDO_PD_DP_STATUS:
+	case VDO_PD_DP_CFG:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool has_dp_vdo(const struct pdc_data_t *data)
+{
+	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
+		if (is_dp_vdo(data->vdo_req_list[i])) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static bool is_vdo_supported(uint8_t origin, uint8_t vdo_type)
+{
+	if (is_identity_vdo(vdo_type)) {
+		return origin == VDO_ORIGIN_SOP ||
+		       origin == VDO_ORIGIN_SOP_PRIME;
+	}
+	if (is_dp_vdo(vdo_type)) {
+		return origin == VDO_ORIGIN_PORT;
+	}
+
+	return false;
+}
+
 static int get_identity_vdos(const struct pdc_data_t *data, uint32_t *vdo)
 {
 	struct pdc_config_t const *cfg = data->dev->config;
@@ -1768,6 +1804,54 @@ static int get_identity_vdos(const struct pdc_data_t *data, uint32_t *vdo)
 	return 0;
 }
 
+static int get_dp_vdos(const struct pdc_data_t *data, uint32_t *vdo)
+{
+	struct pdc_config_t const *cfg = data->dev->config;
+	union reg_display_port_status dp_status;
+	int rv;
+
+	switch (data->vdo_req.vdo_origin) {
+	case VDO_ORIGIN_PORT:
+		rv = tps_rd_display_port_status(&cfg->i2c, &dp_status);
+		if (rv) {
+			LOG_ERR("TI%d: Failed to read DP status (%d)",
+				cfg->connector_number, rv);
+			return rv;
+		}
+		break;
+	default:
+		/* LCOV_EXCL_START */
+		LOG_ERR("TI%d: Unsupported DP VDO origin (%d)",
+			cfg->connector_number, data->vdo_req.vdo_origin);
+		return -ENOTSUP;
+		/* LCOV_EXCL_STOP */
+	}
+
+	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
+		switch (data->vdo_req_list[i]) {
+		case VDO_PD_DP_CAPS:
+			vdo[i] = dp_status.dp_mode_active ?
+					 dp_status.dp_mode_data :
+					 0;
+			break;
+		case VDO_PD_DP_STATUS:
+			vdo[i] = dp_status.dp_mode_active ?
+					 dp_status.dp_status_rx :
+					 0;
+			break;
+		case VDO_PD_DP_CFG:
+			vdo[i] = dp_status.dp_mode_active ?
+					 dp_status.dp_configure_message :
+					 0;
+			break;
+		default:
+			break;
+		}
+	}
+
+	return 0;
+}
+
 static void cmd_get_vdo(struct pdc_data_t *data)
 {
 	struct pdc_config_t const *cfg = data->dev->config;
@@ -1782,16 +1866,23 @@ static void cmd_get_vdo(struct pdc_data_t *data)
 	 * unsupported types would silently return 0.
 	 */
 	for (int i = 0; i < data->vdo_req.num_vdos; i++) {
-		if (!is_identity_vdo(data->vdo_req_list[i])) {
-			LOG_ERR("TI%d: Unsupported VDO type (%d)",
-				cfg->connector_number, data->vdo_req_list[i]);
+		if (!is_vdo_supported(data->vdo_req.vdo_origin,
+				      data->vdo_req_list[i])) {
+			/* LCOV_EXCL_START */
+			LOG_ERR("TI%d: Unsupported VDO origin (%d) type (%d)",
+				cfg->connector_number, data->vdo_req.vdo_origin,
+				data->vdo_req_list[i]);
 			rv = -ENOTSUP;
 			break;
+			/* LCOV_EXCL_STOP */
 		}
 	}
 
 	if (!rv && has_identity_vdo(data)) {
 		rv = get_identity_vdos(data, vdo);
+	}
+	if (!rv && has_dp_vdo(data)) {
+		rv = get_dp_vdos(data, vdo);
 	}
 
 	if (rv) {
@@ -3413,6 +3504,22 @@ static int tps_get_vdo(const struct device *dev, union get_vdo_t vdo_req,
 
 	if (vdo == NULL || vdo_req_list == NULL) {
 		return -EINVAL;
+	}
+
+	/*
+	 * Validate supported (origin, VDO type) pairs upfront so callers such
+	 * as pdc_power_mgmt receive -ENOSYS and skip retries instead of
+	 * entering ST_ERROR_RECOVERY and resending on CCI_ERROR.
+	 */
+	for (int i = 0; i < vdo_req.num_vdos; i++) {
+		if (!is_vdo_supported(vdo_req.vdo_origin, vdo_req_list[i])) {
+			struct pdc_config_t const *cfg = dev->config;
+
+			LOG_ERR("TI%d: Unsupported VDO origin (%d) type (%d)",
+				cfg->connector_number, vdo_req.vdo_origin,
+				vdo_req_list[i]);
+			return -ENOSYS;
+		}
 	}
 
 	for (int i = 0; i < vdo_req.num_vdos; i++) {

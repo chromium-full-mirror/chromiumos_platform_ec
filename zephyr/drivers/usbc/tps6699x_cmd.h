@@ -351,6 +351,17 @@ int tps_rw_thunderbolt_configuration(const struct i2c_dt_spec *i2c,
 				     int flag);
 
 /**
+ * @brief Read Display Port Status (Offset = 0x58)
+ *
+ * @param i2c device pointer to i2c device
+ * @param buf pointer where data is stored
+ *
+ * @return 0 on success, else -EIO
+ */
+int tps_rd_display_port_status(const struct i2c_dt_spec *i2c,
+			       union reg_display_port_status *buf);
+
+/**
  * @brief Read or Write Intel VID Status (Offset = 0x59)
  *
  * @param i2c device pointer to i2c device
