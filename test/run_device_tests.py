@@ -999,6 +999,14 @@ class AllTests:
                 timeout=timedelta(seconds=150),
             ),
             TestConfig(test_name="fpsensor_crypto"),
+            TestConfig(
+                test_name="fpsensor_crypto_stack",
+                # Exercises handshake auth host commands
+                # (CONFIG_PLATFORM_EC_FINGERPRINT_AUTH_METHOD_HANDSHAKE);
+                # chudow and sanok use ASCP.
+                exclude_boards=[CHUDOW, SANOK],
+                skip_for_ec_legacy=True,
+            ),
             TestConfig(test_name="fpsensor_debug"),
             TestConfig(
                 test_name="fpsensor_hw",
