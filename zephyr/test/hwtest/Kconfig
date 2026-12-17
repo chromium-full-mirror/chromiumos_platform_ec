@@ -98,6 +98,7 @@ config HW_TEST_FPSENSOR_CRYPTO_STACK
 	bool "FP sensor crypto stack watermark test"
 	depends on ZTEST
 	depends on EC_HOST_CMD
+	depends on SHIMMED_TASKS
 	depends on PLATFORM_EC_FINGERPRINT_AUTH_METHOD_HANDSHAKE
 	depends on !EGIS_ET171_OTP_KEY && !FOCALTECH_OTP_KEY
 	select INIT_STACKS
@@ -105,8 +106,8 @@ config HW_TEST_FPSENSOR_CRYPTO_STACK
 	select MOCK_ROLLBACK
 	select THREAD_STACK_INFO
 	help
-	  Verifies that the HOSTCMD task stack has sufficient headroom after
-	  executing fingerprint cryptographic operations.
+	  Verifies that HOSTCMD and FPSENSOR task stacks have sufficient
+	  headroom after executing fingerprint cryptographic operations.
 
 config HW_TEST_FPSENSOR_DEBUG
 	bool "FP sensor debug test"
