@@ -97,6 +97,10 @@ config PLATFORM_EC_RSA_KEY_SIZE
 config PLATFORM_EC_RSA_EXPONENT_3
 	default y
 
+# Enable FPU by default when supported by the board.
+configdefault FPU
+	default y
+
 # NPCX header options, TODO: have these on the upstream board defconfig
 choice NPCX_HEADER_SPI_MAX_CLOCK_CHOICE
 	default NPCX_HEADER_SPI_MAX_CLOCK_50
