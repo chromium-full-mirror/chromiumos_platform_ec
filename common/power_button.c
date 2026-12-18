@@ -225,7 +225,9 @@ static int btn_ign_in_get_remaining_time(int pressed)
 
 		ignore_us = CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * MSEC -
 			    time_since32(ign_start_time);
-	} else {
+	}
+
+	if (ignore_us <= 0) {
 		ign_start_time.val = 0;
 	}
 

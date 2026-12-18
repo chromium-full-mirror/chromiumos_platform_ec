@@ -6,6 +6,7 @@
 #include "chipset.h"
 #include "hooks.h"
 #include "include/power_button.h"
+#include "timer.h"
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
@@ -77,6 +78,7 @@ static void btn_ign_in_after(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
+	get_time_mock = NULL;
 	deassert_btn_ign();
 	/* Allow any pending simulated press and deferred callback to finish. */
 	k_sleep(K_MSEC(TEST_CLEANUP_WAIT_MS));
@@ -287,6 +289,89 @@ ZTEST(btn_ign_in, test_btn_ign_set_s3_press_held_into_s0)
 		      "Next press in S0 should not be ignored after timeout");
 	zassert_equal(2, press_count,
 		      "Expected second press event after timeout");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_resets_timer_on_expiry)
+{
+	extern int debounced_power_pressed;
+
+	assert_btn_ign();
+
+	/* Hold past the ignore window until the press is reported. */
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored after 0s");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should be reported after timeout");
+
+	/*
+	 * Clear debounced_power_pressed without running
+	 * btn_ign_in_get_remaining_time(0), matching paths such as
+	 * eat_next_release under CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD.
+	 */
+	debounced_power_pressed = 0;
+
+	/* A subsequent press must still start a fresh ignore window. */
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored after expiry");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should still be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported after timeout");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_resets_timer_at_exact_expiry)
+{
+	extern int debounced_power_pressed;
+	const uint64_t delay_us =
+		CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * USEC_PER_MSEC;
+	/* Static so get_time_mock stays valid until btn_ign_in_after(). */
+	static timestamp_t fake_time;
+
+	/* Non-zero start time so ign_start_time.val != 0 while armed. */
+	fake_time.val = USEC_PER_MSEC;
+	get_time_mock = &fake_time;
+	assert_btn_ign();
+
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored at window start");
+
+	/* 1 us before expiry (ignore_us == 1): still ignored and armed. */
+	fake_time.val += delay_us - 1;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should stay ignored 1 us before expiry");
+
+	/* Exact expiry (ignore_us == 0): reported and start time cleared. */
+	fake_time.val += 1;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Power button should be reported at exact expiry");
+
+	debounced_power_pressed = 0;
+
+	/* Next press must start a fresh ignore window after exact expiry. */
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored after exact expiry");
+
+	fake_time.val += delay_us - 1;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should stay ignored 1 us before expiry");
+
+	fake_time.val += 1;
+	power_button_simulate_press(TEST_SHORT_PRESS_MS);
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported at exact expiry");
 }
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);
