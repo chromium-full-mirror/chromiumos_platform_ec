@@ -193,6 +193,8 @@
 };
 
 &i2c0 {
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
 	charger_bc12_port1: rt9490@53 {
 		thermistor = <&thermistor_rt9490>;
 		/delete-property/ irq;
