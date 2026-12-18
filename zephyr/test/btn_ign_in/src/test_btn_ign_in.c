@@ -98,22 +98,6 @@ static void set_pb_suppress_en(int level)
 		   "Failed to set PB suppress enable GPIO");
 }
 
-static void ensure_lid_open(void)
-{
-	const struct gpio_dt_spec *gp_lid =
-		GPIO_DT_FROM_NODELABEL(gpio_lid_open_ec);
-
-	if (lid_is_open()) {
-		return;
-	}
-
-	zassert_ok(gpio_emul_input_set_dt(gp_lid, 1),
-		   "Failed to set lid open GPIO");
-	lid_interrupt(GPIO_LID_OPEN);
-	k_sleep(K_MSEC(TEST_TIMER_MARGIN_MS));
-	zassert_true(lid_is_open(), "Lid should be open");
-}
-
 static void arm_eat_next_release_with_active_ignore_window(void)
 {
 	/* Arm eat_next_release while the power button is held across suspend.
@@ -173,7 +157,8 @@ static void btn_ign_in_before(void *fixture)
 	release_count = 0;
 	deassert_btn_ign();
 #ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
-	ensure_lid_open();
+	enable_lid_detect(false);
+	zassert_true(lid_is_open(), "Lid should be open");
 	tablet_reset();
 	set_pb_suppress_en(0);
 	set_power_button_gpio(false);
