@@ -17,3 +17,11 @@
     - native_sim.*
   comment: "Picolibc detects builtin functions incorrectly for clang,
             see https://github.com/picolibc/picolibc/issues/805"
+
+- scenarios:
+    - shell.backend.websocket
+    - shell.backend.websocket.log_immediate
+  platforms:
+    - native_sim.*
+  comment: "Requires PSA_CRYPTO from the mbedtls Zephyr module, which is not
+            included in ChromeOS THIRD_PARTY_MODULES (b/598120343)"
