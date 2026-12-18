@@ -9,23 +9,23 @@
 		compatible = "cros-ec,temp-sensors";
 
 		temp_vr: vr {
-			temp-host-high = <70>;
-			temp-host-halt = <73>;
-			temp-host-release-high = <67>;
+			temp-host-high = <75>;
+			temp-host-halt = <80>;
+			temp-host-release-high = <70>;
 			power-good-pin = <&gpio_all_sys_pwrgd>;
 			sensor = <&apl6012_ch10>;
 		};
 		temp_ddr: ddr {
-			temp-host-high = <70>;
-			temp-host-halt = <73>;
-			temp-host-release-high = <67>;
+			temp-host-high = <85>;
+			temp-host-halt = <88>;
+			temp-host-release-high = <83>;
 			power-good-pin = <&gpio_all_sys_pwrgd>;
 			sensor = <&apl6012_ch11>;
 		};
 		temp_top: top {
-			temp-host-high = <70>;
-			temp-host-halt = <73>;
-			temp-host-release-high = <67>;
+			temp-host-high = <85>;
+			temp-host-halt = <90>;
+			temp-host-release-high = <80>;
 			power-good-pin = <&gpio_all_sys_pwrgd>;
 			sensor = <&apl6012_ch12>;
 		};
@@ -37,9 +37,9 @@
 			sensor = <&apl6012_ch13>;
 		};
 		temp_charger: charger {
-			temp-host-high = <70>;
-			temp-host-halt = <73>;
-			temp-host-release-high = <67>;
+			temp-host-high = <75>;
+			temp-host-halt = <80>;
+			temp-host-release-high = <70>;
 			power-good-pin = <&gpio_all_sys_pwrgd>;
 			sensor = <&apl6012_ch14>;
 		};
