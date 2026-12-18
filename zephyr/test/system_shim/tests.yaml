@@ -10,6 +10,10 @@ tests:
   system_shim.ish:
     extra_configs:
     - CONFIG_SYSTEM_SHIM_TEST_ISH=y
+  system_shim.it8xxx2:
+    extra_configs:
+    - CONFIG_SYSTEM_SHIM_TEST_IT8XXX2=y
+    - CONFIG_PLATFORM_EC_CONSOLE_CMD_SCRATCHPAD=n
   system_shim.power_btn:
     extra_configs:
     - CONFIG_PLATFORM_EC_BACKLIGHT_LID=n

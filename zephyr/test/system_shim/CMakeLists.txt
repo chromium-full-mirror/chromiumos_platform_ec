@@ -13,6 +13,8 @@ target_sources(app PRIVATE src/pm_handlers.c)
 
 if(CONFIG_SYSTEM_SHIM_TEST_ISH)
   include("${CMAKE_CURRENT_LIST_DIR}/test_ish.cmake")
+elseif(CONFIG_SYSTEM_SHIM_TEST_IT8XXX2)
+  include("${CMAKE_CURRENT_LIST_DIR}/test_it8xxx2.cmake")
 elseif(CONFIG_SYSTEM_SHIM_TEST_DEFAULT)
   include("${CMAKE_CURRENT_LIST_DIR}/test_default.cmake")
 endif()

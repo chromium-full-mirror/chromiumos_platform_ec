@@ -22,6 +22,14 @@ config SYSTEM_SHIM_TEST_ISH
 	help
 	  Build and run the shim/src/ish_system.c tests.
 
+config SYSTEM_SHIM_TEST_IT8XXX2
+	bool "Use the IT8xxx2 chip system shim"
+	help
+	  Build and run host unit tests for zephyr/shim/chip/it8xxx2/system.c,
+	  verifying SMFI SCAR ILM teardown preserves address bits on SCAR0..15,
+	  handles active-high SCAR16..23 enables, respects register count
+	  bounds, and returns the firmware reset vector.
+
 endchoice
 
 source "Kconfig.zephyr"
