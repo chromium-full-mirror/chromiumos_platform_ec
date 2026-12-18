@@ -1818,7 +1818,7 @@ uint32_t charge_get_led_flags(void)
 	return flags;
 }
 
-enum led_pwr_state led_pwr_get_state(void)
+test_mockable enum led_pwr_state led_pwr_get_state(void)
 {
 	uint32_t chflags = charge_get_led_flags();
 
