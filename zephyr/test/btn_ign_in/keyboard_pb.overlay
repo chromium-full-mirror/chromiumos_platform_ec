@@ -1,0 +1,17 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	named-gpios {
+		gpio_pb_suppress_en: pb-suppress-en {
+			gpios = <&gpio0 4 GPIO_INPUT>;
+		};
+	};
+
+	power-button-keyboard {
+		compatible = "cros-ec,power-button-keyboard";
+		suppress-enable-pin = <&gpio_pb_suppress_en>;
+	};
+};

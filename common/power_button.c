@@ -230,6 +230,19 @@ static int btn_ign_in_get_remaining_time(bool should_ignore)
 
 	return ignore_us;
 }
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+static void btn_ign_in_reset(void)
+{
+	uint32_t key = irq_lock();
+
+	ign_start_time.val = 0;
+	irq_unlock(key);
+}
+#endif
+#elif defined(CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD)
+static inline void btn_ign_in_reset(void)
+{
+}
 #endif
 
 /**
@@ -278,6 +291,7 @@ test_export_static void power_button_change_deferred(void)
 		CPRINTS("PB suppressed: suspend release");
 		eat_next_release = false;
 		debounced_power_pressed = 0;
+		btn_ign_in_reset();
 		power_button_is_stable = 1;
 		keyboard_scan_enable(1, KB_SCAN_DISABLE_POWER_BUTTON);
 		return;
@@ -537,6 +551,7 @@ static void update_pb_suppress_state(void)
 		CPRINTS("PB release missed during suspend, clearing eat_next_release");
 		eat_next_release = false;
 		debounced_power_pressed = 0;
+		btn_ign_in_reset();
 	}
 
 	if (new_state != pb_suppress_active) {

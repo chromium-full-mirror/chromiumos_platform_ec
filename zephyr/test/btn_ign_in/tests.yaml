@@ -9,3 +9,10 @@ common:
   - prj.conf
 tests:
   btn_ign_in.default: {}
+  btn_ign_in.keyboard_pb:
+    extra_dtc_overlay_files:
+    - boards/native_sim.overlay
+    - keyboard_pb.overlay
+    extra_configs:
+    - CONFIG_PLATFORM_EC_TABLET_MODE=y
+    - CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD=y

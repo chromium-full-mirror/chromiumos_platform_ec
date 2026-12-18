@@ -7,6 +7,7 @@
 #include "hooks.h"
 #include "include/power_button.h"
 #include "lid_switch.h"
+#include "tablet_mode.h"
 #include "timer.h"
 
 #include <zephyr/drivers/gpio.h>
@@ -82,6 +83,88 @@ static void set_power_button_gpio(bool pressed)
 		   "Failed to set power button GPIO");
 }
 
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+#define TEST_IGNORE_DELAY_US \
+	((uint64_t)CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * USEC_PER_MSEC)
+
+extern void power_button_change_deferred(void);
+
+static timestamp_t fake_time;
+
+static void set_pb_suppress_en(int level)
+{
+	const struct gpio_dt_spec *gp_suppress =
+		GPIO_DT_FROM_NODELABEL(gpio_pb_suppress_en);
+
+	zassert_ok(gpio_emul_input_set_dt(gp_suppress, level),
+		   "Failed to set PB suppress enable GPIO");
+}
+
+static void ensure_lid_open(void)
+{
+	const struct gpio_dt_spec *gp_lid =
+		GPIO_DT_FROM_NODELABEL(gpio_lid_open_ec);
+
+	if (lid_is_open()) {
+		return;
+	}
+
+	zassert_ok(gpio_emul_input_set_dt(gp_lid, 1),
+		   "Failed to set lid open GPIO");
+	lid_interrupt(GPIO_LID_OPEN);
+	k_sleep(K_MSEC(TEST_TIMER_MARGIN_MS));
+	zassert_true(lid_is_open(), "Lid should be open");
+}
+
+static void arm_eat_next_release_with_active_ignore_window(void)
+{
+	/* Arm eat_next_release while the power button is held across suspend.
+	 */
+	set_power_button_gpio(true);
+	zassert_equal(1, power_button_signal_asserted(),
+		      "Power button signal should be asserted");
+	current_chipset_state = CHIPSET_STATE_SUSPEND;
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+
+	/*
+	 * Resume while still held with BTN_IGN asserted so
+	 * btn_ign_in_get_remaining_time(1) sets ign_start_time != 0 while
+	 * eat_next_release stays armed.
+	 */
+	fake_time.val = USEC_PER_MSEC;
+	get_time_mock = &fake_time;
+	assert_btn_ign();
+	current_chipset_state = CHIPSET_STATE_ON;
+	hook_notify(HOOK_CHIPSET_RESUME);
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored at window start");
+
+	fake_time.val += TEST_IGNORE_DELAY_US - 1;
+}
+
+static void assert_fresh_ignore_window(void)
+{
+	/* Advance past the original window so a stale timestamp would skip. */
+	fake_time.val += TEST_IGNORE_DELAY_US;
+
+	set_power_button_gpio(true);
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored after eat_next_release");
+
+	fake_time.val += TEST_IGNORE_DELAY_US - 1;
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should stay ignored 1 us before expiry");
+
+	fake_time.val += 1;
+	power_button_change_deferred();
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported at exact expiry");
+}
+#endif /* CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD */
+
 static void btn_ign_in_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
@@ -91,6 +174,12 @@ static void btn_ign_in_before(void *fixture)
 	press_count = 0;
 	release_count = 0;
 	deassert_btn_ign();
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+	ensure_lid_open();
+	tablet_reset();
+	set_pb_suppress_en(0);
+	set_power_button_gpio(false);
+#endif
 }
 
 static void btn_ign_in_after(void *fixture)
@@ -103,6 +192,13 @@ static void btn_ign_in_after(void *fixture)
 	set_power_button_gpio(false);
 	power_button_interrupt(GPIO_POWER_BUTTON_L);
 	enable_lid_detect(true);
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+	tablet_reset();
+	set_pb_suppress_en(0);
+	current_chipset_state = CHIPSET_STATE_ON;
+	hook_notify(HOOK_CHIPSET_RESUME);
+	power_button_change_deferred();
+#endif
 	/* Allow any pending simulated press and deferred callback to finish. */
 	k_sleep(K_MSEC(TEST_CLEANUP_WAIT_MS));
 	zassert_equal(0, power_button_is_pressed(),
@@ -504,5 +600,47 @@ ZTEST(btn_ign_in, test_btn_ign_concurrent_s0_exit_cancels_timer)
 	zassert_equal(1, power_button_is_pressed(),
 		      "Next press should be reported after full window");
 }
+
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+ZTEST(btn_ign_in, test_btn_ign_reset_on_eat_next_release_deferred)
+{
+	arm_eat_next_release_with_active_ignore_window();
+
+	/*
+	 * Enable S0 tablet-mode suppression while still held so
+	 * update_pb_suppress_state() keeps eat_next_release armed and
+	 * power_button_change_deferred() takes its eat_next_release early
+	 * return (forcing new_pressed = 0) while ign_start_time is non-zero.
+	 */
+	tablet_set_mode(1, TABLET_TRIGGER_LID);
+	set_pb_suppress_en(1);
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should remain released");
+	zassert_equal(0, press_count, "Expected no press event");
+	zassert_equal(0, release_count, "Expected no release event");
+
+	/* Clear suppression before checking the next press's ignore window. */
+	set_pb_suppress_en(0);
+	tablet_set_mode(0, TABLET_TRIGGER_LID);
+
+	assert_fresh_ignore_window();
+}
+
+ZTEST(btn_ign_in, test_btn_ign_reset_on_eat_next_release_update_suppress_state)
+{
+	arm_eat_next_release_with_active_ignore_window();
+
+	/* Release and notify so update_pb_suppress_state() clears it. */
+	set_power_button_gpio(false);
+	hook_notify(HOOK_CHIPSET_RESUME);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should remain released");
+	zassert_equal(0, press_count, "Expected no press event");
+	zassert_equal(0, release_count, "Expected no release event");
+
+	assert_fresh_ignore_window();
+}
+#endif /* CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD */
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);
