@@ -27,12 +27,15 @@ BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
 	(TEST_BEFORE_TIMEOUT_MS + TEST_AFTER_TIMEOUT_STEP_MS + \
 	 TEST_TIMER_MARGIN_MS)
 #define TEST_CLEANUP_WAIT_MS (TEST_LONG_PRESS_MS + TEST_TIMER_MARGIN_MS)
+#define TEST_IGNORE_DELAY_US \
+	((uint64_t)CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * USEC_PER_MSEC)
 
 static int current_chipset_state;
 static int next_chipset_state;
 static int chipset_transition_after_checks;
 static int press_count;
 static int release_count;
+static timestamp_t fake_time;
 
 int chipset_in_state(int state_mask)
 {
@@ -84,12 +87,7 @@ static void set_power_button_gpio(bool pressed)
 }
 
 #ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
-#define TEST_IGNORE_DELAY_US \
-	((uint64_t)CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * USEC_PER_MSEC)
-
 extern void power_button_change_deferred(void);
-
-static timestamp_t fake_time;
 
 static void set_pb_suppress_en(int level)
 {
@@ -449,10 +447,6 @@ ZTEST(btn_ign_in, test_btn_ign_resets_timer_on_expiry)
 ZTEST(btn_ign_in, test_btn_ign_resets_timer_at_exact_expiry)
 {
 	extern int debounced_power_pressed;
-	const uint64_t delay_us =
-		CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS * USEC_PER_MSEC;
-	/* Static so get_time_mock stays valid until btn_ign_in_after(). */
-	static timestamp_t fake_time;
 
 	/* Non-zero start time so ign_start_time.val != 0 while armed. */
 	fake_time.val = USEC_PER_MSEC;
@@ -464,7 +458,7 @@ ZTEST(btn_ign_in, test_btn_ign_resets_timer_at_exact_expiry)
 		      "Power button should be ignored at window start");
 
 	/* 1 us before expiry (ignore_us == 1): still ignored and armed. */
-	fake_time.val += delay_us - 1;
+	fake_time.val += TEST_IGNORE_DELAY_US - 1;
 	power_button_simulate_press(TEST_SHORT_PRESS_MS);
 	zassert_equal(0, power_button_is_pressed(),
 		      "Power button should stay ignored 1 us before expiry");
@@ -482,7 +476,7 @@ ZTEST(btn_ign_in, test_btn_ign_resets_timer_at_exact_expiry)
 	zassert_equal(0, power_button_is_pressed(),
 		      "Next press should be ignored after exact expiry");
 
-	fake_time.val += delay_us - 1;
+	fake_time.val += TEST_IGNORE_DELAY_US - 1;
 	power_button_simulate_press(TEST_SHORT_PRESS_MS);
 	zassert_equal(0, power_button_is_pressed(),
 		      "Next press should stay ignored 1 us before expiry");
