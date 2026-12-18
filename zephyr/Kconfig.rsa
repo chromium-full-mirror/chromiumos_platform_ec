@@ -61,14 +61,6 @@ config PLATFORM_EC_RWSIG_TYPE_RWSIG
 	  public key in vboot v2.1 format, and RW firmware contains a 1kB
 	  SIG_RW section that holds the signature.
 
-config PLATFORM_EC_RWSIG_TYPE_USBPD1
-	bool "USBPD1"
-	select DEPRECATED
-	help
-	  Use command `futility sign --type usbpd1` to sign the firmware.
-
-	  [DEPRECATED] use PLATFORM_EC_RWSIG_TYPE_RWSIG instead.
-
 endchoice
 
 config PLATFORM_EC_RO_PUBKEY_STORAGE_OFF

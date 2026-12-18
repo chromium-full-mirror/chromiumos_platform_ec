@@ -7,7 +7,6 @@
 #define PLATFORM_EC_INCLUDE_RWSIG_H_
 
 #include "config.h"
-#include "rsa.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -66,7 +65,6 @@ void rwsig_jump_now(void);
  */
 
 #ifndef CONFIG_RO_PUBKEY_SIZE
-#ifdef CONFIG_RWSIG_TYPE_RWSIG
 /*
  * rwsig type: 1024 bytes is enough to fit RSA-3072 public key.
  *
@@ -75,12 +73,8 @@ void rwsig_jump_now(void);
  * can overwrite the key correctly.
  */
 #define CONFIG_RO_PUBKEY_SIZE 1024
-#else
-#define CONFIG_RO_PUBKEY_SIZE RSA_PUBLIC_KEY_SIZE
-#endif
 #endif /* ! CONFIG_RO_PUBKEY_SIZE */
 #ifndef CONFIG_RO_PUBKEY_OFF
-#ifdef CONFIG_RWSIG_TYPE_RWSIG
 #ifndef CONFIG_RO_PUBKEY_STORAGE_OFF
 #define CONFIG_RO_PUBKEY_STORAGE_OFF \
 	(CONFIG_RO_STORAGE_OFF + CONFIG_RO_SIZE - CONFIG_RO_PUBKEY_SIZE)
@@ -89,26 +83,14 @@ void rwsig_jump_now(void);
 /* The pubkey resides at the end of the RO image */
 #define CONFIG_RO_PUBKEY_OFF \
 	(CONFIG_EC_PROTECTED_STORAGE_OFF + CONFIG_RO_PUBKEY_STORAGE_OFF)
-#else
-/*
- * usbpd1 type assumes pubkey location at the end of first half of flash,
- * which might actually be in the PSTATE region.
- */
-#define CONFIG_RO_PUBKEY_OFF \
-	((CONFIG_FLASH_SIZE_BYTES / 2) - CONFIG_RO_PUBKEY_SIZE)
-#endif
 #endif /* CONFIG_RO_PUBKEY_OFF */
 
 #ifndef CONFIG_RW_SIG_SIZE
-#ifdef CONFIG_RWSIG_TYPE_RWSIG
 /*
  * rwsig type: futility expects signature to be 1024 bytes from the end of
  * the file.
  */
 #define CONFIG_RW_SIG_SIZE 1024
-#else
-#define CONFIG_RW_SIG_SIZE RSANUMBYTES
-#endif
 #endif /* ! CONFIG_RW_SIG_SIZE */
 /* The signature resides at the end of each RW copy */
 #define RW_SIG_OFFSET (CONFIG_RW_SIZE - CONFIG_RW_SIG_SIZE)

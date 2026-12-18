@@ -110,10 +110,8 @@ int rwsig_check_signature(void)
 #endif
 
 	unsigned int rwlen;
-#ifdef CONFIG_RWSIG_TYPE_RWSIG
 	const struct vb21_packed_key *vb21_key;
 	const struct vb21_signature *vb21_sig;
-#endif
 #ifdef CONFIG_ROLLBACK
 	int32_t rw_rollback_version;
 	int32_t min_rollback_version;
@@ -144,12 +142,6 @@ int rwsig_check_signature(void)
 		goto out;
 	}
 
-#ifdef CONFIG_RWSIG_TYPE_USBPD1
-	key = (const struct rsa_public_key *)(CONFIG_MAPPED_STORAGE_BASE +
-					      CONFIG_RO_PUBKEY_OFF);
-	sig = (const uint8_t *)(CONFIG_MAPPED_STORAGE_BASE + CONFIG_RW_SIG_OFF);
-	rwlen = CONFIG_RW_SIZE - CONFIG_RW_SIG_SIZE;
-#elif defined(CONFIG_RWSIG_TYPE_RWSIG)
 	vb21_key = vb21_get_packed_key();
 
 #ifdef CONFIG_MAPPED_STORAGE
@@ -186,7 +178,6 @@ int rwsig_check_signature(void)
 
 	sig = (const uint8_t *)vb21_sig + vb21_sig->sig_offset;
 	rwlen = vb21_sig->data_size;
-#endif
 
 	/*
 	 * Check that unverified RW region is actually filled with ones.
