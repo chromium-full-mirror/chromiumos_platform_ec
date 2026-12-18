@@ -9,6 +9,16 @@
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/ztest.h>
 
+#define TEST_TIMER_MARGIN_MS 1000
+BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
+	     "Ignore delay must exceed test timer margin");
+#define TEST_BEFORE_TIMEOUT_MS \
+	(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS - TEST_TIMER_MARGIN_MS)
+#define TEST_AFTER_TIMEOUT_STEP_MS (2 * TEST_TIMER_MARGIN_MS)
+#define TEST_LONG_PRESS_MS                                     \
+	(TEST_BEFORE_TIMEOUT_MS + TEST_AFTER_TIMEOUT_STEP_MS + \
+	 TEST_TIMER_MARGIN_MS)
+
 static void assert_btn_ign(void)
 {
 	const struct gpio_dt_spec *gp_btn_ign =
@@ -30,29 +40,29 @@ static void deassert_btn_ign(void)
 ZTEST(btn_ign_in, test_btn_ign_not_set)
 {
 	deassert_btn_ign();
-	power_button_simulate_press(10000);
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
 	zassert_equal(1, power_button_is_pressed(),
 		      "Power button should not be ignored after 0s");
-	k_sleep(K_SECONDS(1));
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
 	zassert_equal(1, power_button_is_pressed(),
-		      "Power button should not be ignored after 1s");
-	k_sleep(K_SECONDS(4));
+		      "Power button should not be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
 	zassert_equal(1, power_button_is_pressed(),
-		      "Power button should not be ignored after 5s");
+		      "Power button should not be ignored after timeout");
 }
 
 ZTEST(btn_ign_in, test_btn_ign_set)
 {
 	assert_btn_ign();
-	power_button_simulate_press(10000);
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
 	zassert_equal(0, power_button_is_pressed(),
 		      "Power button should be ignored after 0s");
-	k_sleep(K_SECONDS(3));
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
 	zassert_equal(0, power_button_is_pressed(),
-		      "Power button should be ignored after 3s");
-	k_sleep(K_SECONDS(2));
+		      "Power button should be ignored before timeout");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
 	zassert_equal(1, power_button_is_pressed(),
-		      "Power button should not be ignored after 5s");
+		      "Power button should not be ignored after timeout");
 }
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, NULL, NULL, NULL);
