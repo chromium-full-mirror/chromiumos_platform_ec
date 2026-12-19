@@ -1,0 +1,11 @@
+# EC Add-In Card (AIC) tests are non-production and follow the Dagwood Intent
+# Review process:
+# https://chromium.googlesource.com/chromiumos/platform/dagwood/+/HEAD/INTENT_REVIEW.md
+#
+# CLs confined to zephyr/test/ec-aic/ and zephyr/program/ec-aic/ qualify for
+# Intent Review, except edits to OWNERS/PRESUBMIT/agent-config files,
+# conftest.py, BUILD.py, pytest configs, or risky host-execution /
+# test-suppression changes in CMakeLists.txt, testcase.yaml, or test_*.py (see
+# INTENT_REVIEW.md Section 6). Changes outside those directories or matching an
+# escalation trigger require standard platform/ec owner review.
+include chromiumos/owners:v1:/firmware/OWNERS.cros_ec

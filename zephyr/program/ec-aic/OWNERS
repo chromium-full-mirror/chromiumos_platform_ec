@@ -1,0 +1,10 @@
+# EC Add-In Card (AIC) firmware images are non-production and follow the Dagwood
+# Intent Review process:
+# https://chromium.googlesource.com/chromiumos/platform/dagwood/+/HEAD/INTENT_REVIEW.md
+#
+# CLs confined to zephyr/program/ec-aic/ and zephyr/test/ec-aic/ qualify for
+# Intent Review, except edits to OWNERS/PRESUBMIT/agent-config files, BUILD.py,
+# or risky host-execution changes in CMakeLists.txt, *.cmake, or Kconfig* (see
+# INTENT_REVIEW.md Section 6). Changes outside those directories or matching an
+# escalation trigger require standard platform/ec owner review.
+include chromiumos/owners:v1:/firmware/OWNERS.cros_ec

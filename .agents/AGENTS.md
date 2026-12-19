@@ -285,3 +285,7 @@ the test directory under `zephyr/test/`, here `zephyr/test/drivers/`.
     `util/flash/`, follow `.agents/rules/ec_flasher_safety.md` for `CBI`/`FMAP`
     section preservation, `try/finally` `cleanup_dut()` state restoration, and
     I2C DFU VBUS brownout protection.
+*   **EC AIC Intent Review Rules**: When modifying `zephyr/test/ec-aic/` or
+    `zephyr/program/ec-aic/`, follow `.agents/rules/ec_aic_intent_review.md`
+    (and `../dagwood/INTENT_REVIEW.md`) for hardware verification on leased
+    Dagwood boards and strict path-scope escalation.
