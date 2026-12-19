@@ -19,6 +19,7 @@
 #include "usb_pd.h"
 
 #include <stdint.h>
+#include <stdio.h>
 
 #include <zephyr/drivers/gpio/gpio_emul.h>
 #include <zephyr/kernel.h>
@@ -197,15 +198,18 @@ ZTEST_F(usbc_console_pd, test_pd_srccaps)
 
 ZTEST_F(usbc_console_pd, test_pd_usage_and_invalid_args)
 {
+	char out_of_range_cmd[32];
+
 	/* Insufficient argument count */
 	zassert_equal(-EINVAL, shell_execute_cmd(get_ec_shell(), "pd"));
 	zassert_equal(-EINVAL, shell_execute_cmd(get_ec_shell(), "pd 0"));
 
-	/* Invalid port numbers */
-	zassert_equal(-EINVAL,
-		      shell_execute_cmd(get_ec_shell(), "pd invalid state"));
-	zassert_equal(-EINVAL,
-		      shell_execute_cmd(get_ec_shell(), "pd 99 state"));
+	/* Invalid port numbers must report "Invalid port" for servod parsing */
+	snprintf(out_of_range_cmd, sizeof(out_of_range_cmd), "pd %u state",
+		 board_get_usb_pd_port_count());
+	CHECK_CONSOLE_CMD("pd invalid state", "Invalid port", -EINVAL);
+	CHECK_CONSOLE_CMD(out_of_range_cmd, "Invalid port", -EINVAL);
+	CHECK_CONSOLE_CMD("pd 99 state", "Invalid port", -EINVAL);
 }
 
 ZTEST_F(usbc_console_pd, test_pd_dump)

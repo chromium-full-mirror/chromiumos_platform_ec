@@ -81,8 +81,10 @@ static
 	if (argc < 3)
 		return -EINVAL;
 
-	if (*e || port >= board_get_usb_pd_port_count())
+	if (*e || port >= board_get_usb_pd_port_count()) {
+		shell_error(sh, "Invalid port");
 		return -EINVAL;
+	}
 
 	if (IS_ENABLED(CONFIG_USB_PD_DUAL_ROLE)) {
 		if (!strcasecmp(argv[2], "tx")) {
