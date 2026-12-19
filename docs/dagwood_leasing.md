@@ -8,15 +8,7 @@ Satlab-attached **Dagwood** fixtures with ChromeOS EC Add-In Cards (AICs) are
 registered in UFS and ChromeOS Swarming under the unified **`ec-dagwood`** pool
 (`label-board: dagwood`), differentiated by EC `label-model`. Developers can
 reserve individual Dagwood + EC-AIC boards via `crosfleet dut lease` to
-coordinate exclusive access with other developers.
-
-> **Warning (Known Limitation — b/588401968)**: `crosfleet dut lease` currently
-> reserves boards in Scheduke, whereas the `ec-dagwood-*-nightly` LUCI builders
-> schedule tasks directly to Swarming. Until Device Manager / Scheduke
-> scheduling is unified, an active lease does **not** block a scheduled nightly
-> build (07:00 UTC) or manually triggered `bb add` build from running on the
-> leased board. Check the Swarming bot list to confirm the bot is idle before
-> running interactive tests.
+coordinate exclusive access with other developers and scheduled CI builders.
 
 *   For leasing full Chromebook or Android (ALOS) DUTs, see
     [`lease_and_test_ec.md`](./lease_and_test_ec.md).
@@ -116,48 +108,66 @@ boards while your lease is active.
     BOARD_SERIAL="<BOARD_SERIAL>"   # dut_id without the "dagwood-" prefix
     ```
 
-2.  **(Optional) Update Dagwood STM32 fixture firmware over USB DFU first**:
-    Run DFU flashing non-interactively (without `-t`) before starting an
-    interactive shell. Combining `-t` with `-v /dev:/dev` fails on Satlab's
-    `runc` (`open /dev/console: no such device`), while running DFU outside the
-    interactive shell lets `libusb`/`udev` track USB re-enumeration across DFU
-    resets without needing to exit and re-enter the container afterward:
+2.  **(Optional) Update Dagwood STM32 fixture firmware over USB DFU first**: Run
+    DFU flashing non-interactively (without `-t`) before starting an interactive
+    shell, mounting `/dev/bus/usb` and `/run/udev:ro` with USB-only device
+    cgroup rules (`c 189:* rw`) and dropped capabilities. Keep `--net=host` here
+    so `libusb` receives udev hotplug events and containers share the
+    `\0dagwood-dfu.lock` abstract socket. Do **not** pass
+    `-w /workspace/src/platform/dagwood`, because Docker pre-creates an empty
+    working directory before `entrypoint.sh` initializes a fresh workspace:
+
     ```bash
     docker run --rm \
-      --privileged \
+      --cap-drop=ALL --cap-add=DAC_OVERRIDE \
+      --security-opt=no-new-privileges:true \
+      --device-cgroup-rule="c 189:* rw" \
       --net=host \
-      -v "/usr/local/ec-workspaces/${DUT_NAME}:/workspace" \
-      -v /dev:/dev \
-      -v /dev/shm:/dev/shm \
-      -v /run/udev:/run/udev:ro \
-      ec-builder:latest \
-      bash -c "cd /workspace/src/platform/dagwood && ./build_from_chroot.py -f --flasher dfu --board-id ${BOARD_SERIAL}"
-    ```
-
-3.  **Launch an isolated interactive `ec-builder` container scoped to your leased board**:
-    For an interactive `-it` shell on Satlab, mount `/dev/bus/usb` and the
-    currently enumerated `/dev/ttyACM*` nodes instead of `/dev:/dev`:
-    ```bash
-    docker run -it --rm \
-      --privileged \
-      --net=host \
-      -e "DAGWOOD_BOARD_ID=${BOARD_SERIAL}" \
-      -v "/usr/local/ec-workspaces/${DUT_NAME}:/workspace" \
+      -v "/usr/local/ec-workspaces/${DUT_NAME:?}:/workspace" \
       -v /dev/bus/usb:/dev/bus/usb \
       -v /run/udev:/run/udev:ro \
-      $(for d in /sys/class/tty/ttyACM*; do [ -e "$d" ] && echo "-v /dev/${d##*/}:/dev/${d##*/}"; done) \
+      ec-builder:latest \
+      /workspace/src/platform/dagwood/build_from_chroot.py -f --force --flasher dfu --board-id "${BOARD_SERIAL:?}"
+    ```
+
+3.  **Launch an interactive `ec-builder` container scoped to your leased
+    board**: For an interactive `-it` shell on Satlab, omit `--net=host`, mount
+    `/dev/bus/usb` and only the `/dev/ttyACM*` nodes matching
+    `${BOARD_SERIAL:?}` with per-device `rw` cgroup rules, and fail closed if no
+    matching TTY nodes are found. Note that mounting `/dev/bus/usb` with
+    `c 189:* rw` still relies on cooperative `--board-id` checks across neighbor
+    Dagwood boards:
+
+    ```bash
+    tty_args=()
+    for d in /sys/class/tty/ttyACM*; do
+      if [ -e "$d" ] && [ "$(cat "$d/device/../serial" 2>/dev/null)" = "${BOARD_SERIAL:?}" ]; then
+        tty_args+=(-v "/dev/${d##*/}:/dev/${d##*/}" --device-cgroup-rule="c $(cat "$d/dev") rw")
+      fi
+    done
+    [ "${#tty_args[@]}" -gt 0 ] || { echo "No /dev/ttyACM* nodes found for ${BOARD_SERIAL:?}" >&2; false; }
+    docker run -it --rm \
+      --cap-drop=ALL --cap-add=DAC_OVERRIDE \
+      --security-opt=no-new-privileges:true \
+      --device-cgroup-rule="c 189:* rw" \
+      -e "DAGWOOD_BOARD_ID=${BOARD_SERIAL:?}" \
+      -v "/usr/local/ec-workspaces/${DUT_NAME:?}:/workspace" \
+      -v /dev/bus/usb:/dev/bus/usb \
+      -v /run/udev:/run/udev:ro \
+      "${tty_args[@]}" \
       ec-builder:latest \
       bash
     ```
 
 4.  **Run tests inside the container with `--board-id`**:
+
     ```bash
     # Confirm your leased board is attached (prints its sysfs serial path):
-    grep -l "${DAGWOOD_BOARD_ID}" /sys/bus/usb/devices/*/serial
+    grep -Fxl -- "${DAGWOOD_BOARD_ID:?}" /sys/bus/usb/devices/*/serial
 
     # Run Twister / Dagwood tests on your leased board only:
     cd /workspace/src/platform/ec
-    ./dagwood --board-id "${DAGWOOD_BOARD_ID}" -p it8xxx2/it82002aw --sram -T zephyr/test/ec-aic
+    ./dagwood --board-id "${DAGWOOD_BOARD_ID:?}" -p it8xxx2/it82002aw --sram -T zephyr/test/ec-aic
     ```
 
 ---
