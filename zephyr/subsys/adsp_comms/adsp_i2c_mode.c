@@ -11,6 +11,7 @@
 #include "gpio.h"
 #include "hooks.h"
 #include "i2c.h"
+#include "system.h"
 
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
@@ -23,6 +24,7 @@ LOG_MODULE_REGISTER(adsp_comms, LOG_LEVEL_INF);
 
 static uint8_t rx_buf[ADSP_COMMS_I2C_PKT_SIZE];
 static uint8_t rx_idx;
+static bool target_registered;
 
 struct adsp_comms_msg {
 	uint8_t fid;
@@ -150,6 +152,7 @@ void board_chipset_startup_i2c_target(void)
 		LOG_ERR("Failed to register I2C target (err %d)", ret);
 		return;
 	}
+	target_registered = true;
 	disable_sleep(SLEEP_MASK_I2C_PERIPHERAL);
 }
 DECLARE_HOOK(HOOK_CHIPSET_STARTUP, board_chipset_startup_i2c_target,
@@ -162,6 +165,26 @@ static void adsp_i2c_init(void)
 	}
 }
 DECLARE_HOOK(HOOK_INIT, adsp_i2c_init, HOOK_PRIO_DEFAULT);
+
+/*
+ * Release the I2C peripheral sleep mask while the AP is suspended so the EC
+ * can enter deep sleep in S3. Keep I2C_PORT_ADSP in target mode because the
+ * ADSP remains powered and owns the bus; off-mode charging stays in S5 and
+ * does not invoke HOOK_CHIPSET_SUSPEND.
+ */
+static void adsp_i2c_suspend(void)
+{
+	enable_sleep(SLEEP_MASK_I2C_PERIPHERAL);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, adsp_i2c_suspend, HOOK_PRIO_DEFAULT);
+
+static void adsp_i2c_resume(void)
+{
+	if (target_registered) {
+		disable_sleep(SLEEP_MASK_I2C_PERIPHERAL);
+	}
+}
+DECLARE_HOOK(HOOK_CHIPSET_RESUME, adsp_i2c_resume, HOOK_PRIO_DEFAULT);
 
 /*
  * After the AP is powered-off turn back the I2C_PORT_ADSP to controller mode
@@ -184,6 +207,8 @@ void board_chipset_shutdown_complete_i2c_controller(void)
 		LOG_ERR("Failed to unregister I2C target (err %d)", ret);
 		return;
 	}
+	target_registered = false;
+	enable_sleep(SLEEP_MASK_I2C_PERIPHERAL);
 
 	/* Re-configure as a controller. */
 	LOG_INF("Configuring I2C_PORT_ADSP as Controller.");
@@ -192,7 +217,6 @@ void board_chipset_shutdown_complete_i2c_controller(void)
 		LOG_ERR("Failed to re-configure I2C controller (err %d)", ret);
 		return;
 	}
-	enable_sleep(SLEEP_MASK_I2C_PERIPHERAL);
 }
 DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN_COMPLETE,
 	     board_chipset_shutdown_complete_i2c_controller, HOOK_PRIO_DEFAULT);
