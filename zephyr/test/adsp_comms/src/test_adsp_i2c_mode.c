@@ -253,4 +253,48 @@ ZTEST_USER(adsp_i2c_mode, test_board_chipset_shutdown_complete_i2c_controller)
 	zassert_not_equal(i2c_target_unregister(i2c_dev, &target_cfg), 0);
 }
 
+/* Test releasing and restoring SLEEP_MASK_I2C_PERIPHERAL across suspend/resume
+ */
+ZTEST_USER(adsp_i2c_mode, test_suspend_resume_sleep_mask)
+{
+	const struct device *i2c_dev = i2c_get_device_for_port(I2C_PORT_ADSP);
+
+	zassert_not_null(i2c_dev);
+
+	/* Ensure starting from controller mode with target_registered false */
+	board_chipset_startup_i2c_target();
+	board_chipset_shutdown_complete_i2c_controller();
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL, 0);
+
+	/* Resume without an active target must not set sleep_mask */
+	hook_notify(HOOK_CHIPSET_RESUME);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL, 0);
+
+	/* Startup enters target mode and blocks deep sleep */
+	hook_notify(HOOK_CHIPSET_STARTUP);
+	zassert_not_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL,
+			  0);
+
+	/*
+	 * Suspend releases SLEEP_MASK_I2C_PERIPHERAL while keeping the port
+	 * in target mode (unregistering succeeds, then re-register for resume).
+	 */
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL, 0);
+	zassert_ok(i2c_target_unregister(i2c_dev, &target_cfg));
+	zassert_ok(i2c_target_register(i2c_dev, &target_cfg));
+
+	/* Resume restores SLEEP_MASK_I2C_PERIPHERAL while target is active */
+	hook_notify(HOOK_CHIPSET_RESUME);
+	zassert_not_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL,
+			  0);
+
+	/* Suspend followed by shutdown unregisters target and keeps sleep OK */
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL, 0);
+	hook_notify(HOOK_CHIPSET_SHUTDOWN_COMPLETE);
+	zassert_not_equal(i2c_target_unregister(i2c_dev, &target_cfg), 0);
+	zassert_equal(atomic_get(&sleep_mask) & SLEEP_MASK_I2C_PERIPHERAL, 0);
+}
+
 ZTEST_SUITE(adsp_i2c_mode, NULL, NULL, test_before, NULL, NULL);
