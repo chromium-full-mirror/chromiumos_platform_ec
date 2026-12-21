@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 import collections
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import dataclasses
 import datetime
 import errno
@@ -17,9 +17,11 @@ import io
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import tty
 import types
 from typing import BinaryIO, Literal
@@ -1785,6 +1787,193 @@ class RunDeviceTestsTest(unittest.TestCase):
             console_port=10000,
         )
         run_device_tests.validate_args_combination(args)
+
+    def _prepare_fpmcu_metadata_directory(
+        self,
+        content_by_filename: Mapping[str, str],
+    ) -> Path:
+        """Creates temporary FPMCU metadata and output directories.
+
+        Patches ``ZEPHYR_FPMCU_DIR`` and ``tempfile.gettempdir`` so
+        ``build_zephyr`` reads only the test-provided metadata files and writes
+        ``test.conf`` into an isolated output directory.
+
+        Args:
+            content_by_filename: Mapping from filename under the FPMCU directory
+                to its UTF-8 text content.
+
+        Returns:
+            Path to the isolated temporary output directory where ``test.conf``
+            will be written.
+        """
+        temporary_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, temporary_root)
+        fpmcu_directory = temporary_root / "fpmcu"
+        output_directory = temporary_root / "out"
+        fpmcu_directory.mkdir()
+        output_directory.mkdir()
+        (fpmcu_directory / "prj_hw_tests.conf").write_text(
+            "CONFIG_BASE=y\n", encoding="utf-8"
+        )
+        for filename, content in content_by_filename.items():
+            (fpmcu_directory / filename).write_text(content, encoding="utf-8")
+        self.enterContext(
+            mock.patch.object(
+                run_device_tests, "ZEPHYR_FPMCU_DIR", str(fpmcu_directory)
+            )
+        )
+        self.enterContext(
+            mock.patch.object(
+                tempfile,
+                "gettempdir",
+                autospec=True,
+                return_value=str(output_directory),
+            )
+        )
+        return output_directory
+
+    def test_given_tests_yaml_when_build_zephyr_then_loads_configs(
+        self,
+    ) -> None:
+        output_directory = self._prepare_fpmcu_metadata_directory(
+            {
+                "tests.yaml": (
+                    "tests:\n"
+                    "  aes:\n"
+                    "    extra_conf_files:\n"
+                    "      - prj_hw_tests.conf\n"
+                    "    extra_configs:\n"
+                    "      - CONFIG_HW_TEST_AES=y\n"
+                ),
+            }
+        )
+
+        command = run_device_tests.build_zephyr(
+            run_device_tests.TestConfig(test_name="aes"),
+            "helipilot",
+            [],
+        )
+
+        overlay_path = output_directory / "test.conf"
+        self.assertEqual(
+            command,
+            [
+                "zmake",
+                "build",
+                "helipilot",
+                "--clobber",
+                f"-DOVERLAY_CONFIG={overlay_path}",
+            ],
+        )
+        self.assertEqual(
+            overlay_path.read_text(encoding="utf-8"),
+            "CONFIG_BASE=y\nCONFIG_HW_TEST_AES=y\n",
+        )
+
+    def test_given_legacy_testcase_yaml_when_build_zephyr_then_falls_back(
+        self,
+    ) -> None:
+        output_directory = self._prepare_fpmcu_metadata_directory(
+            {
+                "testcase.yaml": (
+                    "tests:\n"
+                    "  crc:\n"
+                    "    extra_configs:\n"
+                    "      - CONFIG_HW_TEST_CRC=y\n"
+                ),
+            }
+        )
+
+        command = run_device_tests.build_zephyr(
+            run_device_tests.TestConfig(test_name="crc"),
+            "helipilot",
+            [],
+        )
+
+        overlay_path = output_directory / "test.conf"
+        self.assertEqual(command[-1], f"-DOVERLAY_CONFIG={overlay_path}")
+        self.assertEqual(
+            overlay_path.read_text(encoding="utf-8"),
+            "CONFIG_HW_TEST_CRC=y\n",
+        )
+
+    def test_given_both_yaml_files_when_build_zephyr_then_prefers_tests_yaml(
+        self,
+    ) -> None:
+        output_directory = self._prepare_fpmcu_metadata_directory(
+            {
+                "tests.yaml": (
+                    "tests:\n"
+                    "  aes:\n"
+                    "    extra_configs:\n"
+                    "      - CONFIG_FROM_TESTS_YAML=y\n"
+                ),
+                "testcase.yaml": (
+                    "tests:\n"
+                    "  aes:\n"
+                    "    extra_configs:\n"
+                    "      - CONFIG_FROM_TESTCASE_YAML=y\n"
+                ),
+            }
+        )
+
+        run_device_tests.build_zephyr(
+            run_device_tests.TestConfig(test_name="aes"),
+            "helipilot",
+            [],
+        )
+
+        overlay_path = output_directory / "test.conf"
+        self.assertEqual(
+            overlay_path.read_text(encoding="utf-8"),
+            "CONFIG_FROM_TESTS_YAML=y\n",
+        )
+
+    def test_given_no_metadata_file_when_build_zephyr_then_raises_not_found(
+        self,
+    ) -> None:
+        self._prepare_fpmcu_metadata_directory({})
+
+        with self.assertRaises(FileNotFoundError) as error_context:
+            run_device_tests.build_zephyr(
+                run_device_tests.TestConfig(test_name="aes"),
+                "helipilot",
+                [],
+            )
+
+        self.assertEqual(
+            Path(error_context.exception.filename).name, "tests.yaml"
+        )
+
+    def test_given_missing_tests_section_when_build_zephyr_then_raises(
+        self,
+    ) -> None:
+        self._prepare_fpmcu_metadata_directory({"tests.yaml": "common: {}\n"})
+
+        with self.assertRaisesRegex(
+            ValueError, r'tests\.yaml file doesn\'t contain "tests" section'
+        ):
+            run_device_tests.build_zephyr(
+                run_device_tests.TestConfig(test_name="aes"),
+                "helipilot",
+                [],
+            )
+
+    def test_given_missing_test_when_build_zephyr_then_raises_value_error(
+        self,
+    ) -> None:
+        self._prepare_fpmcu_metadata_directory(
+            {"tests.yaml": "tests:\n  aes: {}\n"}
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, r"unknown not present in tests\.yaml"
+        ):
+            run_device_tests.build_zephyr(
+                run_device_tests.TestConfig(test_name="unknown"),
+                "helipilot",
+                [],
+            )
 
 
 if __name__ == "__main__":
