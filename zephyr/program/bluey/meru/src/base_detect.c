@@ -31,7 +31,7 @@ K_MUTEX_DEFINE(modify_base_detection_mutex);
 #define BASE_DETACH_TH_NORMAL_MV 1500
 
 #define BASE_ATTACH_TH_LID_MV 700
-#define BASE_DETACH_TH_LID_MV 780
+#define BASE_DETACH_TH_LID_MV 800
 
 static bool attached;
 static bool debouncing;
