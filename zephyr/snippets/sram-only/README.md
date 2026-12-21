@@ -15,7 +15,7 @@ automatically add this snippet to the underlying `twister` command.
 
     Alternatively, if a test should *only* ever be run from SRAM and never from
     flash, you can configure it explicitly by adding the `SNIPPET` to the
-    `extra_args` property in the `testcase.yaml`:
+    `extra_args` property in the `tests.yaml`:
 
     ```yaml
     tests:

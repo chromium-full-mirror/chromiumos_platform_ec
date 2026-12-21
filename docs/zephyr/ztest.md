@@ -22,7 +22,7 @@ Ask a question:
 
 Tests currently reside in [zephyr/test](https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/test/).
 When adding a new test it's possible to either create a new directory which
-includes a `testcase.yaml` or add a new entry to an existing `testcase.yaml` if
+includes a `tests.yaml` or add a new entry to an existing `tests.yaml` if
 the test is a slight variation of an existing test.
 
 ### How to decide where your tests should go?
@@ -31,7 +31,7 @@ If you're adding a new compilational unit, check your dependencies. Is this unit
 tied to an existing Kconfig? If so, it's possible that another test is already
 enabling it and linking your `.c` file. It's probably worth your time to simply
 add a new test suite to that existing test binary, or at the very least,
-creating a variant of the binary by adding a new entry in the `testcase.yaml`
+creating a variant of the binary by adding a new entry in the `tests.yaml`
 file.
 
 If this doesn't work, it's possible that you might need to create a new test
@@ -45,9 +45,9 @@ In the case of integration tests, any test under `zephyr/test` will serve as a
 good example. Alternatively, an example of a unit test can be found under
 [common/spi/flash_reg](https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/common/spi/flash_reg/).
 
-## The structure of the `testcase.yaml`
+## The structure of the `tests.yaml`
 
-The top level `testcase.yaml` uses the `test:` block to define the attributes
+The top level `tests.yaml` uses the `tests:` block to define the attributes
 for each test case. The optional `common:` block uses the same attributes as the
 test cases, but the attributes are applied to all test cases in the file. See
 [here](https://docs.zephyrproject.org/latest/develop/test/twister.html#test-cases)
@@ -144,7 +144,7 @@ For example:
 platform/ec$ ./twister -s drivers.default
 ```
 
-`drivers.default` is the test scenario named in the `testcase.yaml` file of
+`drivers.default` is the test scenario named in the `tests.yaml` file of
 the test directory under `zephyr/test/`, here `zephyr/test/drivers/`.
 
 ### Run all tests with coverage

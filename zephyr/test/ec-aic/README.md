@@ -61,7 +61,7 @@ This assumes you only have one Dagwood board connected to your host machine.
 
 ### Running a single test
 You can run just a single test by using the `-s <test_name>` option. Valid test
-names are found in the `testcase.yaml` files under the `zephyr/test/ec-aic`
+names are found in the `tests.yaml` files under the `zephyr/test/ec-aic`
 directory.
 
 ```bash

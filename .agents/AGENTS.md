@@ -236,7 +236,7 @@ For example:
 platform/ec$ ./twister -s drivers.default
 ```
 
-`drivers.default` is the test scenario named in the `testcase.yaml` file of
+`drivers.default` is the test scenario named in the `tests.yaml` file of
 the test directory under `zephyr/test/`, here `zephyr/test/drivers/`.
 
 ### Run all tests with coverage
