@@ -176,6 +176,8 @@ static inline int fpc1025_disable_irq(const struct device *dev)
 static int fpc1025_set_mode(const struct device *dev,
 			    enum fingerprint_sensor_mode mode)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int rc = 0, rc_cmd;
 
 	switch (mode) {
@@ -210,6 +212,8 @@ static int fpc1025_set_mode(const struct device *dev,
 
 static int fpc1025_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct fpc1025_data *data = dev->data;
 	uint16_t id = 0;
 	int rc;
@@ -274,6 +278,8 @@ static int fpc1025_get_info(
 	struct fingerprint_image_frame_params image_frame_params_array[],
 	uint8_t *num_params)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct fpc1025_cfg *cfg = dev->config;
 	struct fpc1025_data *data = dev->data;
 	uint16_t id = 0;
@@ -317,6 +323,8 @@ static int fpc1025_get_info(
 
 static int fpc1025_config(const struct device *dev, fingerprint_callback_t cb)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct fpc1025_data *data = dev->data;
 
 	data->callback = cb;
@@ -327,6 +335,8 @@ static int fpc1025_config(const struct device *dev, fingerprint_callback_t cb)
 static int fpc1025_maintenance(const struct device *dev, uint8_t *buf,
 			       size_t size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct fpc1025_data *data = dev->data;
 	struct fp_sensor_info sensor_info;
 	uint64_t start;
@@ -454,6 +464,8 @@ static void fpc1025_irq(const struct device *dev, struct gpio_callback *cb,
 
 static int fpc1025_init_driver(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct fpc1025_cfg *cfg = dev->config;
 	struct fpc1025_data *data = dev->data;
 	int ret;

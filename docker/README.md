@@ -9,8 +9,7 @@ run Twister-based tests.
 
 When entering the container, `entrypoint.sh` populates `/workspace` from the
 repositories cached in the image on first run and leaves existing checkouts
-untouched on subsequent entries. Pass `--update` to pull the latest upstream
-changes.
+untouched on subsequent entries.
 
 ## Documentation
 
@@ -21,6 +20,8 @@ changes.
 *   **[`SATLAB.md`](./SATLAB.md)**: Provisioning a Satlab test station,
     deploying and persisting `ec-builder`, and automated Artifact Registry
     publishing.
+*   **[`../docs/dagwood_leasing.md`](../docs/dagwood_leasing.md)**: Leasing
+    Satlab-attached Dagwood EC devboards via `crosfleet`.
 
 ---
 
@@ -30,9 +31,9 @@ The workspace directory structure matches standard expectations of ChromiumOS
 `zmake` module lookups, using a `src/` nested repository layout:
 *   `Dockerfile`: Builds the optimized Ubuntu-based environment with compiler
     pre-requisites.
-*   `entrypoint.sh`: Runs on container startup to populate/update checkouts,
-    initialize python virtual environments, and auto-install `.vpython3`
-    dependencies.
+*   `entrypoint.sh`: Runs on container startup to populate missing checkouts
+    from the image cache, initialize the Python virtual environment, and
+    configure editable `zmake`.
 *   `compose.yaml`: How the container runs: its workspace mount, hardware
     access, and named task services.
 *   `run_docker.sh`: Starts the container with `docker compose run --rm`.
@@ -99,13 +100,12 @@ Or using the helper script:
 > do not start the container with `docker compose up` or `docker compose
 > start`.
 
-> **Updating Repositories**: Container startup skips remote git checks by
-> default so existing checkouts launch immediately and local state is left
-> untouched. Pass `--update` to pull the latest upstream changes across all
-> workspace repositories:
-> ```bash
-> ./run_docker.sh --update
-> ```
+> **Updating Repositories**: Container startup never modifies existing git
+> checkouts so local edits and commits stay untouched and startup remains fast
+> and offline-friendly. To refresh repositories in a standalone `workspace/`,
+> either run `git fetch` / `git rebase` manually inside the repositories under
+> `workspace/src/` or rebuild the Docker image (`docker compose build
+> --no-cache`) and re-populate a clean `workspace/src/`.
 
 ### 3. Hardware Access (Flashing and Device Testing)
 The container, as configured by `compose.yaml`, can access the host's USB
@@ -188,15 +188,18 @@ run directly with `docker compose run --rm <service>`:
 
 ## Local Development vs. CI
 
-For local development, build the Docker image locally and run it without
-passing `--update`. Because the container mounts the persistent local
-`workspace/` directory rather than the outer checkout, incremental development
-via Docker requires making (or syncing) code changes in `workspace/` and
-copying build outputs out of `workspace/`. Skipping `--update` keeps existing
-checkouts and local edits untouched for fast, offline startup.
+For local development, build the Docker image locally and launch it with
+`./run_docker.sh` or `docker compose run --rm`. Because the container mounts
+the persistent local `workspace/` directory rather than the outer checkout,
+incremental development via Docker requires making (or syncing) code changes in
+`workspace/` and copying build outputs out of `workspace/`. Existing checkouts
+and local edits are never modified by `entrypoint.sh`.
 
-CI workflows can download a prebuilt Docker image independently of the host
-SDK checkout and always pass `--update`. On initial run, this populates the
-workspace checkouts from the image cache and then fetches the latest upstream
-changes before running builds or tests. See [`SATLAB.md`](./SATLAB.md) for
+CI workflows download a prebuilt Docker image independently of the host SDK
+checkout. On initial run, `entrypoint.sh` populates the workspace checkouts
+from the image cache, and the LUCI recipe ([`test_dagwood_firmware`])
+explicitly syncs each repository to a pinned `chromiumos/manifest` snapshot
+commit before running builds or tests. See [`SATLAB.md`](./SATLAB.md) for
 deploying and running `ec-builder` on Satlab bots.
+
+[`test_dagwood_firmware`]: https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:infra/recipes/recipes/test_dagwood_firmware.py

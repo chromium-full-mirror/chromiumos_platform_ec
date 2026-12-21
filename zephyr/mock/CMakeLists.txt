@@ -11,7 +11,7 @@ zephyr_library_sources_ifdef(CONFIG_MOCK_ROLLBACK
 	${PLATFORM_EC}/common/mock/rollback_mock.c)
 zephyr_library_sources_ifdef(CONFIG_MOCK_OTP otpi_mock.c)
 
-if(CONFIG_PLATFORM_EC AND NOT CONFIG_USBC_SS_MUX)
+if(CONFIG_PLATFORM_EC AND NOT CONFIG_PLATFORM_EC_USBC_SS_MUX)
   zephyr_library_sources(usb_mux.c)
 endif()
 

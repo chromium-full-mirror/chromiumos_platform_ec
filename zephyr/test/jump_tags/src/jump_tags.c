@@ -26,6 +26,10 @@
 
 static bool chip_pre_jump_called;
 static bool arch_pre_jump_called;
+static enum ec_image expected_hook_image_copy = EC_IMAGE_UNKNOWN;
+static enum ec_image expected_post_hook_image_copy = EC_IMAGE_UNKNOWN;
+
+void jump_to_image(uintptr_t init_addr, enum ec_image copy);
 
 void (*add_tag_func)(void);
 
@@ -45,30 +49,48 @@ static void system_before(void *data)
 {
 	chip_pre_jump_called = false;
 	arch_pre_jump_called = false;
+	expected_hook_image_copy = EC_IMAGE_UNKNOWN;
+	expected_post_hook_image_copy = EC_IMAGE_UNKNOWN;
 
 	add_tag_func = NULL;
 	system_common_pre_init();
 	system_set_shrspi_image_copy(EC_IMAGE_RO);
 }
 
-static void do_fake_sysjump(void)
+static void run_fake_jump(enum ec_image target_image)
 {
 	jmp_buf env;
-	enum ec_image target_image = system_get_image_copy() == EC_IMAGE_RO ?
-					     EC_IMAGE_RW :
-					     EC_IMAGE_RO;
+	enum ec_image source_image = system_get_image_copy();
+
+	chip_pre_jump_called = false;
+	arch_pre_jump_called = false;
+	expected_hook_image_copy = source_image;
+	expected_post_hook_image_copy =
+		target_image == EC_IMAGE_UNKNOWN ? source_image : target_image;
 
 	if (!setjmp(env)) {
 		system_fake_setenv(&env);
-		system_run_image_copy(target_image);
+		if (target_image == EC_IMAGE_UNKNOWN) {
+			jump_to_image(system_get_lfw_address(),
+				      EC_IMAGE_UNKNOWN);
+		} else {
+			system_run_image_copy(target_image);
+		}
 		zassert_unreachable();
 	}
 
 	zassert_true(chip_pre_jump_called);
 	zassert_true(arch_pre_jump_called);
+	zassert_equal(system_get_image_copy(), expected_post_hook_image_copy);
+}
 
-	system_set_shrspi_image_copy(target_image);
-	zassert_equal(system_get_image_copy(), target_image);
+static void do_fake_sysjump(void)
+{
+	enum ec_image target_image = system_get_image_copy() == EC_IMAGE_RO ?
+					     EC_IMAGE_RW :
+					     EC_IMAGE_RO;
+
+	run_fake_jump(target_image);
 }
 
 static void add_max_jump_tag(void)
@@ -129,6 +151,11 @@ static void test_sysjump_hook(void)
 		     "HOOK_SYSJUMP executed with interrupts disabled!");
 	zassert_false(chip_pre_jump_called);
 	zassert_false(arch_pre_jump_called);
+	if (expected_hook_image_copy != EC_IMAGE_UNKNOWN) {
+		zassert_equal(
+			system_get_image_copy(), expected_hook_image_copy,
+			"system_get_image_copy() changed before HOOK_SYSJUMP");
+	}
 
 	if (add_tag_func)
 		add_tag_func();
@@ -149,6 +176,11 @@ __override void chip_pre_system_jump(void)
 		arch_pre_jump_called,
 		"arch_pre_system_jump() executed before chip_pre_system_jump()!");
 	chip_pre_jump_called = true;
+	if (expected_post_hook_image_copy != EC_IMAGE_UNKNOWN) {
+		zassert_equal(
+			system_get_image_copy(), expected_post_hook_image_copy,
+			"system_get_image_copy() not updated after HOOK_SYSJUMP");
+	}
 }
 
 __override void arch_pre_system_jump(void)
@@ -218,6 +250,21 @@ ZTEST(jump_tags, test_add_basic_jump_tag)
 	do_fake_sysjump();
 	check_for_jump_tag(TEST_BASIC_JUMP_TAG,
 			   sizeof(struct test_basic_jump_data_struct));
+}
+
+ZTEST(jump_tags, test_image_copy_updated_after_hook)
+{
+	zassert_equal(system_get_image_copy(), EC_IMAGE_RO);
+	do_fake_sysjump();
+	zassert_equal(system_get_image_copy(), EC_IMAGE_RW);
+	do_fake_sysjump();
+	zassert_equal(system_get_image_copy(), EC_IMAGE_RO);
+}
+
+ZTEST(jump_tags, test_raw_addr_jump_preserves_image_copy)
+{
+	zassert_equal(system_get_image_copy(), EC_IMAGE_RO);
+	run_fake_jump(EC_IMAGE_UNKNOWN);
 }
 
 ZTEST_SUITE(jump_tags, NULL, NULL, system_before, NULL, NULL);

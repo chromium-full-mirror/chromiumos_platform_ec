@@ -28,6 +28,12 @@ GPIO_WP: Miscellaneous.Button @ gpioa 4
     init:
         ReleaseOnReset false
 
+GPIO_SLP: Miscellaneous.Button @ gpioa 0
+    invert: true
+    -> gpioa@0
+    init:
+        ReleaseOnReset false
+
 GPIO_TRANSPORT_SEL: Miscellaneous.Button @ gpio4 3
     invert: true
     -> gpio4@3

@@ -370,6 +370,8 @@ static void egis630_irq(const struct device *dev, struct gpio_callback *cb,
 
 static int egis630_init_driver(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct egis630_cfg *cfg = dev->config;
 	struct egis630_data *data = dev->data;
 	int ret;

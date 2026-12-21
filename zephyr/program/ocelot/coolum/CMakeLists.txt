@@ -4,4 +4,5 @@
 
 zephyr_library_sources("src/board_power.c")
 zephyr_library_sources("src/led.c")
+zephyr_library_sources("src/prochot.c")
 zephyr_library_sources("src/fan.c")

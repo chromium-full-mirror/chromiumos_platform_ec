@@ -480,7 +480,9 @@ static void rwsig_before(void *f)
 	const static char fake_rw[4096] = {};
 
 	/* Use crec_flash_physical_* instead of crec_flash_* to avoid RWSIG
-	 * check. */
+	 * check. Reset emulated protection in case an earlier test enabled it.
+	 */
+	cros_flash_emul_protect_reset();
 	crec_flash_physical_erase(CONFIG_EC_WRITABLE_STORAGE_OFF,
 				  CONFIG_RW_SIZE);
 

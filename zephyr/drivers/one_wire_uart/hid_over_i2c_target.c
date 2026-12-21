@@ -205,6 +205,8 @@ static const struct i2c_target_callbacks target_callbacks = {
 
 static int hid_i2c_target_register(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct i2c_target_dev_config *cfg = dev->config;
 	struct i2c_target_data *data = dev->data;
 
@@ -213,6 +215,8 @@ static int hid_i2c_target_register(const struct device *dev)
 
 static int hid_i2c_target_unregister(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct i2c_target_dev_config *cfg = dev->config;
 	struct i2c_target_data *data = dev->data;
 
@@ -226,6 +230,8 @@ static DEVICE_API(i2c_target, api_funcs) = {
 
 static int hid_i2c_target_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct i2c_target_dev_config *cfg = dev->config;
 
 	/* Check I2C controller ready. */
@@ -239,6 +245,8 @@ static int hid_i2c_target_init(const struct device *dev)
 void hid_i2c_touchpad_add(const struct device *dev,
 			  const struct usb_hid_touchpad_report *report)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct i2c_target_dev_config *cfg = dev->config;
 	struct i2c_target_data *data = dev->data;
 

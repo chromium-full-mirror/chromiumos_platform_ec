@@ -533,6 +533,8 @@ static void fpc1145_irq(const struct device *dev, struct gpio_callback *cb,
 
 static int fpc1145_init_driver(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct fpc1145_cfg *cfg = dev->config;
 	struct fpc1145_data *data = dev->data;
 	int ret;

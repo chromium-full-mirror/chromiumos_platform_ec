@@ -53,3 +53,20 @@ if("${ARCH}" STREQUAL "riscv")
     set_property(TARGET compiler-cpp APPEND PROPERTY required "-D_GNU_SOURCE")
   endif()
 endif()
+
+if(NOT CONFIG_NATIVE_BUILD)
+  # Emit address-significance tables so lld --icf=safe can fold identical
+  # functions without breaking function-pointer equality.
+  set(clang_size_flags -faddrsig)
+  if(NOT CONFIG_CPP_EXCEPTIONS AND NOT CONFIG_ARCH_STACKWALK)
+    list(APPEND clang_size_flags -fno-unwind-tables)
+  endif()
+  if("${ARCH}" STREQUAL "x86" AND NOT CONFIG_X86_64 AND NOT CONFIG_X86_SSE)
+    # Clang equivalent of GCC's -mpreferred-stack-boundary=2 in arch/x86/ia32.cmake.
+    list(APPEND clang_size_flags -mstack-alignment=4)
+  endif()
+  # Set on TARGET compiler directly (not via set_compiler_property) so C/C++
+  # flags do not propagate through DIRECTORY inheritance to asm or linker.
+  set_property(TARGET compiler APPEND PROPERTY optimization_size ${clang_size_flags})
+  set_property(TARGET compiler APPEND PROPERTY optimization_size_aggressive ${clang_size_flags})
+endif()

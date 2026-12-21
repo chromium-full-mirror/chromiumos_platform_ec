@@ -974,6 +974,7 @@ static void heci_process_bus_message(struct heci_bus_msg_t *msg)
 	/* should never get this */
 	case HECI_BUS_MSG_CLIENT_DISCONNECT_RESP:
 		LOG_ERR("receiving DISCONNECT_RESP message");
+		break;
 	default:
 		break;
 	}
@@ -1301,18 +1302,16 @@ static int heci_handler(uint32_t drbl)
 		goto out;
 	}
 
-	/*
-	 * Flush any transfers that were deferred across a prior host suspend
-	 * entry before processing the newly arrived host message, and again
-	 * after heci_process_message() in case an incoming
-	 * HECI_BUS_MSG_FLOW_CONTROL message replenished conn->host_buffers.
-	 * Keep ack_host() after both so the host does not send another message
-	 * before the current one finishes processing.
-	 */
-	heci_retry_pending_transfers();
-
 	heci_process_message(heci_msg);
 
+	/*
+	 * Flush any transfers deferred across a prior host suspend after
+	 * processing the incoming message: reset/disconnect/new-request
+	 * handlers clear stale pending state first, while resume notifications
+	 * or HECI_BUS_MSG_FLOW_CONTROL replenish credits before retrying.
+	 * Keep ack_host() after both so the host is held off until processing
+	 * and retries complete.
+	 */
 	heci_retry_pending_transfers();
 
 out:

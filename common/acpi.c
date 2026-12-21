@@ -264,7 +264,7 @@ int acpi_ap_to_ec(int is_cmd, uint8_t value, uint8_t *resultptr)
 		case EC_ACPI_MEM_TEST_COMPLIMENT:
 			result = 0xff - acpi_mem_test;
 			break;
-#ifdef CONFIG_KEYBOARD_BACKLIGHT
+#ifdef CONFIG_PLATFORM_EC_KEYBOARD_BACKLIGHT
 		case EC_ACPI_MEM_KEYBOARD_BACKLIGHT:
 			result = kblight_get();
 			break;
@@ -383,7 +383,7 @@ int acpi_ap_to_ec(int is_cmd, uint8_t value, uint8_t *resultptr)
 			battery_memmap_set_index(data);
 			break;
 #endif
-#ifdef CONFIG_KEYBOARD_BACKLIGHT
+#ifdef CONFIG_PLATFORM_EC_KEYBOARD_BACKLIGHT
 		case EC_ACPI_MEM_KEYBOARD_BACKLIGHT: {
 			char ts_str[PRINTF_TIMESTAMP_BUF_SIZE];
 			/*

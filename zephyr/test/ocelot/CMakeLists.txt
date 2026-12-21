@@ -30,4 +30,15 @@ if(CONFIG_TEST_OCELOT_BLANC_BOARD)
 		src/blanc_fan_test.c)
 endif()
 
+target_sources_ifdef(CONFIG_TEST_OCELOT_BIANCO_KEYBOARD app PRIVATE
+	${PLATFORM_EC_PROGRAM_DIR}/ocelot/bianco/src/keyboard_customization.c
+	src/bianco_keyboard_test.c
+)
+
+# suspend_resume.c is #included by its test so its static functions are
+# reachable, so only the test file is listed here.
+target_sources_ifdef(CONFIG_TEST_OCELOT_BIANCO_SUSPEND_RESUME app PRIVATE
+	src/bianco_suspend_resume_test.c
+)
+
 set_compiler_property(APPEND PROPERTY coverage -O0)

@@ -878,7 +878,6 @@ static void anx7447_dump_registers(int port)
 		ccprintf("  %-26s(ALT/0x%02x) =   0x%02x\n",
 			 anx7447_alt_regs[i].name, anx7447_alt_regs[i].addr,
 			 (uint8_t)val);
-		cflush();
 	}
 }
 #endif /* defined(CONFIG_CMD_TCPC_DUMP) */

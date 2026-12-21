@@ -39,6 +39,8 @@ static const struct device *const flash_controller =
 static int cros_flash_write(const struct device *dev, int offset, int size,
 			    const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 
 	if (data->protection.control_access_blocked) {
@@ -50,7 +52,7 @@ static int cros_flash_write(const struct device *dev, int offset, int size,
 	 * chance to go back to hook task to touch watchdog. Reload watchdog
 	 * on each flash write to prevent the reset.
 	 */
-	if (IS_ENABLED(CONFIG_PLATFORM_EC_WATCHDOG))
+	if (IS_ENABLED(CONFIG_WATCHDOG))
 		watchdog_reload();
 
 	return flash_write(flash_controller, offset, src_data, size);
@@ -58,13 +60,15 @@ static int cros_flash_write(const struct device *dev, int offset, int size,
 
 static int cros_flash_erase(const struct device *dev, int offset, int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 
 	if (data->protection.control_access_blocked) {
 		return -EACCES;
 	}
 
-	if (IS_ENABLED(CONFIG_PLATFORM_EC_WATCHDOG))
+	if (IS_ENABLED(CONFIG_WATCHDOG))
 		watchdog_reload();
 
 	return flash_erase(flash_controller, offset, size);
@@ -169,6 +173,8 @@ static int cros_flash_flags_to_sectors(const struct device *dev,
 static int cros_flash_protect_at_boot(const struct device *dev,
 				      uint32_t new_flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 	int err, first_err = 0;
 	uint32_t enable_mask = 0, disable_mask = 0;
@@ -306,6 +312,8 @@ static int cros_flash_disable_wp_all(const struct device *dev)
 
 static int cros_flash_get_protect(const struct device *dev, int bank)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 	uint32_t protected_mask;
 	int err;
@@ -345,6 +353,8 @@ static int rdp_is_enabled(const struct device *dev)
 
 static uint32_t cros_flash_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 	uint32_t flags = 0;
 
@@ -399,6 +409,8 @@ static int disable_control_register(const struct device *dev)
 
 static int cros_flash_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int err;
 
 	err = disable_option_bytes(dev);
@@ -420,17 +432,19 @@ static int cros_flash_restore_state(const struct device *dev,
 				    uint32_t prot_flags)
 {
 	struct cros_flash_data *const data = DRV_DATA(dev);
-	int version, size;
 	const void *prev;
+	int version = 0;
+	int size = 0;
 
 	prev = system_get_jump_tag(FLASH_SYSJUMP_TAG, &version, &size);
+
+#ifdef CONFIG_CROS_FLASH_CUSTOM_JUMP_STRUCTURE
+	return decode_wp_after_sysjump(&data->protection, prot_flags, prev,
+				       size, version);
+#else
 	if (!prev)
 		return -ENODATA;
 
-#ifdef CONFIG_CROS_FLASH_CUSTOM_JUMP_STRUCTURE
-	return decode_wp_from_sysjump(&data->protection, prot_flags, prev, size,
-				      version);
-#else
 	if (version != CROS_FLASH_PROT_VERSION ||
 	    size != sizeof(struct cros_flash_protection)) {
 		return -ENOENT;
@@ -464,6 +478,8 @@ DECLARE_HOOK(HOOK_SYSJUMP, cros_flash_preserve_state, HOOK_PRIO_DEFAULT);
 
 static int cros_flash_driver_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_data *const data = DRV_DATA(dev);
 	uint32_t reset_flags = system_get_reset_flags();
 	uint32_t prot_flags = crec_flash_get_protect();

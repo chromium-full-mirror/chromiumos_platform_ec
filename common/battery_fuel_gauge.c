@@ -404,15 +404,6 @@ test_export_static int board_wakeup_cutoff_battery(void)
 #endif /* CONFIG_PLATFORM_EC_BATTERY_WAKEUP_CUT_OFF */
 #endif /* !CONFIG_FUEL_GAUGE */
 
-__overridable bool board_battery_cutoff_succeeded(void)
-{
-	/*
-	 * Default: assume cutoff succeeds immediately after the command
-	 * is accepted.
-	 */
-	return true;
-}
-
 #ifndef TEST_BATTERY_CONFIG
 enum ec_error_list battery_sleep_fuel_gauge(void)
 {
@@ -434,27 +425,78 @@ enum ec_error_list battery_sleep_fuel_gauge(void)
 static enum ec_error_list battery_get_fet_status_regval(int *regval)
 {
 	const struct board_batt_params *params = get_batt_params();
-	int rv;
 	uint8_t data[6];
+	int read_len = 0;
+	int rv;
 
 	ASSERT(params);
 
 	/* Read the status of charge/discharge FETs */
 	if (params->fuel_gauge.flags & FUEL_GAUGE_FLAG_MFGACC) {
 		if (params->fuel_gauge.flags & FUEL_GAUGE_FLAG_MFGACC_SMB_BLOCK)
-			rv = sb_read_mfgacc_block(PARAM_OPERATION_STATUS,
-						  SB_ALT_MANUFACTURER_ACCESS,
-						  data, sizeof(data));
+			rv = sb_read_mfgacc_raw(PARAM_OPERATION_STATUS,
+						SB_ALT_MANUFACTURER_ACCESS,
+						true, data, sizeof(data),
+						&read_len);
 		else
-			rv = sb_read_mfgacc(PARAM_OPERATION_STATUS,
-					    SB_ALT_MANUFACTURER_ACCESS, data,
-					    sizeof(data));
-		/* Get the lowest 16bits of the OperationStatus() data */
+			rv = sb_read_mfgacc_raw(PARAM_OPERATION_STATUS,
+						SB_ALT_MANUFACTURER_ACCESS,
+						false, data, sizeof(data),
+						&read_len);
+		if (rv)
+			return rv;
+		/*
+		 * Get the lowest 16bits of the OperationStatus() data.
+		 * First two bytes of the response echo the command, so
+		 * make sure the response is long enough to hold the FET
+		 * status.
+		 */
+		if (read_len < 4)
+			return EC_ERROR_UNKNOWN;
 		*regval = data[2] | data[3] << 8;
-	} else
-		rv = sb_read(params->fuel_gauge.fet.reg_addr, regval);
+	} else {
+		rv = sb_read_raw(params->fuel_gauge.fet.reg_addr, regval);
+	}
 
 	return rv;
+}
+
+__overridable bool board_battery_cutoff_succeeded(void)
+{
+	const struct board_batt_params *params = get_batt_params();
+	int reg;
+
+	/*
+	 * Default: assume cutoff succeeds immediately after the command
+	 * is accepted, unless D-FET cutoff verification is enabled.
+	 */
+	if (!IS_ENABLED(CONFIG_PLATFORM_EC_BATTERY_CUTOFF_DFET_RETRY))
+		return true;
+
+	if (!params) {
+		CPRINTS("cutoff: no battery config");
+		return false;
+	}
+
+	/*
+	 * Read the FET status through raw i2c because sb_read*()
+	 * wrappers deny battery access while a cutoff is in progress.
+	 * The cutoff state machine polls this to verify whether the
+	 * battery cut off and to re-send the cutoff command if not.
+	 */
+	if (battery_get_fet_status_regval(&reg)) {
+		CPRINTS("cutoff: FET reg read failed");
+		return false;
+	}
+
+	if ((reg & params->fuel_gauge.fet.reg_mask) ==
+	    params->fuel_gauge.fet.disconnect_val) {
+		CPRINTS("cutoff: D-FET off (reg=0x%04x)", reg);
+		return true;
+	}
+
+	CPRINTS("cutoff: D-FET on (reg=0x%04x), re-send", reg);
+	return false;
 }
 
 test_mockable int battery_is_charge_fet_disabled(void)
@@ -468,6 +510,14 @@ test_mockable int battery_is_charge_fet_disabled(void)
 		/* Still don't know, so return here */
 		return -1;
 	}
+
+	/*
+	 * Don't wake the battery up after the cutoff completed, and
+	 * don't interfere with the ship mode re-send while the cutoff
+	 * is still in progress.
+	 */
+	if (sb_cutoff_or_in_progress())
+		return -1;
 
 	/*
 	 * If the CFET mask hasn't been defined, assume that it's not disabled.
@@ -518,6 +568,14 @@ enum battery_disconnect_state battery_get_disconnect_state(void)
 		/* Still don't know, so return here */
 		return BATTERY_DISCONNECT_ERROR;
 	}
+
+	/*
+	 * Don't wake the battery up after the cutoff completed, and
+	 * don't interfere with the ship mode re-send while the cutoff
+	 * is still in progress.
+	 */
+	if (sb_cutoff_or_in_progress())
+		return BATTERY_DISCONNECT_ERROR;
 
 	if (battery_get_fet_status_regval(&reg))
 		return BATTERY_DISCONNECT_ERROR;

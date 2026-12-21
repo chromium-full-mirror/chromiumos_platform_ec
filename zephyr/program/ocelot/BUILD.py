@@ -247,6 +247,14 @@ register_rtk59_project(
     ],
 )
 
+register_it8xxx2_project(
+    project_name="bianco",
+    chip="it8xxx2/it82002bw",
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
+)
+
 matsu = register_it8xxx2_project(
     project_name="matsu",
 )
@@ -293,6 +301,21 @@ register_ish_project(
     ],
 )
 
+register_ish_project(
+    project_name="bianco-ish",
+    boards=["ocelot"],
+    zephyr_board="intel_ish_5_8_0",
+    dts_overlays=[
+        here / "bianco-ish" / "project.overlay",
+    ],
+    kconfig_files=[
+        here / "bianco-ish" / "prj.conf",
+        here / "bianco-ish" / "motionsense.conf",
+        here / "dsp_comms.conf",
+        here / ".." / ".." / "ish.conf",
+    ],
+)
+
 ocicat = register_it8xxx2_project(
     project_name="ocicat",
     chip="it8xxx2/it82002bw",
@@ -324,24 +347,6 @@ register_rtk59_project(
 )
 
 register_it8xxx2_project(
-    project_name="libra",
-    chip="it8xxx2/it82002bw",
-    extra_kconfig_base_files=[
-        here / "rvp_program.conf",
-        here / "dsp_comms.conf",
-    ],
-)
-
-register_it8xxx2_project(
-    project_name="oncilla",
-    chip="it8xxx2/it82002bw",
-    extra_kconfig_base_files=[
-        here / "rvp_program.conf",
-        here / "dsp_comms.conf",
-    ],
-)
-
-register_it8xxx2_project(
     project_name="coolum",
     chip="it8xxx2/it82002bw",
     extra_kconfig_base_files=[
@@ -365,11 +370,11 @@ register_ish_project(
 
 # Note for reviews, do not let anyone edit these assertions, the addresses
 # must not change after the first RO release.
+assert_rw_fwid_DO_NOT_EDIT(project_name="bianco", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="blanc", addr=0x80144)
 assert_rw_fwid_DO_NOT_EDIT(project_name="hekla", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="heklas", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="kodkod", addr=0x80404)
-assert_rw_fwid_DO_NOT_EDIT(project_name="libra", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu_it82000", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-npcx", addr=0x80144)
@@ -378,6 +383,5 @@ assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-mchp", addr=0x40318)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ojal", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocicat", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-rtk", addr=0x80404)
-assert_rw_fwid_DO_NOT_EDIT(project_name="oncilla", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="pelion", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="coolum", addr=0x60098)

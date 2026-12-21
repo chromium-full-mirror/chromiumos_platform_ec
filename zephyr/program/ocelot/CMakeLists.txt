@@ -33,6 +33,10 @@ if(DEFINED CONFIG_BOARD_OCELOTRVP_MCHP)
 	zephyr_library_sources("src/rvp_usbc_runtime.c")
 endif()
 
+if(DEFINED CONFIG_BOARD_BIANCO)
+	project(bianco)
+endif()
+
 if(DEFINED CONFIG_BOARD_OJAL)
 	project(ojal)
 	zephyr_library_sources("ojal/src/board_power.c")
@@ -87,22 +91,8 @@ if(DEFINED CONFIG_BOARD_OCELOTRVP_RTK)
 	zephyr_library_sources("src/rvp_usbc_runtime.c")
 endif()
 
-if(DEFINED CONFIG_BOARD_ONCILLA)
-	project(oncilla)
-	zephyr_library_sources("src/rvp_board_id.c")
-	zephyr_library_sources("src/rvp_board_power.c")
-	zephyr_library_sources("src/rvp_usbc_runtime.c")
-endif()
-
 if(DEFINED CONFIG_BOARD_COOLUM)
 	project(coolum)
-endif()
-
-if(DEFINED CONFIG_BOARD_LIBRA)
-	project(libra)
-	zephyr_library_sources("src/rvp_board_id.c")
-	zephyr_library_sources("src/rvp_board_power.c")
-	zephyr_library_sources("src/rvp_usbc_runtime.c")
 endif()
 
 zephyr_include_directories("include/")

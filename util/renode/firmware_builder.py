@@ -42,6 +42,7 @@ EC_DIR = Path(__file__).parents[2].resolve()
 ZEPHYR_BOARDS = [
     "bloonchipper",
     "chudow",
+    "dartmonkey",
     "helipilot",
     "sanok",
 ]

@@ -1,0 +1,208 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	chosen {
+		cros-ec,keyboard = &kbd;
+	};
+
+	kblight: kblight {
+		compatible = "cros-ec,kblight-pwm";
+		pwms = <&pwm1 PWM_CHANNEL_1 PWM_HZ(324) PWM_POLARITY_NORMAL>;
+	};
+
+};
+
+/* Keyboard backlight, shares prescaler C4 with the LEDs (all 324 Hz) */
+&pwm1 {
+	status = "okay";
+	prescaler-cx = <PWM_PRESCALER_C4>;
+	pinctrl-0 = <&pwm1_gpa1_default>;
+	pinctrl-names = "default";
+};
+
+&vivaldi_kbd {
+	vivaldi-keys = <
+		KBD_RC(0, 2)	/* T1 */
+		KBD_RC(3, 2)	/* T2 */
+		KBD_RC(7, 15)	/* T3 */
+		KBD_RC(1, 13)	/* T4 */
+		KBD_RC(0, 9)	/* T5 */
+		KBD_RC(2, 3)	/* T6 */
+		KBD_RC(0, 7)	/* T7 */
+		KBD_RC(3, 12)	/* T8 */
+		KBD_RC(0, 8)	/* T9 */
+		KBD_RC(4, 15)	/* T10 */
+		KBD_RC(0, 11)	/* T11 */
+		KBD_RC(0, 12)	/* T12 */
+		KBD_RC(6, 7)	/* T13 */
+		KBD_RC(6, 1)	/* T14 */
+	>;
+
+	kbd_config_0: kbd-config-0 {
+		vivaldi-codes = <
+			VIVALDI_TK_BACK                 /* T1 */
+			VIVALDI_TK_HOME                 /* T2 */
+			VIVALDI_TK_OVERVIEW             /* T3 */
+			VIVALDI_TK_FULLSCREEN           /* T4 */
+			VIVALDI_TK_SNAPSHOT             /* T5 */
+			VIVALDI_TK_BRIGHTNESS_DOWN      /* T6 */
+			VIVALDI_TK_BRIGHTNESS_UP        /* T7 */
+			VIVALDI_TK_KBD_BKLIGHT_TOGGLE   /* T8 */
+			VIVALDI_TK_MICMUTE              /* T9 */
+			VIVALDI_TK_VOL_MUTE             /* T10 */
+			VIVALDI_TK_VOL_DOWN             /* T11 */
+			VIVALDI_TK_VOL_UP               /* T12 */
+			VIVALDI_TK_ACCESSIBILITY        /* T13 */
+			VIVALDI_TK_DICTATE              /* T14 */
+		>;
+		capabilities = <(VIVALDI_KEYBD_CAP_FUNCTION_KEYS |
+				VIVALDI_KEYBD_CAP_ASSISTANT_KEY)>;
+	};
+};
+
+&kbd {
+	status = "okay";
+
+	pinctrl-0 = <
+		&ksi0_default
+		&ksi1_default
+		&ksi2_default
+		&ksi3_default
+		&ksi4_default
+		&ksi5_default
+		&ksi6_default
+		&ksi7_default
+		&kso0_default
+		&kso1_default
+		&kso3_default
+		&kso4_default
+		&kso5_default
+		&kso6_default
+		&kso7_default
+		&kso8_default
+		&kso9_default
+		&kso10_default
+		&kso11_default
+		&kso12_default
+		&kso13_default
+		&kso14_default
+		&kso15_default
+	>;
+        pinctrl-1 = <
+		&ksi0_sleep
+		&ksi1_sleep
+		&ksi2_sleep
+		&ksi4_sleep
+		&ksi5_sleep
+		&ksi6_sleep
+		&ksi7_sleep
+		&kso0_sleep
+		&kso10_sleep
+		&kso11_sleep
+		&kso12_sleep
+		&kso13_sleep
+		&kso14_sleep
+		&kso15_sleep
+		&kso1_sleep
+		&kso2_sleep
+		&kso3_sleep
+		&kso4_sleep
+		&kso5_sleep
+		&kso6_sleep
+		&kso7_sleep
+		&kso8_sleep
+		&kso9_sleep
+	>;
+	pinctrl-names = "default", "sleep";
+	row-size = <8>;
+	col-size = <18>;
+	/* KSO2, KSO16 and KSO17 are driven by GPIOs */
+	kso-ignore-mask = <0x30004>;
+	kso16-gpios = <&gpiob 2 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+	debounce-down-ms = <15>;
+	debounce-up-ms = <15>;
+	actual-key-mask = <
+		0x53  /* C0 */
+		0x6f  /* C1 */
+		0x7d  /* C2 */
+		0x2d  /* C3 */
+		0xff  /* C4 */
+		0xef  /* C5 */
+		0xaf  /* C6 */
+		0xfd  /* C7 */
+		0xef  /* C8 */
+		0xd5  /* C9 */
+		0xe5  /* C10 */
+		0xfd  /* C11 */
+		0xef  /* C12 */
+		0xef  /* C13 */
+		0xcf  /* C14 */
+		0xb9  /* C15 */
+		0xfd  /* C16 */
+		0xc2  /* C17 */
+	>;
+
+	kso-gpio {
+		compatible = "cros-ec,col-gpio";
+		col-num = <2>;
+		col-gpios = <&gpioksol 2 GPIO_ACTIVE_LOW>;
+	};
+
+	/* KSO16 is routed to GPB2 instead of GPC3 */
+	kso16-gpio {
+		compatible = "cros-ec,col-gpio";
+		col-num = <16>;
+		col-gpios = <&gpiob 2 (GPIO_OPEN_DRAIN | GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+
+	kso17-gpio {
+		compatible = "cros-ec,col-gpio";
+		col-num = <17>;
+		col-gpios = <&gpioc 5 (GPIO_OPEN_DRAIN | GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		settle-time-us = <0>;
+	};
+
+	boot-keys {
+		compatible = "cros-ec,boot-keys";
+		down-arrow-rc = <KBD_RC(5, 16)>;
+		esc-rc = <KBD_RC(1, 1)>;
+		left-shift-rc = <KBD_RC(1, 0)>;
+		refresh-rc = <KBD_RC(3, 2)>;
+	};
+
+	runtime-keys {
+		compatible = "cros-ec,runtime-keys";
+		left-alt-rc = <KBD_RC(6, 2)>;
+		right-alt-rc = <KBD_RC(0, 10)>;
+		h-rc = <KBD_RC(5, 11)>;
+		r-rc = <KBD_RC(7, 6)>;
+	};
+
+	scancode-set2 {
+		compatible = "cros-ec,scancode-set2";
+
+		default {
+			col0-codes  = <0x0043 0x0012 0x0000 0x0000 0xe014 0x0000 0x0067 0x0000>;
+			col1-codes  = <0x005b 0x0076 0x0014 0x0075 0x0000 0x005d 0x0017 0x0000>;
+			col2-codes  = <0x0005 0x0000 0x007b 0x0006 0x0027 0xe07d 0x0011 0x0000>;
+			col3-codes  = <0x0061 0x0000 0x000b 0x004a 0x0000 0x0029 0x0000 0x0000>;
+			col4-codes  = <0x0031 0x004d 0xe04a 0x004b 0x005d 0x003d 0x0025 0x001d>;
+			col5-codes  = <0x0066 0x0073 0x0026 0x0064 0x0000 0x0022 0xe05a 0x0036>;
+			col6-codes  = <0x001f 0x0069 0x003e 0xe06c 0x0000 0x001b 0x0000 0x002d>;
+			col7-codes  = <0x0083 0x0000 0x007c 0x002c 0x001c 0x003c 0x000f 0x0049>;
+			col8-codes  = <0x0001 0x007d 0x0034 0x004e 0x0000 0x0024 0x006a 0x0045>;
+			col9-codes  = <0x0003 0x0000 0x001e 0x0000 0x003b 0x0000 0x0041 0x001a>;
+			col10-codes = <0xe011 0x0000 0x0046 0x0000 0x0000 0x002b 0x004c 0x002a>;
+			col11-codes = <0x0078 0x0000 0xe075 0x0072 0xe071 0x0033 0x000e 0x0055>;
+			col12-codes = <0x0007 0x0044 0xe069 0x000a 0x0000 0x006c 0x0015 0x0074>;
+			col13-codes = <0x0035 0x000c 0x007a 0x006b 0x0000 0x003a 0x0052 0x0021>;
+			col14-codes = <0x0023 0x0070 0x0032 0x0016 0x0000 0x0000 0x0079 0x0051>;
+			col15-codes = <0xe06b 0x0000 0x0000 0xe01f 0x0009 0x000d 0x0000 0x0004>;
+			col16-codes = <0xe07a 0x0000 0x0054 0x002e 0x0037 0xe072 0x0071 0x0042>;
+			col17-codes = <0x0000 0xe074 0x0000 0x0000 0x0000 0x0000 0x0059 0x005a>;
+		};
+	};
+};

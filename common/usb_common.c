@@ -707,7 +707,6 @@ void tcpc_dump_registers(int port, const struct tcpc_reg_dump_map *reg,
 				ccprintf("0x%04x\n", (uint16_t)val);
 			break;
 		}
-		cflush();
 	}
 }
 

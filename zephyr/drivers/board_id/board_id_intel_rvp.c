@@ -244,12 +244,16 @@ AP_PWRSEQ_STATE_EXIT_CALLBACK_DEFINE(ap_power_state_callback,
 
 static int rvp_board_id_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	rvp_config = dev->config;
 	return 0;
 }
 #else
 static int rvp_board_id_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	rvp_config = dev->config;
 	return 0;
 }

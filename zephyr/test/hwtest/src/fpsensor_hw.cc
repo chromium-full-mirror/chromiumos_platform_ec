@@ -12,6 +12,8 @@
 
 #if defined(CONFIG_FINGERPRINT_SENSOR_FPC1025)
 #define FP_SENSOR_HWID_EXPECTED 0x021
+#elif defined(CONFIG_FINGERPRINT_SENSOR_FPC1145)
+#define FP_SENSOR_HWID_EXPECTED 0x140
 #elif defined(CONFIG_FINGERPRINT_SENSOR_ELAN80SG)
 #define FP_SENSOR_HWID_EXPECTED 0x4f4f
 #elif defined(CONFIG_FINGERPRINT_SENSOR_ELANI80SA)
@@ -49,7 +51,8 @@ ZTEST(fpsensor_hw, test_fp_check_hwid)
 		/* The lower 4-bits of the FPC sensor hardware id are a
 		 * manufacturing ID that is ok to vary.
 		 */
-		if (IS_ENABLED(CONFIG_FINGERPRINT_SENSOR_FPC1025)) {
+		if (IS_ENABLED(CONFIG_FINGERPRINT_SENSOR_FPC1025) ||
+		    IS_ENABLED(CONFIG_FINGERPRINT_SENSOR_FPC1145)) {
 			actual_hwid >>= 4;
 		}
 

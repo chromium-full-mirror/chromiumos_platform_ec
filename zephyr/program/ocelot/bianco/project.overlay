@@ -1,0 +1,78 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/* Include the standard and OEM schema templates */
+#include <cros/cbi_ufsc_std_schema.dtsi>
+#include <cros/cbi_ufsc_oem_schema.dtsi>
+
+/* ocelot program common DTS includes */
+
+#include <cros/integrated_fwid.dtsi>
+#include "lightbar.dtsi"
+
+/* bianco project DTS includes */
+
+#include "binman.dtsi"
+#include "gpios.dtsi"
+#include "power_signals.dtsi"
+
+/*
+ * Map I2C buses to common names
+ */
+
+i2c_port_pd1: &i2c1 {};
+i2c_port_ish: &i2c3 {};
+i2c_port_charger: &i2c4 {};
+i2c_port_imvp: &i2c5 {};
+
+
+#include "adc.dtsi"
+#include "battery.dtsi"
+#include "bianco_ec_ufsc.dtsi"
+#include "fan.dtsi"
+#include "i2c.dtsi"
+#include "interrupts.dtsi"
+#include "keyboard.dtsi"
+#include "led_pins.dtsi"
+#include "led_policy.dtsi"
+#include "temp_sensors.dtsi"
+#include "uart.dtsi"
+#include "usba.dtsi"
+#include "usbc.dtsi"
+
+#include "../ite_hibernate.dtsi"
+
+/ {
+	cse_early_recovery: cse-early-recovery {
+		compatible = "cros-ec,cse-early-rec";
+		cse-early-rec-gpios = <&gpioj 3 (GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH | GPIO_VOLTAGE_1P8)>;
+	};
+};
+
+/* bianco overrides follow... */
+
+&espi0 {
+	status = "okay";
+};
+
+&sha0 {
+	status = "okay";
+};
+
+&spi0 {
+	status = "okay";
+	pinctrl-0 = <&spi_ssce0_default &spi_smosi_default>;
+	pinctrl-names = "default";
+
+	spi0_dev0: spi0_dev@0 {
+		reg = <0>;
+		chain-length = <8>;
+		reset-delay = <200>;
+		spi-max-frequency = <6000000>;
+		bits-per-symbol = <8>;
+		spi-one-frame = <0xF8>;
+		spi-zero-frame = <0xC0>;
+	};
+};

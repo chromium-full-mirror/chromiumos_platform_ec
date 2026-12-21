@@ -89,6 +89,7 @@ register_npcx9_project(
     dts_overlays=[
         here / "pic" / "project.overlay",
         here / "pics" / "keyboard.dtsi",
+        here / "pics" / "lightbar.dtsi",
     ],
     kconfig_files=[
         here / "program.conf",

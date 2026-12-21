@@ -159,7 +159,6 @@ static int command_ch(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "%2d %08x %c %s", i, CC_MASK(i),
 			    (channel_mask & CC_MASK(i)) ? '*' : ' ',
 			    channel_names[i]);
-		cflush();
 	}
 	return 0;
 }

@@ -14,16 +14,18 @@
 BUILD_ASSERT(IS_ENABLED(CONFIG_BOARD_SKITTY) || IS_ENABLED(CONFIG_TEST));
 
 /* calculate current average temperature */
-static int average_tempature(void)
+static int average_tempature(int *temp_out)
 {
 	static int temp_history_buffer[TEMP_BUFF_SIZE];
 	static int buff_ptr;
 	static int temp_sum;
 	static int past_temp;
-	static int avg_temp;
-	int cur_temp, t;
+	int cur_temp, t, rv;
 
-	temp_sensor_read(TEMP_SENSOR_ID(DT_NODELABEL(temp_charger)), &t);
+	rv = temp_sensor_read(TEMP_SENSOR_ID(DT_NODELABEL(temp_charger)), &t);
+	if (rv != EC_SUCCESS) {
+		return rv;
+	}
 	cur_temp = K_TO_C(t);
 	past_temp = temp_history_buffer[buff_ptr];
 	temp_history_buffer[buff_ptr] = cur_temp;
@@ -35,8 +37,8 @@ static int average_tempature(void)
 	/* Calculate per minute temperature.
 	 * It's expected low temperature when the first 60 seconds.
 	 */
-	avg_temp = temp_sum / TEMP_BUFF_SIZE;
-	return avg_temp;
+	*temp_out = temp_sum / TEMP_BUFF_SIZE;
+	return EC_SUCCESS;
 }
 static int current_level;
 
@@ -67,15 +69,16 @@ static void current_update(void)
 	static uint8_t uptime;
 	static uint8_t dntime;
 
-	temp = average_tempature();
-#ifndef CONFIG_TEST
 	if (led_pwr_get_state() == LED_PWRS_DISCHARGE) {
 		current_level = 0;
 		uptime = 0;
 		dntime = 0;
 		return;
 	}
-#endif
+
+	if (average_tempature(&temp) != EC_SUCCESS) {
+		return;
+	}
 
 	if ((current_level + 1) < CURRENT_LEVELS &&
 	    temp >= current_table[current_level + 1].temperature) {

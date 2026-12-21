@@ -2742,6 +2742,17 @@ enum ec_led_colors {
 	EC_LED_COLOR_COUNT,
 };
 
+/*
+ * LED control request parameters.
+ *
+ * The brightness array is variable-length for compatibility as new colors are
+ * appended to enum ec_led_colors:
+ * - Requests must include at least led_id and flags (otherwise
+ *   EC_RES_REQUEST_TRUNCATED is returned); omitted trailing color channels are
+ *   treated as 0.
+ * - For non-QUERY requests, non-zero channels beyond EC_LED_COLOR_COUNT are
+ *   rejected with EC_RES_INVALID_PARAM.
+ */
 struct ec_params_led_control {
 	uint8_t led_id; /* Which LED to control */
 	uint8_t flags; /* Control flags */
@@ -2749,6 +2760,14 @@ struct ec_params_led_control {
 	uint8_t brightness[EC_LED_COLOR_COUNT];
 } __ec_align1;
 
+/*
+ * LED control response.
+ *
+ * The response length matches the number of brightness channels in the
+ * request, capped at EC_LED_COLOR_COUNT and the transport output buffer size.
+ * A header-only EC_LED_FLAGS_QUERY request (0 brightness channels) returns up
+ * to EC_LED_COLOR_COUNT entries.
+ */
 struct ec_response_led_control {
 	/*
 	 * Available brightness value range.
@@ -8435,6 +8454,17 @@ struct ec_params_ap_fw_state {
 	 */
 	uint32_t state;
 } __ec_align1;
+
+/*
+ * Opaque AP firmware UI state. The word layout and values are defined by
+ * AP firmware (depthcharge src/vboot/ui.h); the layout is append-only.
+ */
+#define EC_AP_FW_STATE_MAX_WORDS 8
+struct ec_params_ap_fw_state_v1 {
+	/* Number of valid words (1..EC_AP_FW_STATE_MAX_WORDS). */
+	uint32_t len;
+	uint32_t words[EC_AP_FW_STATE_MAX_WORDS];
+} __ec_align4;
 
 /*
  * UCSI OPM-PPM commands

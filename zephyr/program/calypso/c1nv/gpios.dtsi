@@ -42,9 +42,6 @@
 		gpio_ec_en_pp3300_s3: ec_en_pp3300_s3 {
 			gpios = <&gpio5 7 (GPIO_OUTPUT)>;
 		};
-		gpio_en_cc_lid_base_pu: en_cc_lid_base_pu {
-			gpios = <&gpio6 0 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
-		};
 		gpio_en_pac_odl: en_pac_odl {
 			gpios = <&gpio6 2 (GPIO_OUTPUT | GPIO_OPEN_DRAIN | GPIO_OUTPUT_INIT_HIGH)>;
 		};
@@ -56,9 +53,6 @@
 		};
 		gpio_ec_flash_wp_odl: ec_flash_wp_odl {
 			gpios = <&gpio7 0 (GPIO_INPUT | GPIO_ACTIVE_LOW)>;
-		};
-		gpio_ec_fan_tach: ec_fan_tach {
-			gpios = <&gpio7 3 (GPIO_INPUT)>;
 		};
 		gpio_soc_int: ec_soc_int {
 			gpios = <&gpio7 6 (GPIO_OUTPUT | GPIO_OPEN_DRAIN)>;
@@ -112,9 +106,6 @@
 		gpio_ec_sysok_gate: soc_ec_sysok_gate {
 			gpios = <&gpiob 2 (GPIO_OUTPUT)>;
 		};
-		gpio_ec_en_pp5000_fan: ec_en_pp5000_fan {
-			gpios = <&gpiob 3 ( GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
-		};
 		gpio_ec_s9f0_pwr_detect: ec_s9f0_pwr_detect {
 			gpios = <&gpiob 4 (GPIO_INPUT)>;
 			enum-name = "GPIO_POWER_GOOD";
@@ -136,18 +127,12 @@
 			gpios = <&gpiod 2 (GPIO_INPUT)>;
 			enum-name = "GPIO_LID_OPEN";
 		};
-		gpio_ec_fan2_tach: ec_fan2_tach {
-			gpios = <&gpiod 3 (GPIO_INPUT | GPIO_PULL_UP)>;
-		};
 		gpio_ec_gsc_packet_mode_en: ec_gsc_packet_mode_en {
 			gpios = <&gpiod 4 (GPIO_OUTPUT)>;
 			enum-name = "GPIO_PACKET_MODE_EN";
 		};
 		gpio_ec_pmic_lid_open_od: ec_pmic_lid_open_od {
 			gpios = <&gpiod 7 (GPIO_OUTPUT | GPIO_OPEN_DRAIN)>;
-		};
-		gpio_tablet_mode_l: tablet_mode_l {
-			gpios = <&gpioe 4 (GPIO_INPUT)>;
 		};
 		gpio_ec_ac_present_odl: ec_ac_present_odl {
 			gpios = <&gpiof 0 (GPIO_INPUT)>;
@@ -178,8 +163,10 @@
 			<&gpio4 1 0>,
 			<&gpio5 1 0>,
 			<&gpio5 6 0>,
+			<&gpio6 0 0>,
 			<&gpio6 1 0>,
 			<&gpio7 2 0>,
+			<&gpio7 3 0>,
 			<&gpio7 4 0>,
 			<&gpio7 5 0>,
 			<&gpio8 1 0>,
@@ -187,12 +174,17 @@
 			<&gpio9 5 0>,
 			<&gpioa 3 0>,
 			<&gpioa 6 0>,
+			<&gpiob 3 0>,
+			<&gpiob 6 0>,
+			<&gpiob 7 0>,
 			<&gpioc 5 0>,
+			<&gpiod 3 0>,
 			<&gpiod 5 0>,
 			<&gpioe 0 0>,
 			<&gpioe 1 0>,
 			<&gpioe 2 0>,
 			<&gpioe 3 0>,
+			<&gpioe 4 0>,
 			<&gpioe 5 0>,
 			<&gpiof 1 0>,
 			<&gpio3 2 0>;

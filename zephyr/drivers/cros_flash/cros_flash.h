@@ -23,8 +23,8 @@ int flash_get_rdp(const struct device *dev, bool *enable, bool *permanent);
 int flash_block_protection_changes(const struct device *dev);
 int flash_block_control_access(const struct device *dev);
 
-int decode_wp_from_sysjump(struct cros_flash_protection *protection,
-			   uint32_t prot_flags, const void *jump_data,
-			   size_t size, int version);
+int decode_wp_after_sysjump(struct cros_flash_protection *protection,
+			    uint32_t prot_flags, const void *jump_data,
+			    size_t size, int version);
 void prepare_wp_jump(struct cros_flash_protection *protection);
 #endif /* PLATFORM_EC_ZEPHYR_DRIVERS_CROS_FLASH_CROS_FLASH_H_ */

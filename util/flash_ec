@@ -115,14 +115,76 @@ BOARDS_NPCX_INT_SPI_UUT=(
 )
 
 BOARDS_SPI_1800MV=(
+	alan
+	astronaut
+	babymega
+	babytiger
+	basking
+	bigdaddy
+	blacktip
+	blacktip360
+	blacktiplte
+	blue
+	bruce
 	coral
+	electro
+	epaulette
+	gru
+	kevin
+	lava
+	nasher
+	nasher360
+	porbeagle
+	pyro
+	rabbid
 	reef
+	robo
+	robo360
+	sand
+	santa
+	snappy
+	whitetip
 )
 
 # hold cold_reset:on when using debug header (e.g. servo header)
 BOARDS_HOLD_COLD_RESET_DBG_HDR=(
+	alan
+	astronaut
+	babymega
+	babytiger
+	basking
+	bigdaddy
+	blacktip
+	blacktip360
+	blacktiplte
+	blue
+	bruce
 	coral
+	electro
+	endeavour
+	epaulette
+	excelsior
+	fizz
+	jax
+	kalista
+	karma
+	kench
+	lava
+	nasher
+	nasher360
+	porbeagle
+	pyro
+	rabbid
 	reef
+	robo
+	robo360
+	sand
+	santa
+	sion
+	snappy
+	teemo
+	whitetip
+	wukong
 )
 
 BOARDS_RAIDEN=(
@@ -210,6 +272,9 @@ FLAGS "$@" || exit 1
 eval set -- "${FLAGS_ARGV}"
 if [[ $# -gt 0 ]]; then
 	die "invalid arguments: \"$*\""
+fi
+if (( FLAGS_timeout <= 0 )); then
+	die "--timeout must be a positive integer (got ${FLAGS_timeout})"
 fi
 
 # Error messages
@@ -1446,15 +1511,44 @@ function flash_flashrom() {
 
 	# Eventually remove ite_spi_ccd_i2c once all references are removed
 	if ! on_raiden || [[ "${SERVO_TYPE}" =~ "servo_micro" ]] ; then
-		if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD}"; then
-			SPI_VOLTAGE="pp1800"
-		elif [[ "${CHIP}" == "ite_spi" ||
-		        "${CHIP}" == "ite_spi_ccd_i2c" ||
-		        "${CHIP}" == "ite_spi_ccd_uart" ||
-			"${CHIP}" == "it8xxx2" ]]; then
-			SPI_VOLTAGE="pp1800"
-		else
-			SPI_VOLTAGE="pp3300"
+		local BOARD_LOWER="${BOARD,,}"
+		SPI_VOLTAGE=""
+		if dut_has_control ec_spi_vref; then
+			local SERVO_EC_SPI_VREF
+			SERVO_EC_SPI_VREF="$(dut_control_get ec_spi_vref || true)"
+			if [[ "${SERVO_EC_SPI_VREF}" == "pp1800" ||
+			      "${SERVO_EC_SPI_VREF}" == "pp3300" ]]; then
+				SPI_VOLTAGE="${SERVO_EC_SPI_VREF}"
+			elif [[ -n "${SERVO_EC_SPI_VREF}" ]]; then
+				warn "Ignoring unrecognized ec_spi_vref value:" \
+				     "${SERVO_EC_SPI_VREF}"
+			fi
+		fi
+		if [[ -z "${SPI_VOLTAGE}" ]]; then
+			if in_array "${BOARDS_SPI_1800MV[@]}" "${BOARD_LOWER}"; then
+				SPI_VOLTAGE="pp1800"
+			elif [[ "${CHIP}" == "ite_spi" ||
+			        "${CHIP}" == "ite_spi_ccd_i2c" ||
+			        "${CHIP}" == "ite_spi_ccd_uart" ||
+				"${CHIP}" == "it8xxx2" ]]; then
+				SPI_VOLTAGE="pp1800"
+			else
+				SPI_VOLTAGE="pp3300"
+			fi
+		fi
+
+		# Check static hold-cold-reset list before servod's
+		# ec_spi_hold_cold_reset because ec_common.xml defaults that
+		# control to "no"; this keeps listed boards protected even
+		# when servod uses an un-overridden base.
+		local HOLD_COLD_RESET=0
+		if in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" \
+		   "${BOARD_LOWER}"; then
+			HOLD_COLD_RESET=1
+		elif dut_has_control ec_spi_hold_cold_reset &&
+		     [[ "$(dut_control_get ec_spi_hold_cold_reset || true)" \
+		        == "yes" ]]; then
+			HOLD_COLD_RESET=1
 		fi
 
 		dut_control cold_reset:on
@@ -1466,7 +1560,7 @@ function flash_flashrom() {
 			# Set GP_SEL# as low then start ec
 			dut_control fw_up:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" "${BOARD}"; then
+			if [[ "${HOLD_COLD_RESET}" -eq 0 ]]; then
 				dut_control cold_reset:off
 			fi
 		# Gang programmer mode for npcx_spi requires using dev_mode
@@ -1476,7 +1570,7 @@ function flash_flashrom() {
 
 			dut_control dev_mode:on
 			sleep 0.2
-			if ! in_array "${BOARDS_HOLD_COLD_RESET_DBG_HDR[@]}" "${BOARD}"; then
+			if [[ "${HOLD_COLD_RESET}" -eq 0 ]]; then
 				dut_control cold_reset:off
 			fi
 		fi
@@ -1528,14 +1622,25 @@ function flash_flashrom() {
 	if [[ -z "${FLAGS_read}" ]]; then
 		# Program EC image.
 		# flashrom should report the image size at the end of the output.
-		local FLASHROM_GETSIZE=(sudo "${FLASHROM_CMDLINE[@]}" --flash-size)
+		local FLASHROM_PROBE_TIMEOUT=60
+		if (( FLAGS_timeout < FLASHROM_PROBE_TIMEOUT )); then
+			FLASHROM_PROBE_TIMEOUT="${FLAGS_timeout}"
+		fi
+		local FLASHROM_GETSIZE=(
+			sudo timeout -k 10 "${FLASHROM_PROBE_TIMEOUT}"
+			"${FLASHROM_CMDLINE[@]}" --flash-size
+		)
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 			echo " ${FLASHROM_GETSIZE[*]}" 1>&2
 		fi
-		SPI_SIZE=$("${FLASHROM_GETSIZE[@]}" | grep -oe '[0-9]\+$' |
-			   tail -n1) || die "Failed to determine chip size!"
-		[[ ${SPI_SIZE} -eq 0 ]] && die "Chip size is 0!"
+		local GETSIZE_OUT
+		GETSIZE_OUT="$("${FLASHROM_GETSIZE[@]}")" ||
+			die "Failed to determine chip size!"
+		SPI_SIZE="$(printf '%s\n' "${GETSIZE_OUT}" |
+			    grep -oe '[0-9]\+$' | tail -n1 || true)"
+		[[ -z "${SPI_SIZE}" ]] && die "Failed to determine chip size!"
+		[[ "${SPI_SIZE}" -eq 0 ]] && die "Chip size is 0!"
 
 		PATCH_SIZE=$(( SPI_SIZE - IMG_SIZE ))
 
@@ -1643,7 +1748,7 @@ function flash_flashrom() {
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 		fi
-		print_or_run sudo timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 			"${FLASHROM_WRITE[@]}" -w "${T}" \
 			|| die "${MSG_PROGRAM_FAIL}"
 	else
@@ -1652,7 +1757,7 @@ function flash_flashrom() {
 		if [[ "${FLAGS_verbose}" == "${FLAGS_TRUE}" ]]; then
 			info "Running flashrom:" 1>&2
 		fi
-		print_or_run sudo timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 			"${FLASHROM_CMDLINE[@]}" -r "${FLAGS_read}" \
 			|| die "${MSG_READ_FAIL}"
 	fi
@@ -3053,9 +3158,9 @@ function read_chip_partially() {
 	elif [ "${CHIP_TYPE}" == "spi" ]; then
 		local FLASHROM_FMAP_RD
 
-		FLASHROM_FMAP_RD=( "sudo" "${CHIP_CMD_PREFIX[@]}" \
+		FLASHROM_FMAP_RD=( "${CHIP_CMD_PREFIX[@]}" \
 			"--extract" "--include=${SECTION}:${FILE_PATH}")
-		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 					"${FLASHROM_FMAP_RD[@]}" || die "${MSG_READ_FAIL}"
 
 	elif [ "${CHIP_TYPE}" == "rtk_uart" ]; then
@@ -3121,8 +3226,8 @@ function read_chip() {
 		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
 					"${UUT_CUR_RD[@]}" || die "${MSG_READ_FAIL}"
 	elif [ "${CHIP_TYPE}" == "spi" ]; then
-		FLASHROM_RD=( "sudo" "${CHIP_CMD_PREFIX[@]}" "--read=${FILE_PATH}" )
-		print_or_run timeout -k 10 -s 9 "${FLAGS_timeout}" \
+		FLASHROM_RD=( "${CHIP_CMD_PREFIX[@]}" "--read=${FILE_PATH}" )
+		print_or_run sudo timeout -k 10 "${FLAGS_timeout}" \
 					"${FLASHROM_RD[@]}" || die "${MSG_READ_FAIL}"
 	else
 		die "${MSG_CHIP_READ_INVALID}"

@@ -1323,7 +1323,6 @@ void sm5803_handle_interrupt(int chgnum)
 		CPRINTS("\tVsys(aux): %dmV", val);
 		charger_get_current(act_chg, &val);
 		CPRINTS("\tIsys: %dmA", val);
-		cflush();
 	}
 
 	rv = main_read8(chgnum, SM5803_REG_INT4_REQ, &int_reg);
@@ -1637,7 +1636,6 @@ static enum ec_error_list sm5803_set_voltage(int chgnum, int voltage)
 		rv |= chg_read8(CHARGER_PRIMARY, SM5803_REG_LOG1, &regval);
 		if (!(regval & SM5803_BATFET_ON) && !attempt_bfet_enable) {
 			CPRINTS("SM5803: Attempting to turn on BFET");
-			cflush();
 			rv |= sm5803_flow1_update(CHARGER_PRIMARY,
 						  SM5803_FLOW1_LINEAR_CHARGE_EN,
 						  MASK_SET);
@@ -2098,7 +2096,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!main_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}
@@ -2109,7 +2106,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!meas_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}
@@ -2120,7 +2116,6 @@ static void command_sm5803_dump(int chgnum)
 		if (!chg_read8(chgnum, reg, &regval))
 			CPRINTF("[0x%02X] = 0x%02x\n", reg, regval);
 		if (reg & 0xf) {
-			cflush(); /* Flush periodically */
 			watchdog_reload();
 		}
 	}

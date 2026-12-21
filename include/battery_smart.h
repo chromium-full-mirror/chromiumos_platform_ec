@@ -166,6 +166,18 @@ extern "C" {
 #define MANUFACTURE_DATE_YEAR_OFFSET 1980
 #define MANUFACTURE_RUNTIME_SIZE 4
 
+/**
+ * @brief report whether the battery is cut off or a cutoff is in
+ *        progress, and battery access should be denied: don't wake
+ *        the battery up after the cutoff completed, and don't
+ *        interfere with the ship mode re-send while the cutoff is
+ *        still in progress.
+ *
+ * @return true if the battery is cut off or a cutoff is in progress,
+ *         otherwise return false
+ */
+bool sb_cutoff_or_in_progress(void);
+
 /* Read from battery */
 int sb_read(int cmd, int *param);
 
@@ -203,6 +215,40 @@ int sb_read_mfgacc(int cmd, int block, uint8_t *data, int len);
 
 /* Read manufactures access data from the battery */
 int sb_read_mfgacc_block(int cmd, int block, uint8_t *data, int len);
+
+/**
+ * @brief read from battery through the raw i2c primitives, bypassing
+ *        the cutoff access guards of sb_read(). The cutoff state
+ *        machine uses this to poll the battery FET status while a
+ *        cutoff is in progress.
+ *
+ * @param cmd register to read from
+ * @param param value read from the battery
+ *
+ * @return EC_SUCCESS or non-zero on error
+ */
+int sb_read_raw(int cmd, int *param);
+
+/**
+ * @brief read ManufacturerAccess() data through the raw i2c
+ *        primitives, bypassing the cutoff access guards of
+ *        sb_read_mfgacc() and sb_read_mfgacc_block(). Unlike the
+ *        guarded variants, this reports the actual response length
+ *        in read_len, so the caller can detect short responses
+ *        before using the data. First two bytes of the response
+ *        echo the command sent.
+ *
+ * @param cmd ManufacturerAccess() command to send
+ * @param block register to read the response from
+ * @param smb_block send the command by the SMB block protocol
+ * @param data buffer for the response
+ * @param len size of the data buffer
+ * @param read_len actual response length (without the length byte)
+ *
+ * @return EC_SUCCESS or non-zero on error
+ */
+int sb_read_mfgacc_raw(int cmd, int block, bool smb_block, uint8_t *data,
+		       int len, int *read_len);
 
 #ifdef __cplusplus
 }

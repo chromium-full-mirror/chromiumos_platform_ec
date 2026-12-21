@@ -56,6 +56,8 @@ static int rt3645_update(const struct device *dev);
 
 static int rt3645_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	config = dev->config;
 
 	return 0;

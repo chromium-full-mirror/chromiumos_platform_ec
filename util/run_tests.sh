@@ -18,6 +18,7 @@ cd "$(dirname "$(realpath -e "${BASH_SOURCE[0]}")")"/..
 # Run shell tests
 cd util
 ./test-inject-keys.sh
+./flash_fp_mcu_unittest.py
 
 # Run the Zephyr config tests
 # NOTE: this uses the Zephyr version of kconfiglib, runs separately from

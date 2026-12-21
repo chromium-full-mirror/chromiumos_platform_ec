@@ -27,7 +27,13 @@ else()
   zephyr_library_sources(system.c)
 endif()
 
-zephyr_library_sources_ifdef(no_libgcc libgcc_${ARCH}.S)
+# Under ARMv7-M/ARMv8-M Mainline Clang without picolibc, use libaeabi-cortexm0's
+# compact Thumb-2 64-bit divmod routines (matching coreboot-sdk GCC) instead of
+# compiler-rt's larger __udivmoddi4.
+if(no_libgcc OR ("${ARCH}" STREQUAL "arm" AND "${COMPILER}" STREQUAL "clang"
+   AND CONFIG_ARMV7_M_ARMV8_M_MAINLINE AND NOT CONFIG_PICOLIBC))
+  zephyr_library_sources(libgcc_${ARCH}.S)
+endif()
 
 if (no_libgcc AND CONFIG_INPUT)
   # Implements __popcountsi2, currently used by few input functions. This is

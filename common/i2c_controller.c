@@ -18,6 +18,7 @@
 #include "util.h"
 
 #include <zephyr/drivers/i2c.h>
+#include <zephyr/kernel.h>
 
 #define CPUTS(outstr) cputs(CC_I2C, outstr)
 #define CPRINTS(format, args...) cprints(CC_I2C, format, ##args)
@@ -70,6 +71,13 @@ const struct i2c_port_t *get_i2c_port(const int port)
 	}
 
 	return NULL;
+}
+
+static void i2c_eio_backoff(int retry_idx)
+{
+	if (retry_idx < CONFIG_I2C_NACK_RETRY_COUNT && k_can_yield()) {
+		k_msleep(1);
+	}
 }
 
 int i2c_xfer_unlocked(const int port, const uint16_t addr_flags,
@@ -141,6 +149,7 @@ int i2c_xfer_unlocked(const int port, const uint16_t addr_flags,
 			return EC_SUCCESS;
 		case -EIO:
 			ret = EC_ERROR_INVAL;
+			i2c_eio_backoff(i);
 			continue;
 		default:
 			return EC_ERROR_UNKNOWN;
@@ -210,7 +219,13 @@ static int i2c_write_msgs(const int port, const uint16_t addr_flags,
 			ret = EC_SUCCESS;
 			break;
 		}
-		ret = (ret == -EIO) ? EC_ERROR_INVAL : EC_ERROR_UNKNOWN;
+		if (ret == -EIO) {
+			i2c_eio_backoff(i);
+			ret = EC_ERROR_INVAL;
+			continue;
+		}
+		ret = EC_ERROR_UNKNOWN;
+		break;
 	}
 	i2c_lock(port, 0);
 
@@ -1024,7 +1039,6 @@ static int command_i2ctest(const struct shell *sh, size_t argc, char **argv)
 
 	shell_print(sh, "\n**********final result **********");
 
-	cflush();
 	if (argc > 3) {
 		i2c_test_status(sh, &i2c_s_test->test_results, test_dev + 1);
 	} else {
@@ -1034,7 +1048,6 @@ static int command_i2ctest(const struct shell *sh, size_t argc, char **argv)
 			k_msleep(100);
 		}
 	}
-	cflush();
 
 	return 0;
 }

@@ -7,6 +7,7 @@ config CROS_EC_RUNTIME_KEYS
 	depends on DT_HAS_CROS_EC_RUNTIME_KEYS_ENABLED
 	depends on DT_HAS_CROS_EC_VIVALDI_KBD_ENABLED
 	depends on INPUT
+	select INPUT_SYNC
 	default y
 	help
 	  Enable support for detecting runtime keys combination to make the AP

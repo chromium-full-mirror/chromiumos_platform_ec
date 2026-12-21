@@ -7,6 +7,8 @@ inside the `ec-builder` container.
 *   For general `ec-builder` setup and host builds, see [`README.md`](./README.md).
 *   For provisioning and deploying to a Satlab test station, see
     [`SATLAB.md`](./SATLAB.md).
+*   For leasing a Satlab-attached Dagwood devboard via `crosfleet`, see
+    [`../docs/dagwood_leasing.md`](../docs/dagwood_leasing.md).
 
 ---
 

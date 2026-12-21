@@ -24,16 +24,20 @@
 #include <zephyr/ztest.h>
 
 extern enum chipset_state_mask sensor_active;
+extern uint64_t motion_sense_next_missed_log_ts;
 int sensor_init_done(struct motion_sensor_t *s);
 int motion_sense_set_data_rate(struct motion_sensor_t *sensor);
 bool motion_sensor_in_forced_mode(const struct motion_sensor_t *sensor);
 int sensor_board_is_lid_angle_available(void);
+void increment_sensor_collection(struct motion_sensor_t *sensor,
+				 const timestamp_t *ts);
 void fifo_stage_unit(struct ec_response_motion_sensor_data *data,
 		     struct motion_sensor_t *sensor, int valid_data);
 static void motion_sense_test_before(void *state)
 {
 	ARG_UNUSED(state);
 	sensor_active = SENSOR_ACTIVE_S0;
+	motion_sense_next_missed_log_ts = 0;
 	for (int i = 0; i < motion_sensor_count; i++) {
 		motion_sensors[i].state = SENSOR_READY;
 		motion_sensors[i].flags &= ~MOTIONSENSE_FLAG_IN_SPOOF_MODE;
@@ -843,4 +847,69 @@ ZTEST(motion_sense, test_motion_sense_host_commands_extended)
 	memset(&params, 0, sizeof(params));
 	params.cmd = MOTIONSENSE_CMD_ONLINE_CALIB_READ;
 	zassert_equal(host_command_process(&args), EC_RES_INVALID_PARAM);
+}
+
+ZTEST(motion_sense, test_missed_collection_log_rate_limit)
+{
+	struct motion_sensor_t sensor = {
+		.name = "Test Accel",
+		.collection_rate = 5000,
+	};
+	uint64_t base_ts = MAX(get_time().val, (uint64_t)10 * USEC_PER_SEC) +
+			   10 * USEC_PER_SEC;
+	timestamp_t ts;
+	const char *buffer;
+	size_t buffer_size = 0;
+
+	console_channel_enable("motionsense");
+	sensor_active = SENSOR_ACTIVE_S0;
+	motion_sense_next_missed_log_ts = 0;
+
+	/* First missed collection is logged immediately. */
+	shell_backend_dummy_clear_output(get_ec_shell());
+	ts.val = base_ts;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	zassert_equal(sensor.next_collection, ts.le.lo + motion_min_interval);
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_not_null(strstr(buffer, "Test Accel Missed"));
+
+	/* Subsequent misses within 1 second are suppressed. */
+	shell_backend_dummy_clear_output(get_ec_shell());
+	ts.val = base_ts + 100 * USEC_PER_MSEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	zassert_equal(sensor.next_collection, ts.le.lo + motion_min_interval);
+
+	ts.val = base_ts + 999 * USEC_PER_MSEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	zassert_equal(sensor.next_collection, ts.le.lo + motion_min_interval);
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_is_null(strstr(buffer, "Test Accel Missed"));
+
+	/* Once 1 second has elapsed, the warning logs again. */
+	ts.val = base_ts + USEC_PER_SEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	zassert_equal(sensor.next_collection, ts.le.lo + motion_min_interval);
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_not_null(strstr(buffer, "Test Accel Missed"));
+
+	/* Suppressed S3 misses do not consume the rate-limit window. */
+	shell_backend_dummy_clear_output(get_ec_shell());
+	sensor_active = SENSOR_ACTIVE_S3;
+	sensor.config[SENSOR_CONFIG_EC_S3].ec_rate = 100 * USEC_PER_MSEC;
+	ts.val = base_ts + 2 * USEC_PER_SEC;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_is_null(strstr(buffer, "Test Accel Missed"));
+
+	sensor_active = SENSOR_ACTIVE_S0;
+	ts.val = base_ts + 2 * USEC_PER_SEC + 1000;
+	sensor.next_collection = ts.le.lo - 10000;
+	increment_sensor_collection(&sensor, &ts);
+	buffer = shell_backend_dummy_get_output(get_ec_shell(), &buffer_size);
+	zassert_not_null(strstr(buffer, "Test Accel Missed"));
 }

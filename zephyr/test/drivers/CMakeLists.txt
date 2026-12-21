@@ -52,6 +52,7 @@ add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_LED_DRIVER_SEQUENCE led_driver)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_LED_DRIVER_MAX695X led_driver)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_LIS2DH lis2dh)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_LSM6DSM lsm6dsm)
+add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_LSM6DSO lsm6dso)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_MKBP mkbp)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_NCT38XX nct38xx)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_NX20P348X nx20p348x)
@@ -130,6 +131,7 @@ add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_WRITE_PROTECTION_EXTERNAL write_pr
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_PCHG pchg)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_IT8XXX2 it8xxx2)
 add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_RT3645 rt3645)
+add_subdirectory_ifdef(CONFIG_LINK_TEST_SUITE_RTQ3700 rtq3700)
 
 get_target_property(TEST_SOURCES_NEW app SOURCES)
 

@@ -90,6 +90,8 @@ static inline int egis660_disable_irq(const struct device *dev)
 static int egis660_set_mode(const struct device *dev,
 			    enum fingerprint_sensor_mode mode)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int rc = 0, deepsleep_rc;
 
 	switch (mode) {
@@ -136,6 +138,8 @@ static int egis660_set_mode(const struct device *dev,
 
 static int egis660_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct egis660_data *data = dev->data;
 	uint16_t id = 0;
 	int rc = 0;
@@ -198,6 +202,8 @@ static int egis660_get_info(
 	struct fingerprint_image_frame_params image_frame_params_array[],
 	uint8_t *num_params)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct egis660_cfg *cfg = dev->config;
 	struct egis660_data *data = dev->data;
 	uint16_t id = 0;
@@ -244,6 +250,8 @@ static int egis660_get_info(
 
 static int egis660_config(const struct device *dev, fingerprint_callback_t cb)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct egis660_data *data = dev->data;
 
 	data->callback = cb;
@@ -254,6 +262,8 @@ static int egis660_config(const struct device *dev, fingerprint_callback_t cb)
 static int egis660_maintenance(const struct device *dev, uint8_t *buf,
 			       size_t size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct egis660_data *data = dev->data;
 	struct egis660_fp_sensor_info sensor_info;
 	uint64_t start;
@@ -382,6 +392,8 @@ static void egis660_irq(const struct device *dev, struct gpio_callback *cb,
 
 static int egis660_init_driver(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct egis660_cfg *cfg = dev->config;
 	struct egis660_data *data = dev->data;
 	int ret;

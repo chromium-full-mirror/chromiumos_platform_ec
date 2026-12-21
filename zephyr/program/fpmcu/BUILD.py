@@ -237,3 +237,26 @@ dartmonkey = register_fpmcu_variant(
 )
 
 assert_rw_fwid_DO_NOT_EDIT(project_name="dartmonkey", addr=0x10029C)
+
+nami_nocturne_dts_overlays = [
+    here / "dartmonkey" / "nami_nocturne_quirks.dts",
+]
+nami_nocturne_kconfig_files = [
+    here / "dartmonkey" / "nami_nocturne_quirks.conf",
+]
+
+nami_fp = dartmonkey.variant(
+    project_name="nami_fp",
+    dts_overlays=nami_nocturne_dts_overlays,
+    kconfig_files=nami_nocturne_kconfig_files,
+)
+
+assert_rw_fwid_DO_NOT_EDIT(project_name="nami_fp", addr=0x10029C)
+
+nocturne_fp = dartmonkey.variant(
+    project_name="nocturne_fp",
+    dts_overlays=nami_nocturne_dts_overlays,
+    kconfig_files=nami_nocturne_kconfig_files,
+)
+
+assert_rw_fwid_DO_NOT_EDIT(project_name="nocturne_fp", addr=0x10029C)

@@ -109,6 +109,8 @@ int system_set_bbram(enum system_bbram_idx idx, uint8_t value)
 
 void chip_save_reset_flags(uint32_t flags)
 {
+	BUILD_ASSERT(BBRAM_REGION_SIZE(saved_reset_flags) <= sizeof(flags));
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return;
@@ -121,22 +123,28 @@ void chip_save_reset_flags(uint32_t flags)
 
 uint32_t chip_read_reset_flags(void)
 {
-	uint32_t flags;
+	uint32_t flags = 0;
+
+	BUILD_ASSERT(BBRAM_REGION_SIZE(saved_reset_flags) <= sizeof(flags));
 
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return 0;
 	}
 
-	system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(saved_reset_flags),
-			  BBRAM_REGION_SIZE(saved_reset_flags),
-			  (uint8_t *)&flags);
+	if (system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(saved_reset_flags),
+			      BBRAM_REGION_SIZE(saved_reset_flags),
+			      (uint8_t *)&flags)) {
+		return 0;
+	}
 
 	return flags;
 }
 
 int system_set_scratchpad(uint32_t value)
 {
+	BUILD_ASSERT(BBRAM_REGION_SIZE(scratchpad) <= sizeof(value));
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return -EC_ERROR_INVAL;
@@ -149,6 +157,14 @@ int system_set_scratchpad(uint32_t value)
 
 int system_get_scratchpad(uint32_t *value)
 {
+	uint32_t scratchpad = 0;
+
+	BUILD_ASSERT(BBRAM_REGION_SIZE(scratchpad) <= sizeof(scratchpad));
+
+	if (value == NULL) {
+		return -EC_ERROR_INVAL;
+	}
+
 	if (bbram_dev == NULL) {
 		LOG_ERR("bbram_dev doesn't binding");
 		return -EC_ERROR_INVAL;
@@ -156,10 +172,11 @@ int system_get_scratchpad(uint32_t *value)
 
 	if (system_bbram_read(bbram_dev, BBRAM_REGION_OFFSET(scratchpad),
 			      BBRAM_REGION_SIZE(scratchpad),
-			      (uint8_t *)value)) {
+			      (uint8_t *)&scratchpad)) {
 		return -EC_ERROR_INVAL;
 	}
 
+	*value = scratchpad;
 	return 0;
 }
 
@@ -167,15 +184,15 @@ test_mockable void system_hibernate(uint32_t seconds, uint32_t microseconds)
 {
 	int err;
 
-	/* Flush console before hibernating */
-	cflush();
-
 	if (board_hibernate)
 		board_hibernate();
 
 	/* Save 'wake-up from hibernate' reset flag */
 	chip_save_reset_flags(chip_read_reset_flags() |
 			      EC_RESET_FLAG_HIBERNATE);
+
+	/* Flush console before hibernating */
+	cflush();
 
 	err = cros_system_hibernate(seconds, microseconds);
 	if (err < 0) {

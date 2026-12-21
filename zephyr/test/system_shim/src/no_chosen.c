@@ -23,6 +23,10 @@ ZTEST(system, test_fail_set_scratchpad)
 
 ZTEST(system, test_fail_get_scratchpad)
 {
-	zassert_equal(-EC_ERROR_INVAL, system_get_scratchpad(NULL));
+	const uint32_t sentinel = 0xdeadbeef;
+	uint32_t scratch_read = sentinel;
+
+	zassert_equal(-EC_ERROR_INVAL, system_get_scratchpad(&scratch_read));
+	zassert_equal(scratch_read, sentinel);
 	zassert_equal(-EIO, shell_execute_cmd(get_ec_shell(), "scratchpad"));
 }

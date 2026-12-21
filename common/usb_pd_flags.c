@@ -19,7 +19,7 @@ enum usb_pd_vbus_detect get_usb_pd_vbus_detect(void)
 		return (enum usb_pd_vbus_detect)usb_pd_flags.vbus_detect;
 	else if (IS_ENABLED(CONFIG_USB_PD_VBUS_DETECT_TCPC))
 		return (enum usb_pd_vbus_detect)USB_PD_VBUS_DETECT_TCPC;
-	else if (IS_ENABLED(CONFIG_USD_PD_VBUS_DETECT_GPIO))
+	else if (IS_ENABLED(CONFIG_USB_PD_VBUS_DETECT_GPIO))
 		return (enum usb_pd_vbus_detect)USB_PD_VBUS_DETECT_GPIO;
 	else if (IS_ENABLED(CONFIG_USB_PD_VBUS_DETECT_PPC))
 		return (enum usb_pd_vbus_detect)USB_PD_VBUS_DETECT_PPC;
@@ -37,7 +37,7 @@ enum usb_pd_discharge get_usb_pd_discharge(void)
 		return (enum usb_pd_discharge)usb_pd_flags.discharge;
 	else if (IS_ENABLED(CONFIG_USB_PD_DISCHARGE_TCPC))
 		return (enum usb_pd_discharge)USB_PD_DISCHARGE_TCPC;
-	else if (IS_ENABLED(CONFIG_USD_PD_DISCHARGE_GPIO))
+	else if (IS_ENABLED(CONFIG_USB_PD_DISCHARGE_GPIO))
 		return (enum usb_pd_discharge)USB_PD_DISCHARGE_GPIO;
 	else if (IS_ENABLED(CONFIG_USB_PD_DISCHARGE_PPC))
 		return (enum usb_pd_discharge)USB_PD_DISCHARGE_PPC;

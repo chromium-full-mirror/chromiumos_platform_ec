@@ -1659,6 +1659,98 @@ class RunDeviceTestsTest(unittest.TestCase):
             ],
         )
 
+    @mock.patch("sys.stdout")
+    @mock.patch("builtins.open", new_callable=mock.mock_open, read_data=b"data")
+    @mock.patch("socket.create_connection")
+    def test_remote_servo_micro_flash_success(
+        self, mock_create_conn, mock_open_file, mock_stdout
+    ) -> None:
+        hardware = run_device_tests.Hardware()
+        mock_sock = mock.MagicMock()
+        mock_sock.recv.side_effect = [
+            b"Flashing...\n",
+            run_device_tests._REMOTE_FLASH_SUCCESS_MSG + b"\n",
+            b"",
+        ]
+        mock_create_conn.return_value.__enter__.return_value = mock_sock
+
+        result = hardware.flash(
+            board_config=run_device_tests.DARTMONKEY_CONFIG,
+            image_path="/tmp/test_image.bin",
+            flasher=run_device_tests.SERVO_MICRO,
+            remote_ip="127.0.0.1",
+            remote_port=None,
+            test_config=mock.MagicMock(),
+            zephyr=True,
+        )
+
+        self.assertTrue(result)
+        mock_create_conn.assert_called_once_with(
+            ("127.0.0.1", run_device_tests._DEFAULT_REMOTE_FLASH_PORT),
+            timeout=run_device_tests._REMOTE_CONNECT_TIMEOUT_SEC,
+        )
+        mock_sock.settimeout.assert_called_once_with(
+            run_device_tests._REMOTE_FLASH_TIMEOUT_SEC
+        )
+        mock_open_file.assert_called_once_with("/tmp/test_image.bin", "rb")
+        mock_sock.sendfile.assert_called_once_with(mock_open_file.return_value)
+        mock_sock.shutdown.assert_called_once_with(socket.SHUT_WR)
+        self.assertEqual(mock_stdout.buffer.write.call_count, 2)
+
+    @mock.patch("sys.stdout")
+    @mock.patch("builtins.open", new_callable=mock.mock_open, read_data=b"data")
+    @mock.patch("socket.create_connection")
+    def test_remote_servo_micro_flash_failure(
+        self, mock_create_conn, _mock_open_file, _mock_stdout
+    ) -> None:
+        hardware = run_device_tests.Hardware()
+        mock_sock = mock.MagicMock()
+        mock_sock.recv.side_effect = [b"REMOTE_FLASH_FAILED\n", b""]
+        mock_create_conn.return_value.__enter__.return_value = mock_sock
+
+        result = hardware.flash(
+            board_config=run_device_tests.DARTMONKEY_CONFIG,
+            image_path="/tmp/test_image.bin",
+            flasher=run_device_tests.SERVO_MICRO,
+            remote_ip="127.0.0.1",
+            remote_port=12345,
+            test_config=mock.MagicMock(),
+            zephyr=True,
+        )
+
+        self.assertFalse(result)
+        mock_create_conn.assert_called_once_with(
+            ("127.0.0.1", 12345),
+            timeout=run_device_tests._REMOTE_CONNECT_TIMEOUT_SEC,
+        )
+
+    @mock.patch("socket.create_connection")
+    def test_remote_servo_micro_flash_os_error(self, mock_create_conn) -> None:
+        hardware = run_device_tests.Hardware()
+        mock_create_conn.side_effect = OSError("Connection refused")
+
+        result = hardware.flash(
+            board_config=run_device_tests.DARTMONKEY_CONFIG,
+            image_path="/tmp/test_image.bin",
+            flasher=run_device_tests.SERVO_MICRO,
+            remote_ip="127.0.0.1",
+            remote_port=None,
+            test_config=mock.MagicMock(),
+            zephyr=True,
+        )
+
+        self.assertFalse(result)
+
+    def test_validate_args_combination_servo_micro_remote(self) -> None:
+        args = argparse.Namespace(
+            board=run_device_tests.DARTMONKEY,
+            flasher=run_device_tests.SERVO_MICRO,
+            remote="127.0.0.1",
+            jlink_port=None,
+            console_port=10000,
+        )
+        run_device_tests.validate_args_combination(args)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,12 +14,14 @@ LOG_MODULE_REGISTER(panic_data, LOG_LEVEL_INF);
 
 #define EXPECTED_LR_VAL 0xecec000e
 
+#if defined(CONFIG_RISCV)
 /*
  * This is the index of RA in the panic_data.riscv.regs array, not the
  * architectural register number. The layout is defined in
  * https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/shim/src/panic.c;l=79;drc=f66d5f641b3a9aa8a715fb29bd0ce6b2bb96ac8a
  */
 static const uint32_t RISCV_PANIC_REG_RA = 29;
+#endif
 static const uint32_t EXPECTED_LR = EXPECTED_LR_VAL;
 
 static void crash_system(void)
@@ -55,19 +57,19 @@ static void check_panic_data(void)
 		expected_flags |= PANIC_DATA_FLAG_RO_IMAGE;
 	}
 
-	if (IS_ENABLED(CONFIG_ARM)) {
-		lr = pdata->cm.frame[CORTEX_PANIC_FRAME_REGISTER_LR];
-		/*
-		 * This flag is for ARM only.
-		 * https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/shim/src/panic.c;l=152-154;drc=f66d5f641b3a9aa8a715fb29bd0ce6b2bb96ac8a
-		 * https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/include/panic_defs.h;l=169-170;drc=ed1fa38550a14fd0aa35f1d7c79bf0aa3069acf6
-		 */
-		expected_flags |= PANIC_DATA_FLAG_FRAME_VALID;
-	} else if (IS_ENABLED(CONFIG_RISCV)) {
-		lr = pdata->riscv.regs[RISCV_PANIC_REG_RA];
-	} else {
-		zassert_true(false, "Unsupported architecture");
-	}
+#if defined(CONFIG_ARM)
+	lr = pdata->cm.frame[CORTEX_PANIC_FRAME_REGISTER_LR];
+	/*
+	 * This flag is for ARM only.
+	 * https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/zephyr/shim/src/panic.c;l=152-154;drc=f66d5f641b3a9aa8a715fb29bd0ce6b2bb96ac8a
+	 * https://source.chromium.org/chromiumos/chromiumos/codesearch/+/main:src/platform/ec/include/panic_defs.h;l=169-170;drc=ed1fa38550a14fd0aa35f1d7c79bf0aa3069acf6
+	 */
+	expected_flags |= PANIC_DATA_FLAG_FRAME_VALID;
+#elif defined(CONFIG_RISCV)
+	lr = pdata->riscv.regs[RISCV_PANIC_REG_RA];
+#else
+	zassert_true(false, "Unsupported architecture");
+#endif
 
 	/* Make sure Link Register is stored correctly. */
 	zassert_equal(lr, EXPECTED_LR);

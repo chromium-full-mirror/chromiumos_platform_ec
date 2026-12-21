@@ -6,7 +6,7 @@
 """Helper script to flash EC images directly on remote CrOS and ALOS DUTs.
 
 This script leverages the DutHandler implementations in util/dut_handlers
-to flash EC RW (via AP Software Sync) or RO (via flashrom/futility) over SSH or ADB,
+to flash EC RW (via AP Software Sync) or RO (via flashrom) over SSH or ADB,
 without requiring a physical Servo connection.
 """
 

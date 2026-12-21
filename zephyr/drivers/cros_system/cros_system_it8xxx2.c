@@ -8,6 +8,8 @@
 #include "system.h"
 #include "util.h"
 
+#include <stdio.h>
+
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pinctrl.h>

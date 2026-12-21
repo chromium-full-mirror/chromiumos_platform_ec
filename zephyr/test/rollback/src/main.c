@@ -3,6 +3,8 @@
  * found in the LICENSE file.
  */
 
+#include <stdbool.h>
+
 #include <zephyr/fff.h>
 #include <zephyr/shell/shell_dummy.h>
 #include <zephyr/ztest_assert.h>
@@ -302,10 +304,12 @@ ZTEST(rollback, test_hostcmd_rollback_info_v1)
 	check_rollback_info(1);
 }
 
-ZTEST(rollback, test_hostcmd_add_entropy)
+static void check_hostcmd_add_entropy(bool locked)
 {
 	uint8_t secret[CONFIG_PLATFORM_EC_ROLLBACK_SECRET_SIZE];
 	struct ec_params_rollback_add_entropy params;
+
+	system_is_locked_fake.return_val = locked;
 
 	/* Add some entropy from RNG. */
 	params.action = ADD_ENTROPY_ASYNC;
@@ -329,7 +333,17 @@ ZTEST(rollback, test_hostcmd_add_entropy)
 	zassert_equal(rollback_get_secret(secret), EC_SUCCESS);
 }
 
-ZTEST(rollback, test_hostcmd_add_entropy_reset)
+ZTEST(rollback, test_hostcmd_add_entropy)
+{
+	check_hostcmd_add_entropy(false);
+}
+
+ZTEST(rollback, test_hostcmd_add_entropy_system_locked)
+{
+	check_hostcmd_add_entropy(true);
+}
+
+static void check_hostcmd_add_entropy_reset(bool locked)
 {
 	struct rollback_data rollback;
 	struct ec_params_rollback_add_entropy params;
@@ -343,6 +357,8 @@ ZTEST(rollback, test_hostcmd_add_entropy_reset)
 	/* Add some entropy to rollback region. */
 	zassert_equal(rollback_add_entropy(data1, sizeof(data1) - 1),
 		      EC_SUCCESS);
+
+	system_is_locked_fake.return_val = locked;
 
 	/* Request entropy reset. */
 	params.action = ADD_ENTROPY_RESET_ASYNC;
@@ -365,6 +381,16 @@ ZTEST(rollback, test_hostcmd_add_entropy_reset)
 				   (char *)&rollback));
 	zassert_not_equal(
 		memcmp(rollback.secret, entropy1, sizeof(rollback.secret)), 0);
+}
+
+ZTEST(rollback, test_hostcmd_add_entropy_reset)
+{
+	check_hostcmd_add_entropy_reset(false);
+}
+
+ZTEST(rollback, test_hostcmd_add_entropy_reset_system_locked)
+{
+	check_hostcmd_add_entropy_reset(true);
 }
 
 ZTEST(rollback, test_console_rollbackinfo_system_unlocked)
@@ -469,6 +495,19 @@ ZTEST(rollback, test_console_rollbackupdate)
 	zassert_equal(rollback_get_minimum_version(), 1);
 }
 
+ZTEST(rollback, test_console_rollbackupdate_system_locked)
+{
+	system_is_locked_fake.return_val = true;
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate 1"),
+		      -EACCES);
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate -1"),
+		      -EACCES);
+
+	/* Make sure rollback minimum version was not changed. */
+	zassert_equal(rollback_get_minimum_version(), 0);
+}
+
 ZTEST(rollback, test_console_rollbackupdate_bad_parameters)
 {
 	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackupdate"),
@@ -518,6 +557,22 @@ ZTEST(rollback, test_console_rollbackaddent_provided)
 	/* Confirm that the secret is correct. */
 	zassert_equal(rollback_get_secret(secret), EC_SUCCESS);
 	zassert_mem_equal(secret, entropy1, sizeof(secret));
+}
+
+ZTEST(rollback, test_console_rollbackaddent_system_locked)
+{
+	uint8_t secret[CONFIG_PLATFORM_EC_ROLLBACK_SECRET_SIZE];
+
+	system_is_locked_fake.return_val = true;
+
+	zassert_equal(shell_execute_cmd(get_ec_shell(), "rollbackaddent"),
+		      -EACCES);
+	zassert_equal(shell_execute_cmd(get_ec_shell(),
+					"rollbackaddent some_rollback_entropy"),
+		      -EACCES);
+
+	/* Confirm that the secret remains uninitialized (trivial). */
+	zassert_equal(rollback_get_secret(secret), EC_ERROR_UNKNOWN);
 }
 
 void *rollback_setup(void)

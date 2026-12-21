@@ -9,7 +9,9 @@ child-binding:
   properties:
     offset:
       type: int
+      min: 0
       required: true
     size:
       type: int
+      min: 1
       required: true

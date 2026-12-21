@@ -69,7 +69,12 @@ static bool simulate_short_p3_p11;
 static void gpio_emul_cb_handler(const struct device *dev,
 				 struct gpio_callback *gpio_cb, uint32_t pins)
 {
-	if (simulate_short_p3_p11 && pins == BIT(P3_GPIO_NUM)) {
+	gpio_flags_t flags;
+
+	if (simulate_short_p3_p11 && (pins & BIT(P3_GPIO_NUM)) &&
+	    gpio_emul_flags_get(gpio_dev, P3_GPIO_NUM, &flags) == 0 &&
+	    (flags & GPIO_OUTPUT) &&
+	    gpio_emul_output_get(gpio_dev, P3_GPIO_NUM) == 0) {
 		gpio_emul_input_set(gpio_dev, P11_GPIO_NUM, 0);
 	}
 }
@@ -172,6 +177,8 @@ static void reset(void *fixture)
 	RESET_FAKE(mkbp_keyboard_add);
 
 	simulate_short_p3_p11 = false;
+	gpio_pin_configure(gpio_dev, P11_GPIO_NUM, GPIO_INPUT | GPIO_PULL_UP);
+	gpio_emul_input_set(gpio_dev, P11_GPIO_NUM, 1);
 }
 
 static void *keyboard_factory_test_setup(void)

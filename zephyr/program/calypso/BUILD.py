@@ -7,17 +7,20 @@
 
 def register_npcx9_project(
     project_name,
+    dts_overlays=None,
     extra_kconfig_files=(),
     extra_modules=(),
 ):
     """Register an npcx9 based variant of mensa."""
+    if dts_overlays is None:
+        dts_overlays = [
+            here / project_name / "project.overlay",
+        ]
     register_npcx_project(
         project_name=project_name,
         boards=["calypso"],
         zephyr_board="npcx9/npcx9m7fb",
-        dts_overlays=[
-            here / project_name / "project.overlay",
-        ],
+        dts_overlays=dts_overlays,
         kconfig_files=[
             # Common to all projects.
             here / "program.conf",
@@ -37,11 +40,19 @@ register_npcx9_project(
 
 register_npcx9_project(
     project_name="c1nv",
+    dts_overlays=[
+        here / "c1nv" / "project.overlay",
+        here / "c1nv" / "keyboard.dtsi",
+    ],
     extra_modules=["google-private", "nanopb", "pigweed"],
 )
 
 register_npcx9_project(
     project_name="c1nvs",
+    dts_overlays=[
+        here / "c1nv" / "project.overlay",
+        here / "c1nvs" / "keyboard.dtsi",
+    ],
     extra_modules=["google-private", "nanopb", "pigweed"],
 )
 

@@ -1138,7 +1138,6 @@ static int command_keyboard_log(const struct shell *sh, size_t argc,
 				      kblog_buf[i].type, kblog_buf[i].byte);
 			if ((i & 15) == 15) {
 				shell_fprintf(sh, SHELL_NORMAL, "\n");
-				cflush();
 			}
 		}
 		shell_fprintf(sh, SHELL_NORMAL, "\n");

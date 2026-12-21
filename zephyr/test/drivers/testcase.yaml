@@ -945,6 +945,15 @@ tests:
     extra_conf_files:
     - prj.conf
     - ec_host_cmd.conf
+  drivers.i2c_controller.eio_backoff:
+    tags:
+    - host_cmd
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_I2C_CONTROLLER=y
+    - CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT=2
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - i2c_controller/i2c.dts
   drivers.it8xxx2_hw_sha256:
     tags:
     - host_cmd
@@ -1165,6 +1174,16 @@ tests:
     extra_conf_files:
     - prj.conf
     - ./lsm6dsm/prj.conf
+  drivers.lsm6dso:
+    timeout: 15
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_LSM6DSO=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./lsm6dso/sensor.dts
+    extra_conf_files:
+    - prj.conf
+    - ./lsm6dso/prj.conf
   drivers.mkbp.ec_host_cmd:
     extra_configs:
     - CONFIG_LINK_TEST_SUITE_MKBP=y
@@ -1289,6 +1308,13 @@ tests:
     - CONFIG_CROS_EC_RW=y
     - CONFIG_LINK_TEST_SUITE_PANIC=y
     - CONFIG_PLATFORM_EC_PANIC_HOST_EVENT=y
+  drivers.panic.no_rv32i:
+    extra_configs:
+    - CONFIG_CROS_EC_RW=y
+    - CONFIG_LINK_TEST_SUITE_PANIC=y
+    - CONFIG_PLATFORM_EC_PANIC_HOST_EVENT=y
+    - CONFIG_PLATFORM_EC_INCLUDE_RV32I_PANIC_DATA=n
+    - CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE=116
   drivers.panic_output.ro:
     tags:
     - host_cmd
@@ -2413,6 +2439,15 @@ tests:
     extra_dtc_overlay_files:
     - ./boards/native_sim.overlay
     - ./rt3645/imvp.dts
+  drivers.rtq3700:
+    extra_conf_files:
+    - prj.conf
+    - rtq3700/prj.conf
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_RTQ3700=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./rtq3700/imvp.dts
   drivers.pchg:
     tags:
     - common

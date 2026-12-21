@@ -776,3 +776,21 @@ ZTEST(panic, test_panic_host_event_cross_size)
 
 	pdata_actual->struct_size = CONFIG_PANIC_DATA_SIZE;
 }
+
+ZTEST(panic, test_ro_panic_data_size_config)
+{
+#if defined(CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE) && \
+	(CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE > 0)
+	zassert_equal(CONFIG_RO_PANIC_DATA_SIZE,
+		      CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE);
+	zassert_equal(sizeof(struct panic_data),
+		      CONFIG_PLATFORM_EC_RO_PANIC_DATA_SIZE);
+#else
+#ifdef CONFIG_RO_PANIC_DATA_SIZE
+	zassert_unreachable("CONFIG_RO_PANIC_DATA_SIZE should be undefined");
+#endif
+#endif
+
+	zassert_equal(IS_ENABLED(CONFIG_DO_NOT_INCLUDE_RV32I_PANIC_DATA),
+		      !IS_ENABLED(CONFIG_PLATFORM_EC_INCLUDE_RV32I_PANIC_DATA));
+}

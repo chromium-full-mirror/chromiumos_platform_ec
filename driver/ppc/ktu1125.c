@@ -99,7 +99,6 @@ static int ktu1125_dump(int port)
 		CPRINTF("REG %02Xh = 0x%02x\n", i, data);
 	}
 
-	cflush();
 	return EC_SUCCESS;
 }
 #endif /* defined(CONFIG_CMD_PPC_DUMP) */

@@ -452,6 +452,9 @@ static int command_rollback_update(const struct shell *sh, size_t argc,
 	ARG_UNUSED(sh);
 	ARG_UNUSED(argc);
 
+	if (system_is_locked())
+		return -EACCES;
+
 	min_version = strtoi(argv[1], &e, 0);
 
 	if (*e || min_version < 0)
@@ -473,6 +476,9 @@ static int command_rollback_add_entropy(const struct shell *sh, size_t argc,
 	const uint8_t *data;
 	int len;
 	int rv;
+
+	if (system_is_locked())
+		return -EACCES;
 
 	if (argc < 2) {
 		if (!IS_ENABLED(CONFIG_RNG))

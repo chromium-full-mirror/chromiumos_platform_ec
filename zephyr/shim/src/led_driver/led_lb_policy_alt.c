@@ -12,6 +12,7 @@
 #include "led_common.h"
 #include "led_lightbar.h"
 #include "power.h"
+#include "system.h"
 #include "util.h"
 
 #include <zephyr/kernel.h>
@@ -245,6 +246,15 @@ static void trigger_startup_animation(void)
 }
 
 /* Register the corresponding hooks to trigger animations. */
+static void led_alt_policy_init(void)
+{
+	if (system_jumped_to_this_image() &&
+	    chipset_in_state(CHIPSET_STATE_ON)) {
+		is_real_resume = true;
+	}
+}
+DECLARE_HOOK(HOOK_INIT, led_alt_policy_init, HOOK_PRIO_POST_CHIPSET);
+
 static void led_alt_policy_startup(void)
 {
 	is_startup = true;
@@ -255,6 +265,7 @@ DECLARE_HOOK(HOOK_CHIPSET_STARTUP, led_alt_policy_startup, HOOK_PRIO_DEFAULT);
 static void led_alt_policy_shutdown(void)
 {
 	is_startup = false;
+	is_real_resume = false;
 	lb_set_takeover(false);
 
 	if (is_suspend) {
@@ -274,11 +285,13 @@ DECLARE_HOOK(HOOK_CHIPSET_RESET, led_alt_policy_reset, HOOK_PRIO_DEFAULT);
 
 static void led_alt_policy_suspend(void)
 {
+	bool was_real_resume = is_real_resume;
+
 	is_startup = false;
 	is_suspend = true;
+	is_real_resume = false;
 
 	if (is_takeover) {
-		is_real_resume = false;
 		return;
 	}
 
@@ -297,14 +310,13 @@ static void led_alt_policy_suspend(void)
 	 * If the system was never fully awake or an AC animation is currently
 	 * running, ignore the suspend animation.
 	 */
-	if (!is_real_resume ||
+	if (!was_real_resume ||
 	    active_one_shot_policy == LED_ALT_POLICY_AC_PLUG_S0 ||
 	    active_one_shot_policy == LED_ALT_POLICY_AC_UNPLUG_S0 ||
 	    active_one_shot_policy == LED_ALT_POLICY_AC_PLUG_S3S5 ||
 	    active_one_shot_policy == LED_ALT_POLICY_AC_UNPLUG_S3S5) {
 		return;
 	}
-	is_real_resume = false;
 	start_one_shot_animation(LED_ALT_POLICY_SUSPEND,
 				 LED_ANIMATION_SUSPEND_MS, LB_PRIO_STANDARD);
 }
@@ -325,7 +337,7 @@ static void led_alt_policy_resume(void)
 		return;
 	}
 
-	if (is_takeover) {
+	if (is_takeover || is_real_resume) {
 		return;
 	}
 
@@ -526,6 +538,15 @@ void lb_control_value_process(uint8_t control)
 		is_battery_saver = false;
 		break;
 	case LB_CONTROL_REAL_RESUME:
+		/*
+		 * Ignore redundant real-resume signals if the AP never entered
+		 * suspend (e.g. an aborted s2idle attempt), so waking the
+		 * display does not replay the wake animation while already in
+		 * S0.
+		 */
+		if (is_real_resume) {
+			return;
+		}
 		if (is_takeover) {
 			is_real_resume = true;
 			return;

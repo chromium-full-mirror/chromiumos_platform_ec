@@ -20,7 +20,7 @@
 FAKE_VALUE_FUNC(int, system_run_image_copy_with_flags, enum ec_image, int);
 FAKE_VALUE_FUNC(enum ec_image, system_get_image_copy);
 FAKE_VOID_FUNC(system_disable_jump);
-FAKE_VOID_FUNC(jump_to_image, uintptr_t);
+FAKE_VOID_FUNC(jump_to_image, uintptr_t, enum ec_image);
 FAKE_VALUE_FUNC(int, system_jumped_to_this_image);
 
 /* System Host Commands */
@@ -330,6 +330,7 @@ ZTEST_USER(system, test_console_cmd_sysjump__addr)
 	zassert_equal(system_is_locked_fake.call_count, 1);
 	zassert_equal(jump_to_image_fake.call_count, 1);
 	zassert_equal(jump_to_image_fake.arg0_val, 0x1234);
+	zassert_equal(jump_to_image_fake.arg1_val, EC_IMAGE_UNKNOWN);
 }
 
 ZTEST_USER(system, test_console_cmd_sysjump__addr_bad_number)
