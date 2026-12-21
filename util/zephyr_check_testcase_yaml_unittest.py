@@ -91,18 +91,6 @@ class ZephyrCheckTestcaseYamlTest(unittest.TestCase):
 
         self.assertEqual(return_code, 0)
 
-    def test_given_valid_testcase_yaml_when_main_then_returns_zero(
-        self,
-    ) -> None:
-        metadata_path = self._write_metadata_file(
-            "testcase.yaml",
-            "tests:\n  tasks.default: {}\n",
-        )
-
-        return_code = zephyr_check_testcase_yaml.main([str(metadata_path)])
-
-        self.assertEqual(return_code, 0)
-
     def test_given_non_metadata_yaml_when_main_then_ignores_file(self) -> None:
         metadata_path = self._write_metadata_file(
             "broken_tests.yaml",
@@ -143,12 +131,10 @@ class ZephyrCheckTestcaseYamlTest(unittest.TestCase):
         self.assertEqual(return_code, 1)
         self.assertIn("extra_dtc_overlay_files", stderr_buffer.getvalue())
 
-    def test_given_blocked_field_in_testcase_yaml_when_main_then_fails(
-        self,
-    ) -> None:
+    def test_given_legacy_testcase_yaml_when_main_then_fails(self) -> None:
         metadata_path = self._write_metadata_file(
             "testcase.yaml",
-            'common:\n  extra_args: OVERLAY_CONFIG="a.conf"\n',
+            "tests:\n  tasks.default: {}\n",
         )
         stderr_buffer = io.StringIO()
 
@@ -156,7 +142,43 @@ class ZephyrCheckTestcaseYamlTest(unittest.TestCase):
             return_code = zephyr_check_testcase_yaml.main([str(metadata_path)])
 
         self.assertEqual(return_code, 1)
-        self.assertIn("extra_overlay_confs", stderr_buffer.getvalue())
+        self.assertIn("rename it to 'tests.yaml'", stderr_buffer.getvalue())
+
+    def test_given_legacy_sample_yaml_when_main_then_fails(self) -> None:
+        metadata_path = self._write_metadata_file(
+            "sample.yaml",
+            "sample:\n  name: demo\n",
+        )
+        stderr_buffer = io.StringIO()
+
+        with contextlib.redirect_stderr(stderr_buffer):
+            return_code = zephyr_check_testcase_yaml.main([str(metadata_path)])
+
+        self.assertEqual(return_code, 1)
+        self.assertIn("rename it to 'tests.yaml'", stderr_buffer.getvalue())
+
+    def test_given_legacy_and_bad_tests_yaml_when_main_then_reports_both(
+        self,
+    ) -> None:
+        legacy_path = self._write_metadata_file(
+            "testcase.yaml",
+            "tests:\n  tasks.default: {}\n",
+        )
+        tests_yaml_path = self._write_metadata_file(
+            "tests.yaml",
+            'common:\n  extra_args: OVERLAY_CONFIG="a.conf"\n',
+        )
+        stderr_buffer = io.StringIO()
+
+        with contextlib.redirect_stderr(stderr_buffer):
+            return_code = zephyr_check_testcase_yaml.main(
+                [str(legacy_path), str(tests_yaml_path)]
+            )
+
+        self.assertEqual(return_code, 1)
+        stderr_text = stderr_buffer.getvalue()
+        self.assertIn("rename it to 'tests.yaml'", stderr_text)
+        self.assertIn("extra_overlay_confs", stderr_text)
 
 
 if __name__ == "__main__":

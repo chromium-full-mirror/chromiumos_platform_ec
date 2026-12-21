@@ -6,7 +6,7 @@
 """Twister tag management.
 
 Script that contains definitions for Twister test tags while also checking
-Twister test metadata YAML files to see if they only use predefined tags.
+tests.yaml files to see if they only use predefined tags.
 """
 
 # [VPYTHON:BEGIN]
@@ -36,12 +36,9 @@ TAG_TO_DESCRIPTION = {
 
 SCRIPT_PATH = os.path.realpath(__file__)
 
-# Accept both filenames while migrating testcase.yaml files to tests.yaml.
-_TEST_METADATA_FILENAMES = frozenset(("testcase.yaml", "tests.yaml"))
-
 
 def main(args):
-    """Lists and/or validates Twister test metadata YAML tags.
+    """Lists and/or validates tests.yaml tags.
 
     Args:
         args: Unused positional argument preserved for script entry point.
@@ -58,7 +55,7 @@ def main(args):
     logger = logging.getLogger(__file__)
 
     if list_tags:
-        logger.info("Listing defined Twister test metadata YAML tags:")
+        logger.info("Listing defined Twister tests.yaml test tags:")
         for tag, description in TAG_TO_DESCRIPTION.items():
             logger.info("%s=%s", tag, description)
 
@@ -68,7 +65,7 @@ def main(args):
         bad_tag = False
 
         for validated_file in validate_files:
-            if validated_file.name in _TEST_METADATA_FILENAMES:
+            if validated_file.name == "tests.yaml":
                 if validated_file.exists():
                     testcase_yamls.append(validated_file)
 

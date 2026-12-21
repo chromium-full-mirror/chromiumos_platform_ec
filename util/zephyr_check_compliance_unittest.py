@@ -16,7 +16,7 @@ except ImportError:
 import zephyr_check_compliance
 
 
-# pylint:disable=protected-access
+# pylint:disable=missing-function-docstring,protected-access
 
 
 class TestZephyrCheckCompliance(unittest.TestCase):
@@ -57,6 +57,8 @@ class TestZephyrCheckCompliance(unittest.TestCase):
                 "YAMLLint",
                 "-m",
                 "DevicetreeBindings",
+                "-m",
+                "TestMetadataFilename",
                 "-c",
                 "ref~1..ref",
             ]
@@ -83,6 +85,16 @@ class TestZephyrCheckCompliance(unittest.TestCase):
 
         changed_files_mock.assert_called_with("ref~1..ref")
         self.assertEqual(main_mock.call_count, 0)
+
+    def test_given_compliance_module_when_imported_then_has_metadata_check(
+        self,
+    ) -> None:
+        compliance = zephyr_check_compliance.check_compliance
+        registered_names = {
+            test_class.name
+            for test_class in compliance.inheritors(compliance.ComplianceTest)
+        }
+        self.assertIn("TestMetadataFilename", registered_names)
 
 
 if __name__ == "__main__":

@@ -101,6 +101,8 @@ def main(argv):
             "YAMLLint",
             "-m",
             "DevicetreeBindings",
+            "-m",
+            "TestMetadataFilename",
             "-c",
             commit_range,
         ]
