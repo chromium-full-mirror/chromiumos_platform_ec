@@ -1870,10 +1870,10 @@ class RunDeviceTestsTest(unittest.TestCase):
             "CONFIG_BASE=y\nCONFIG_HW_TEST_AES=y\n",
         )
 
-    def test_given_legacy_testcase_yaml_when_build_zephyr_then_falls_back(
+    def test_given_only_testcase_yaml_when_build_zephyr_then_raises_not_found(
         self,
     ) -> None:
-        output_directory = self._prepare_fpmcu_metadata_directory(
+        self._prepare_fpmcu_metadata_directory(
             {
                 "testcase.yaml": (
                     "tests:\n"
@@ -1884,49 +1884,15 @@ class RunDeviceTestsTest(unittest.TestCase):
             }
         )
 
-        command = run_device_tests.build_zephyr(
-            run_device_tests.TestConfig(test_name="crc"),
-            "helipilot",
-            [],
-        )
+        with self.assertRaises(FileNotFoundError) as error_context:
+            run_device_tests.build_zephyr(
+                run_device_tests.TestConfig(test_name="crc"),
+                "helipilot",
+                [],
+            )
 
-        overlay_path = output_directory / "test.conf"
-        self.assertEqual(command[-1], f"-DOVERLAY_CONFIG={overlay_path}")
         self.assertEqual(
-            overlay_path.read_text(encoding="utf-8"),
-            "CONFIG_HW_TEST_CRC=y\n",
-        )
-
-    def test_given_both_yaml_files_when_build_zephyr_then_prefers_tests_yaml(
-        self,
-    ) -> None:
-        output_directory = self._prepare_fpmcu_metadata_directory(
-            {
-                "tests.yaml": (
-                    "tests:\n"
-                    "  aes:\n"
-                    "    extra_configs:\n"
-                    "      - CONFIG_FROM_TESTS_YAML=y\n"
-                ),
-                "testcase.yaml": (
-                    "tests:\n"
-                    "  aes:\n"
-                    "    extra_configs:\n"
-                    "      - CONFIG_FROM_TESTCASE_YAML=y\n"
-                ),
-            }
-        )
-
-        run_device_tests.build_zephyr(
-            run_device_tests.TestConfig(test_name="aes"),
-            "helipilot",
-            [],
-        )
-
-        overlay_path = output_directory / "test.conf"
-        self.assertEqual(
-            overlay_path.read_text(encoding="utf-8"),
-            "CONFIG_FROM_TESTS_YAML=y\n",
+            Path(error_context.exception.filename).name, "tests.yaml"
         )
 
     def test_given_no_metadata_file_when_build_zephyr_then_raises_not_found(
