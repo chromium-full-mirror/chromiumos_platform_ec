@@ -187,6 +187,26 @@ ZTEST(tcpc_raa489000, test_enable_linear_charge_read_error)
 	charge_set_active_chg_chip(prev_chg);
 }
 
+ZTEST(tcpc_raa489000, test_init_clears_psys_when_disabled)
+{
+	const struct emul *emul = EMUL_DT_GET(DT_NODELABEL(isl923x_emul));
+	const int chgnum = get_charger_num(&isl923x_drv);
+	uint16_t control1;
+
+	isl923x_emul_reset_registers(emul);
+	zassert_ok(
+		isl923x_drv.set_option(chgnum, ISL923X_C1_ENABLE_PSYS << 16));
+	zassert_true(isl923x_emul_peek_reg(emul, ISL923X_REG_CONTROL1) &
+		     ISL923X_C1_ENABLE_PSYS);
+
+	isl923x_drv.init(chgnum);
+
+	control1 = isl923x_emul_peek_reg(emul, ISL923X_REG_CONTROL1);
+	zassert_false(control1 & ISL923X_C1_ENABLE_PSYS,
+		      "ISL923X_C1_ENABLE_PSYS should be cleared (0x%04x)",
+		      control1);
+}
+
 ZTEST(tcpc_raa489000, test_set_vsys_compensation_read_error)
 {
 	const struct emul *emul = EMUL_DT_GET(DT_NODELABEL(isl923x_emul));

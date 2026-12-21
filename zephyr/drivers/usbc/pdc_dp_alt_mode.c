@@ -142,6 +142,8 @@ static void pdc_dp_unattach_cb(int port)
 
 static int pdc_dp_alt_mode_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_dp_alt_mode_config *cfg = dev->config;
 	int ret;
 

@@ -631,8 +631,6 @@ static int syv682x_dump(int port)
 				 reg_addr, data);
 	}
 
-	cflush();
-
 	return EC_SUCCESS;
 }
 #endif /* defined(CONFIG_CMD_PPC_DUMP) */

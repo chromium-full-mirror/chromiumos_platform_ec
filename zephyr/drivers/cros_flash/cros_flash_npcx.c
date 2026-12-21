@@ -595,6 +595,8 @@ static bool flash_physical_restore_state(void)
 /* cros ec flash api functions */
 static int cros_flash_npcx_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	/* Initialize UMA to unlocked */
 	flash_uma_lock(dev, 0);
 
@@ -659,6 +661,8 @@ static int cros_flash_npcx_init(const struct device *dev)
 static int cros_flash_npcx_write(const struct device *dev, int offset, int size,
 				 const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret = 0;
 	struct cros_flash_npcx_data *data = DRV_DATA(dev);
 
@@ -702,6 +706,8 @@ BUILD_ASSERT(FLASH_WATCHDOG_RELOAD_SIZE % CONFIG_FLASH_ERASE_SIZE == 0);
 
 static int cros_flash_npcx_erase(const struct device *dev, int offset, int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret = 0;
 	struct cros_flash_npcx_data *data = DRV_DATA(dev);
 	size_t reload_size = FLASH_WATCHDOG_RELOAD_SIZE;
@@ -762,6 +768,8 @@ static int cros_flash_npcx_erase(const struct device *dev, int offset, int size)
 
 static int cros_flash_npcx_get_protect(const struct device *dev, int bank)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint32_t addr = bank * CONFIG_FLASH_BANK_SIZE;
 
 	return flash_check_prot_reg(dev, addr, CONFIG_FLASH_BANK_SIZE);
@@ -769,6 +777,8 @@ static int cros_flash_npcx_get_protect(const struct device *dev, int bank)
 
 static uint32_t cros_flash_npcx_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint32_t flags = 0;
 	int rv;
 	uint8_t sr1, sr2;
@@ -804,6 +814,8 @@ static uint32_t cros_flash_npcx_get_protect_flags(const struct device *dev)
 static int cros_flash_npcx_protect_at_boot(const struct device *dev,
 					   uint32_t new_flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 
 	if ((new_flags & (EC_FLASH_PROTECT_RO_AT_BOOT |
@@ -827,6 +839,8 @@ static int cros_flash_npcx_protect_at_boot(const struct device *dev,
 
 static int cros_flash_npcx_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	if (all) {
 		/*
 		 * Set UMA_LOCK bit for locking all UMA transaction.
@@ -850,6 +864,8 @@ static int cros_flash_npcx_protect_now(const struct device *dev, bool all)
 static int cros_flash_npcx_get_jedec_id(const struct device *dev,
 					uint8_t *manufacturer, uint16_t *device)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 	uint8_t jedec_id[3];
 	struct cros_flash_npcx_data *data = DRV_DATA(dev);
@@ -876,6 +892,8 @@ static int cros_flash_npcx_get_jedec_id(const struct device *dev,
 static int cros_flash_npcx_get_status(const struct device *dev, uint8_t *sr1,
 				      uint8_t *sr2)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	flash_get_status(dev, sr1, sr2);
 
 	return EC_SUCCESS;
@@ -896,6 +914,8 @@ static DEVICE_API(cros_flash, cros_flash_npcx_driver_api) = {
 
 static int flash_npcx_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_npcx_data *data = DRV_DATA(dev);
 
 	if (data == NULL) {

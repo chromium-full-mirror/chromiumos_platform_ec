@@ -23,3 +23,17 @@ tests:
     extra_dtc_overlay_files:
       - boards/blanc_board.overlay
       - boards/blanc_fan.overlay
+  ocelot.bianco.keyboard:
+    extra_configs:
+      - CONFIG_TEST_OCELOT_BIANCO_KEYBOARD=y
+      - CONFIG_PLATFORM_EC_KEYBOARD_CUSTOMIZATION=y
+      - CONFIG_PLATFORM_EC_KEYBOARD_DEBUG=y
+    extra_dtc_overlay_files:
+      - "boards/native_sim.overlay"
+      - "boards/bianco.overlay"
+  ocelot.bianco.suspend_resume:
+    extra_configs:
+      - CONFIG_TEST_OCELOT_BIANCO_SUSPEND_RESUME=y
+    extra_dtc_overlay_files:
+      - "boards/native_sim.overlay"
+      - "boards/bianco.overlay"

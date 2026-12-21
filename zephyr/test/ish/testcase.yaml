@@ -41,3 +41,12 @@ tests:
       - CONFIG_PLATFORM_EC_MKBP_EVENT=y
       - CONFIG_PLATFORM_EC_MKBP_USE_HECI=y
       - CONFIG_SHIMMED_TASKS=y
+  # ISH HECI core bus message test
+  ish.heci_core:
+    extra_configs:
+      - CONFIG_TEST_ISH_HECI_CORE=y
+      - CONFIG_PLATFORM_EC=n
+      - CONFIG_CROS_EC=n
+      - CONFIG_HOST_SERVICE=y
+      - CONFIG_HECI=y
+      - CONFIG_SYS_MNG=n

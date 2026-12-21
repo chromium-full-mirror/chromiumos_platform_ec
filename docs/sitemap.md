@@ -43,6 +43,7 @@
 
 ## Power Management
 
+*   [Charging Subsystem Overview](./charging_subsystem.md)
 *   [Charging Policies](./charging_policies.md)
     *   [Charge Port Overrides and Dual-Role Swaps](./charge_port_overrides.md)
     *   [Input Current Limits, Ramping, and Host Reporting](./charge_current_limits.md)
@@ -54,6 +55,7 @@
 *   [Unit Tests](./unit_tests.md)
     *   [Zephyr Testing](./zephyr/ztest.md)
 *   [Leased DUT EC Testing](./lease_and_test_ec.md)
+*   [Leasing Dagwood EC Devboards](./dagwood_leasing.md)
 *   [Remote DUT EC Flashing](./flash_dut.md)
 *   [Code Coverage](./code_coverage.md)
 *   [ChromeOS EC Firmware Test Requirements](./chromeos-ec-firmware-test-requirements.md)

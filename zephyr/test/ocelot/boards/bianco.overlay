@@ -1,0 +1,32 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/*
+ * Minimal native_sim devicetree for the bianco board sources in
+ * zephyr/program/ocelot/bianco/src/. The real bianco GPIOs live on ITE
+ * controllers, so the nodes below re-create only the named GPIOs and the
+ * keyboard dimensions that those sources reference, backed by gpio0 emulation.
+ */
+
+#include <dt-bindings/gpio_defines.h>
+
+/ {
+	chosen {
+		cros-ec,keyboard = &fake_keyboard;
+	};
+
+	/* Same matrix size as bianco/keyboard.dtsi (18 cols x 8 rows). */
+	fake_keyboard: fake-keyboard {
+		compatible = "vnd,keyboard-input-device";
+		col-size = <18>;
+		row-size = <8>;
+	};
+
+	named-gpios {
+		gpio_amp_mute_odl: amp_mute_odl {
+			gpios = <&gpio0 0 GPIO_OUTPUT_LOW>;
+		};
+	};
+};

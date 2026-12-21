@@ -322,6 +322,8 @@ struct heci_device_t {
 	struct host_rx_dma_info host_rx_dma;
 };
 
+extern struct heci_device_t heci_dev;
+
 bool heci_send_proto_msg(uint8_t host_addr, uint8_t fw_addr, bool last_frag,
 			 uint8_t *data, uint32_t len);
 

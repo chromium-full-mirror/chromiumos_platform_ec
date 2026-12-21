@@ -8,6 +8,12 @@ config IMVP_RT3645
 	help
 	  Enable support for richtek RT3645 IMVP.
 
+config IMVP_RTQ3700
+	bool
+	default y if DT_HAS_RICHTEK_RTQ3700_ENABLED
+	help
+	  Enable support for richtek RTQ3700FH IMVP.
+
 if IMVP_RT3645
 
 config IMVP_RT3645_CONSOLE
@@ -15,9 +21,24 @@ config IMVP_RT3645_CONSOLE
 	help
 	  Support accessing RT3645 IMVP registers through console commands.
 
+endif
+
+if IMVP_RTQ3700
+
+config IMVP_RTQ3700_CONSOLE
+	bool "Enable IMVP RTQ3700 console"
+	depends on SHELL
+	help
+	  Support accessing RTQ3700 IMVP registers through console commands.
+
+endif
+
+if IMVP_RT3645 || IMVP_RTQ3700
+
 config IMVP_FACTORY_UPDATE
 	bool "Support imvp update in factory"
 	depends on AP_PWRSEQ_DRIVER
 	help
-	  Support update of RT3645 IMVP registers during system boot.
+	  Support update of IMVP registers during system boot.
+
 endif

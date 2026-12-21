@@ -271,6 +271,8 @@ static void rtc_it8xxx2_isr(const void *arg)
 static int cros_rtc_it8xxx2_configure(const struct device *dev,
 				      cros_rtc_alarm_callback_t callback)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_ite_data *data = dev->data;
 
 	if (callback == NULL) {
@@ -284,6 +286,8 @@ static int cros_rtc_it8xxx2_configure(const struct device *dev,
 
 static int cros_rtc_it8xxx2_get_value(const struct device *dev, uint32_t *value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_ite_data *data = dev->data;
 	struct tm tm_val;
 
@@ -324,6 +328,8 @@ static int cros_rtc_it8xxx2_get_value(const struct device *dev, uint32_t *value)
 
 static int cros_rtc_it8xxx2_set_value(const struct device *dev, uint32_t value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_ite_data *data = dev->data;
 	struct tm tm_val;
 	int year;
@@ -376,6 +382,8 @@ static int cros_rtc_it8xxx2_set_value(const struct device *dev, uint32_t value)
 static int cros_rtc_it8xxx2_get_alarm(const struct device *dev,
 				      uint32_t *seconds, uint32_t *microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_ite_data *data = dev->data;
 	struct tm tm_val;
 
@@ -427,6 +435,8 @@ static int cros_rtc_it8xxx2_get_alarm(const struct device *dev,
 static int cros_rtc_it8xxx2_set_alarm(const struct device *dev,
 				      uint32_t seconds, uint32_t microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_ite_data *data = dev->data;
 	struct tm tm_val;
 	time_t alarm_time;
@@ -481,6 +491,8 @@ static int cros_rtc_it8xxx2_set_alarm(const struct device *dev,
 
 static int cros_rtc_it8xxx2_reset_alarm(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_rtc_ite_config *config = dev->config;
 	uint8_t ctlregb;
 
@@ -513,6 +525,8 @@ static DEVICE_API(cros_rtc, cros_rtc_it8xxx2_driver_api) = {
 
 static int cros_rtc_it8xxx2_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_rtc_ite_config *config = dev->config;
 	struct cros_rtc_ite_data *data = dev->data;
 	uint8_t gpiogcr_clksrc, ctlregb;

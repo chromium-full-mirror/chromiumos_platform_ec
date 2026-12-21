@@ -113,6 +113,8 @@ static inline int ft98xx_disable_irq(const struct device *dev)
 static int ft98xx_set_mode(const struct device *dev,
 			   enum fingerprint_sensor_mode mode)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int rc = 0;
 
 	if (!IS_ENABLED(CONFIG_HAVE_FT98XX_PRIVATE_DRIVER)) {
@@ -150,6 +152,8 @@ static int ft98xx_set_mode(const struct device *dev,
 
 static int ft98xx_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int rc = 0;
 	int attempt;
 	struct ft98xx_data *data = dev->data;
@@ -230,6 +234,8 @@ static int ft98xx_get_info(
 	struct fingerprint_image_frame_params image_frame_params_array[],
 	uint8_t *num_params)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ft98xx_cfg *cfg = dev->config;
 	struct ft98xx_data *data = dev->data;
 
@@ -264,6 +270,8 @@ static int ft98xx_get_info(
 
 static int ft98xx_config(const struct device *dev, fingerprint_callback_t cb)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct ft98xx_data *data = dev->data;
 
 	data->callback = cb;
@@ -296,6 +304,8 @@ static int ft98xx_acquire_image(const struct device *dev,
 				enum fingerprint_capture_type capture_type,
 				uint8_t *image_buf, size_t image_buf_size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 	int frame_size = ft98xx_get_frame_size(dev, capture_type);
 	if ((frame_size < 0) || (image_buf_size < frame_size))
@@ -371,6 +381,8 @@ static void ft98xx_irq(const struct device *dev, struct gpio_callback *cb,
 
 static int ft98xx_init_driver(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ft98xx_cfg *cfg = dev->config;
 	struct ft98xx_data *data = dev->data;
 	int ret;

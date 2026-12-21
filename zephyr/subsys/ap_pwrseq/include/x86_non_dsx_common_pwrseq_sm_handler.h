@@ -10,12 +10,11 @@
 #include <zephyr/kernel.h>
 #include <zephyr/types.h>
 
-#ifdef CONFIG_AP_PWRSEQ_DRIVE
+#ifdef CONFIG_AP_PWRSEQ_DRIVER
 #include <ap_power/ap_pwrseq.h>
-#else
+#endif
 #include <ap_power/ap_power.h>
 #include <ap_power/ap_power_events.h>
-#endif
 #include <ap_power_host_sleep.h>
 #include <x86_common_pwrseq.h>
 

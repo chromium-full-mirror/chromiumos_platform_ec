@@ -8,6 +8,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/fff.h>
+#include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 
@@ -414,6 +415,44 @@ ZTEST_F(i2c_controller, test_i2c_xfer_unlocked__error_paths)
 	i2c_lock(fixture->port, 0);
 	zassert_equal(i2c_port_is_locked(fixture->port), 0, "Port %d is locked",
 		      fixture->port);
+}
+
+ZTEST_F(i2c_controller, test_eio_retry_backoff)
+{
+#if CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT == 0
+	ztest_test_skip();
+#else
+	const uint8_t tx_buf[] = { 0xaa, 0xbb };
+	int read_data = 0;
+	int64_t elapsed;
+	int64_t start;
+
+	start = k_uptime_get();
+	zassert_equal(i2c_read32(fixture->port, fixture->addr + 1, 0,
+				 &read_data),
+		      EC_ERROR_INVAL);
+	elapsed = k_uptime_get() - start;
+	zassert_true(elapsed >= CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT,
+		     "i2c_read32 elapsed %lld ms < %d", elapsed,
+		     CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT);
+
+	start = k_uptime_get();
+	zassert_equal(i2c_write32(fixture->port, fixture->addr + 1, 0, 0x1234),
+		      EC_ERROR_INVAL);
+	elapsed = k_uptime_get() - start;
+	zassert_true(elapsed >= CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT,
+		     "i2c_write32 elapsed %lld ms < %d", elapsed,
+		     CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT);
+
+	start = k_uptime_get();
+	zassert_equal(i2c_write_block(fixture->port, fixture->addr + 1, 0,
+				      tx_buf, sizeof(tx_buf)),
+		      EC_ERROR_INVAL);
+	elapsed = k_uptime_get() - start;
+	zassert_true(elapsed >= CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT,
+		     "i2c_write_block elapsed %lld ms < %d", elapsed,
+		     CONFIG_PLATFORM_EC_I2C_NACK_RETRY_COUNT);
+#endif
 }
 
 static struct i2c_controller_fixture i2c_controller_fixture;

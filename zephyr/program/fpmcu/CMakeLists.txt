@@ -55,4 +55,8 @@ if(NOT CONFIG_PLATFORM_EC_ROLLBACK_VERSION EQUAL EXPECTED_ROLLBACK_VERSION)
 	message(FATAL_ERROR "Rollback version has changed! Expected ${EXPECTED_ROLLBACK_VERSION}, but ${CONFIG_PLATFORM_EC_ROLLBACK_VERSION} is set.")
 endif()
 
+if (CONFIG_FLASH_SHELL)
+	message(FATAL_ERROR "CONFIG_FLASH_SHELL must be disabled on FPMCU")
+endif()
+
 zephyr_library_sources_ifdef(CONFIG_EC_HOST_CMD "src/fp_transport.c")

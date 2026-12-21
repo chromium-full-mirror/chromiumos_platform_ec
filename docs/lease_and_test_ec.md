@@ -22,10 +22,13 @@ and delegates execution to the appropriate DUT handler:
   and EC sections with `futility swap_cbfs_file`, and executes host tests with
   Tradefed (`atest`) in the Android tree.
 
-> **Note**: If you already have a network-reachable DUT (IP or hostname) and
-> only want to flash EC RW or RO over SSH/ADB without requiring a `crosfleet`
-> lease or physical Servo connection, use [`util/flash_dut.py`](./flash_dut.md)
-> instead.
+> **Note**:
+> * If you already have a network-reachable DUT (IP or hostname) and only want
+>   to flash EC RW or RO over SSH/ADB without requiring a `crosfleet` lease or
+>   physical Servo connection, use [`util/flash_dut.py`](./flash_dut.md)
+>   instead.
+> * To lease a Satlab-attached **Dagwood** + EC Add-In Card (AIC) fixture in the
+>   `ec-dagwood` pool, see [`dagwood_leasing.md`](./dagwood_leasing.md).
 
 ---
 

@@ -100,13 +100,15 @@ static void test_before_fn(void *fixture_)
 	RESET_FAKE(cros_cbi_get_fw_config);
 	cros_cbi_get_fw_config_fake.custom_fake = get_fake_fw_config_field;
 
+	/* Reset C1 interrupt to deasserted before disconnecting. */
+	gpio_pin_configure_dt(fixture->sb_1, GPIO_INPUT | GPIO_PULL_UP);
+	gpio_emul_input_set(fixture->sb_1->port, fixture->sb_1->pin, 1);
+
 	/* Unconfigure sub-board GPIOs. */
 	gpio_pin_configure_dt(fixture->sb_1, GPIO_DISCONNECTED);
 	gpio_pin_configure_dt(fixture->sb_2, GPIO_DISCONNECTED);
 	gpio_pin_configure_dt(fixture->sb_3, GPIO_DISCONNECTED);
 	gpio_pin_configure_dt(fixture->sb_4, GPIO_DISCONNECTED);
-	/* Reset C1 interrupt to deasserted. */
-	gpio_emul_input_set(fixture->sb_1->port, fixture->sb_1->pin, 1);
 
 	RESET_FAKE(usb_interrupt_c1);
 }

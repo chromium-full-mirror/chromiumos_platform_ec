@@ -22,12 +22,14 @@
 	 * Board definitions must include the appropriate ROM and RAM override files
 	 * (e.g., #include "it8xxx2_1m_rom.dtsi" and #include "it8xxx2_60k_ram.dtsi")
 	 * to explicitly declare the physical sizes of the chip variant.
+	 * Use synthetic non-overlapping virtual origins (0x20000000 / 0x10000000)
+	 * outside the IT8xxx2 physical address map so lld accepts both regions.
 	 */
-	rom_unpadded: rom-unpadded@0 {
+	rom_unpadded: rom-unpadded@20000000 {
 		compatible = "zephyr,memory-region";
 		zephyr,memory-region = "ROM_UNPADDED";
 	};
-	ram_unpadded: ram-unpadded@0 {
+	ram_unpadded: ram-unpadded@10000000 {
 		compatible = "zephyr,memory-region";
 		zephyr,memory-region = "RAM_UNPADDED";
 	};

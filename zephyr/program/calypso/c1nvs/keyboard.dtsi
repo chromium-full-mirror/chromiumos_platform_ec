@@ -127,5 +127,6 @@
 &pwm2 {
 	status = "okay";
 	pinctrl-0 = <&pwm2_gpc4>;
+	clock-bus = "NPCX_CLOCK_BUS_LFCLK";
 	pinctrl-names = "default";
 };

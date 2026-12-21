@@ -48,6 +48,8 @@ struct pd_altmode_data {
 static int intel_altmode_read_status(const struct device *dev,
 				     union data_status_reg *data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pd_altmode_config *cfg = dev->config;
 	uint8_t buf[INTEL_ALTMODE_DATA_STATUS_REG_LEN + 1];
 	int rv;
@@ -71,6 +73,8 @@ static int intel_altmode_read_status(const struct device *dev,
 static int intel_altmode_write_control(const struct device *dev,
 				       union data_control_reg *data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint8_t buf[INTEL_ALTMODE_DATA_CONTROL_REG_LEN + 2];
 	const struct pd_altmode_config *cfg = dev->config;
 	struct i2c_msg msg;
@@ -92,6 +96,8 @@ static int intel_altmode_write_control(const struct device *dev,
 
 static bool intel_altmode_is_interrupted(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pd_altmode_config *cfg = dev->config;
 
 	return gpio_pin_get_dt(&cfg->int_gpio);
@@ -100,6 +106,8 @@ static bool intel_altmode_is_interrupted(const struct device *dev)
 static void intel_altmode_set_result_cb(const struct device *dev,
 					intel_altmode_callback cb)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pd_altmode_data *data = dev->data;
 	const struct pd_altmode_config *cfg = data->dev->config;
 
@@ -144,6 +152,8 @@ static void pd_altmode_isr_work(struct k_work *item)
 
 static int intel_altmode_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pd_altmode_config *cfg = dev->config;
 	struct pd_altmode_data *data = dev->data;
 	int rv;

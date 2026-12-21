@@ -21,6 +21,11 @@
     provides more precise orientation information by measuring both linear and
     rotational motion.
 
+*   **ACOK - AC Power Good** {#acok}
+
+    A hardware alert signal driven by the charger IC to indicate to the
+    [EC](#ec) that a valid external power source is present on [VIN](#vin).
+
 *   **ADC - Analog to Digital Converter** {#adc}
 
     A sensor that converts an analog voltage to a digital reading.
@@ -93,6 +98,11 @@
     [chromium.org documentation](https://www.chromium.org/for-testers/faft) for
     more details. Replaced [SAFT](#saft).
 
+*   **FET - Field-Effect Transistor** {#fet}
+
+    A transistor used as a fast electronic power switch. In charging paths, a
+    closed FET conducts power while an open FET isolates the rail.
+
 *   **GMR - Giant Magnetoresistance Sensor** {#gmr}
 
     A sensor device that detects a magnetic field. These sensors differ from
@@ -126,6 +136,11 @@
     device and one or more peripheral devices. The I2C standard defines
     supported clock speeds of 100 KHz and 400 KHz. The full [I2C Specification]
     is available from NXP (formerly Phillips).
+
+*   **JEITA - Japan Electronics and Information Technology Industries Association** {#jeita}
+
+    Industry thermal safety guidelines for lithium-ion batteries that slow or
+    pause charging when cell temperatures are too cold or too hot.
 
 *   **LED - Light Emitting Diode** {#led}
 
@@ -162,6 +177,18 @@
     video streams from a single display port. The EC code is typically
     responsible for enabling and disabling the MST hub chipset.
 
+*   **NVDC - Narrow Voltage Direct Charge** {#nvdc}
+
+    A charger IC power-path topology that separates the system rail
+    ([VSYS](#vsys)) from the battery ([VBAT](#vbat)) with an internal switch,
+    keeping system voltage near battery voltage so the system can run from
+    external power even with a dead or missing battery.
+
+*   **OCPC - One Charger Per Port** {#ocpc}
+
+    A dual-charger hardware layout that places a second charger IC near a
+    far-side USB-C port to reduce resistive power losses across the motherboard.
+
 *   **OOBM - Out of Band Management** {#oobm}
 
     A command in the [EC-3PO protocol](#ec-3po) that allows commands to be
@@ -172,6 +199,12 @@
 
     See the [USB-C documentation](./usb-c.md#pd) for more details.
 
+*   **PDC - Power Delivery Controller** {#pdc}
+
+    A dedicated controller IC behind a USB-C port that handles [USB-PD](#pd)
+    protocol negotiation autonomously and integrates or controls the port's
+    high-current power path switches ([FETs](#fet)).
+
 *   **PMIC - Power Management IC** {#pmic}
 
     An integrated circuit used to turn power rails on and off.
@@ -179,6 +212,12 @@
 *   **PPC - USB Power Path Controller** {#ppc}
 
     See the [USB-C documentation](./usb-c.md#ppc) for more details.
+
+*   **PROCHOT# - Processor Hot** {#prochot}
+
+    An active-low hardware alert driven by the charger IC or [EC](#ec) to
+    throttle the [AP](#ap) within microseconds when total power draw or
+    temperature approaches hardware limits.
 
 *   **PWM - Pulse Width Modulation** {#pwm}
 
@@ -206,6 +245,12 @@
     APs.
 
     x86-based APs use either the [eSPI](#espi) or [LPC](#lpc) interface.
+
+*   **SMBus - System Management Bus** {#smbus}
+
+    A two-wire bus derived from [I2C](#i2c) used by the [EC](#ec) to read smart
+    battery telemetry (charge percentage, voltage, current, temperature, and
+    safe charging limits).
 
 *   **SPI - Serial Peripheral Interconnect** {#spi}
 
@@ -251,9 +296,29 @@
 
     Traditional USB Host port.
 
+*   **VBAT - Battery Power Rail** {#vbat}
+
+    The power rail connecting the charger IC directly to the battery pack.
+
+*   **VBUS - USB Bus Power Rail** {#vbus}
+
+    The power rail carried on a USB-C cable between an external adapter or
+    accessory and the port's [PDC](#pdc) or [PPC](#ppc).
+
 *   **VCONN - Connector Voltage** {#vconn}
 
     See the [USB-C documentation](./usb-c.md#vconn) for more details.
+
+*   **VIN - Charger Input Power Rail** {#vin}
+
+    The shared external power rail entering the charger IC from whichever single
+    input port (USB-C or barrel jack) is currently enabled.
+
+*   **VSYS - System Power Rail** {#vsys}
+
+    The regulated internal power rail driven by the charger IC (from [VIN](#vin)
+    or [VBAT](#vbat)) that powers the [AP](#ap), display, memory, and onboard
+    regulators.
 
 [BC 1.2 Specification]: <https://www.usb.org/document-library/battery-charging-v12-spec-and-adopters-agreement>
 [CEC Wikipedia page]: <https://en.wikipedia.org/wiki/Consumer_Electronics_Control>

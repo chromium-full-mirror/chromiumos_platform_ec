@@ -1843,6 +1843,8 @@ static int rts54_get_ucsi_version(const struct device *dev, uint16_t *version)
 static int rts54_set_handler_cb(const struct device *dev,
 				struct pdc_callback *callback)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	data->cc_cb = callback;
@@ -1873,6 +1875,8 @@ static int rts54_enable(const struct device *dev)
 
 static int rts54_set_retimer_update_mode(const struct device *dev, bool enable)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -1896,6 +1900,8 @@ static int rts54_set_retimer_update_mode(const struct device *dev, bool enable)
 
 static int rts54_read_power_level(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -1924,6 +1930,8 @@ static int rts54_read_power_level(const struct device *dev)
 
 static int rts54_reconnect(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -1944,6 +1952,8 @@ static int rts54_reconnect(const struct device *dev)
 
 static int rts54_pdc_reset(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) == ST_DISABLE) {
@@ -1981,6 +1991,8 @@ static int rts54_reset(const struct device *dev)
 static int rts54_connector_reset(const struct device *dev,
 				 union connector_reset_t reset)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -1999,6 +2011,8 @@ static int rts54_connector_reset(const struct device *dev,
 static int rts54_set_power_level(const struct device *dev,
 				 enum usb_typec_current_t tcc)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint8_t byte = 0;
 
@@ -2043,6 +2057,8 @@ static int rts54_set_power_level(const struct device *dev,
 
 static int rts54_set_sink_path(const struct device *dev, bool en)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint8_t byte;
 
@@ -2098,6 +2114,8 @@ static int rts54_set_notification_enable(const struct device *dev,
 static int rts54_get_capability(const struct device *dev,
 				struct capability_t *caps)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2122,6 +2140,8 @@ static int rts54_get_capability(const struct device *dev,
 static int rts54_get_connector_capability(const struct device *dev,
 					  union connector_capability_t *caps)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2147,6 +2167,8 @@ static int rts54_get_connector_capability(const struct device *dev,
 static int rts54_get_connector_status(const struct device *dev,
 				      union connector_status_t *cs)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2172,6 +2194,8 @@ static int rts54_get_connector_status(const struct device *dev,
 static int rts54_get_cable_property(const struct device *dev,
 				    union cable_property_t *cp)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2197,6 +2221,8 @@ static int rts54_get_cable_property(const struct device *dev,
 static int rts54_get_error_status(const struct device *dev,
 				  union error_status_t *es)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (es == NULL) {
@@ -2228,6 +2254,8 @@ static int rts54_get_error_status(const struct device *dev,
 
 static int rts54_set_rdo(const struct device *dev, uint32_t rdo)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2245,6 +2273,8 @@ static int rts54_set_rdo(const struct device *dev, uint32_t rdo)
 
 static int rts54_get_rdo(const struct device *dev, uint32_t *rdo)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2270,6 +2300,8 @@ static int rts54_get_pdos(const struct device *dev, enum pdo_type_t pdo_type,
 			  enum pdo_offset_t pdo_offset, uint8_t num_pdos,
 			  enum pdo_source_t source, uint32_t *pdos)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg = dev->config;
 	struct pdc_data_t *data = dev->data;
 	union get_pdos_t *get_pdo;
@@ -2320,6 +2352,8 @@ static int rts54_get_pdos(const struct device *dev, enum pdo_type_t pdo_type,
 static int rts54_get_info(const struct device *dev, struct pdc_info_t *info,
 			  bool live)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg = dev->config;
 	struct pdc_data_t *data = dev->data;
 
@@ -2380,6 +2414,8 @@ static int rts54_get_info(const struct device *dev, struct pdc_info_t *info,
 static int rts54_get_hw_config(const struct device *dev,
 			       struct pdc_hw_config_t *config)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg =
 		(const struct pdc_config_t *)dev->config;
 
@@ -2396,6 +2432,8 @@ static int rts54_get_hw_config(const struct device *dev,
 
 static bool rts54_get_hw_frs_support(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg =
 		(const struct pdc_config_t *)dev->config;
 
@@ -2404,6 +2442,8 @@ static bool rts54_get_hw_frs_support(const struct device *dev)
 
 static int rts54_get_vbus_voltage(const struct device *dev, uint16_t *voltage)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2428,6 +2468,8 @@ static int rts54_get_vbus_voltage(const struct device *dev, uint16_t *voltage)
 
 static int rts54_set_ccom(const struct device *dev, enum ccom_t ccom)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint16_t conn_opmode = 0;
 	/*
@@ -2464,6 +2506,8 @@ static int rts54_set_ccom(const struct device *dev, enum ccom_t ccom)
 
 static int rts54_set_drp_mode(const struct device *dev, enum drp_mode_t dm)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	const struct pdc_config_t *cfg = data->dev->config;
 	uint8_t opmode = 0;
@@ -2510,6 +2554,8 @@ static int rts54_set_drp_mode(const struct device *dev, enum drp_mode_t dm)
 
 static int rts54_get_drp_mode(const struct device *dev, enum drp_mode_t *dm)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2528,6 +2574,8 @@ static int rts54_get_drp_mode(const struct device *dev, enum drp_mode_t *dm)
 
 static int rts54_set_uor(const struct device *dev, union uor_t uor)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2546,6 +2594,8 @@ static int rts54_set_uor(const struct device *dev, union uor_t uor)
 
 static int rts54_set_pdr(const struct device *dev, union pdr_t pdr)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2564,6 +2614,8 @@ static int rts54_set_pdr(const struct device *dev, union pdr_t pdr)
 
 static int rts54_get_current_pdo(const struct device *dev, uint32_t *pdo)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2587,6 +2639,8 @@ static int rts54_get_current_pdo(const struct device *dev, uint32_t *pdo)
 
 static int rts54_set_frs(const struct device *dev, bool enable)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2608,6 +2662,8 @@ static int rts54_set_frs(const struct device *dev, bool enable)
 static int rts54_set_ap_power_state(const struct device *dev,
 				    enum power_state state)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	int byte;
 
@@ -2638,6 +2694,8 @@ static int rts54_set_ap_power_state(const struct device *dev,
 static int rts54_get_identity_discovery(const struct device *dev,
 					bool *disc_state)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2655,6 +2713,8 @@ static int rts54_get_identity_discovery(const struct device *dev,
 static int rts54_is_vconn_sourcing(const struct device *dev,
 				   bool *vconn_sourcing)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2672,6 +2732,8 @@ static int rts54_is_vconn_sourcing(const struct device *dev,
 static int rts54_get_pch_data_status(const struct device *dev, uint8_t port_num,
 				     uint8_t *status_reg)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2696,6 +2758,8 @@ static int rts54_get_pch_data_status(const struct device *dev, uint8_t port_num,
 
 static void rts54_start_thread(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	k_thread_start(data->thread);
@@ -2703,6 +2767,8 @@ static void rts54_start_thread(const struct device *dev)
 
 static enum pdc_driver_init_state_t rts54_is_init_done(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) == ST_DISABLE) {
@@ -2716,6 +2782,8 @@ static enum pdc_driver_init_state_t rts54_is_init_done(const struct device *dev)
 static int rts54_get_vdo(const struct device *dev, union get_vdo_t vdo_req,
 			 uint8_t *vdo_req_list, uint32_t *vdo)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2755,6 +2823,8 @@ static int rts54_get_vdo(const struct device *dev, union get_vdo_t vdo_req,
 
 static int rts54_set_comms_state(const struct device *dev, bool comms_active)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (comms_active) {
@@ -2791,6 +2861,8 @@ static int rts54_set_comms_state(const struct device *dev, bool comms_active)
 static int rts54_set_pdo(const struct device *dev, enum pdo_type_t type,
 			 uint32_t *pdo, int count)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint8_t pdo_info;
 
@@ -2835,6 +2907,8 @@ static int rts54_execute_ucsi_cmd(const struct device *dev,
 				  uint8_t *lpm_data_out,
 				  struct pdc_callback *callback)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint8_t cmd_buffer[SMBUS_MAX_BLOCK_SIZE];
 
@@ -2872,6 +2946,8 @@ static int rts54_execute_ucsi_cmd(const struct device *dev,
 static int rts54_manage_callback(const struct device *dev,
 				 struct pdc_callback *callback, bool set)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *const data = dev->data;
 
 	return pdc_manage_callbacks(&data->ci_cb_list, callback, set);
@@ -2881,6 +2957,8 @@ static int rts54_ack_cc_ci(const struct device *dev,
 			   union conn_status_change_bits_t ci, bool cc,
 			   uint16_t vendor_defined)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2904,6 +2982,8 @@ static int rts54_ack_cc_ci(const struct device *dev,
 static int rts54_get_lpm_ppm_info(const struct device *dev,
 				  struct lpm_ppm_info_t *info)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2925,6 +3005,8 @@ static int rts54_get_lpm_ppm_info(const struct device *dev,
 static int rts54_get_attention_vdo(const struct device *dev,
 				   union get_attention_vdo_t *vdo)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2947,6 +3029,8 @@ static int rts54_get_attention_vdo(const struct device *dev,
 static int rts54_get_sbu_mux_mode(const struct device *dev,
 				  enum pdc_sbu_mux_mode *mode)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -2976,6 +3060,8 @@ static int rts54_get_sbu_mux_mode(const struct device *dev,
 static int rts54_set_sbu_mux_mode(const struct device *dev,
 				  enum pdc_sbu_mux_mode mode)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	uint8_t setting;
 
@@ -3005,6 +3091,8 @@ static int rts54_set_sbu_mux_mode(const struct device *dev,
 static int rts54_set_battery_capability(const struct device *dev,
 					union battery_capability_t *bcap)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -3032,6 +3120,8 @@ static int rts54_set_battery_capability(const struct device *dev,
 static int rts54_set_battery_status(const struct device *dev,
 				    union battery_status_t *bstat)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -3051,6 +3141,8 @@ static int rts54_set_battery_status(const struct device *dev,
 
 static int rts54_set_bbr_cts(const struct device *dev, bool enable)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg = dev->config;
 
 	struct pdc_data_t *data = dev->data;
@@ -3075,6 +3167,8 @@ static int
 rts54_get_vendor_status(const struct device *dev,
 			union vendor_status_change_bits_t *vendor_status_change)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -3091,6 +3185,8 @@ rts54_get_vendor_status(const struct device *dev,
 
 static int rts54_get_alert(const struct device *dev, uint32_t *ado)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 
 	if (get_state(data) != ST_IDLE) {
@@ -3114,6 +3210,8 @@ static int rts54_get_alert(const struct device *dev, uint32_t *ado)
 
 static int rts54_set_max_pdp(const struct device *dev, enum max_pdp_t max_pdp)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct pdc_data_t *data = dev->data;
 	int max_pdp_num;
 
@@ -3194,6 +3292,8 @@ static DEVICE_API(pdc, pdc_driver_api) = {
 
 static int pdc_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct pdc_config_t *cfg = dev->config;
 	struct pdc_data_t *data = dev->data;
 	int rv;

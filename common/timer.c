@@ -89,7 +89,6 @@ static void timer_print_info_sh(const struct shell *sh)
 
 	shell_print(sh, "Time:     0x%016llx us, %4lld.%06lld s", t.val,
 		    t.val / USEC_PER_SEC, t.val % USEC_PER_SEC);
-	cflush();
 }
 
 void timer_print_info(void)

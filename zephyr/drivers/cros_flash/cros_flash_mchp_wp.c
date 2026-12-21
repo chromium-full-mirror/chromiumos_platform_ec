@@ -32,6 +32,8 @@ void sync_wp_assert_status(void)
 
 static int mchp_wp_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	wp_config = dev->config;
 
 	if (!gpio_is_ready_dt(&wp_config->wp_gpios)) {

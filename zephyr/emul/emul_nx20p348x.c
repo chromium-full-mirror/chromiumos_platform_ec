@@ -90,7 +90,7 @@ uint8_t nx20p348x_emul_peek(const struct emul *emul, int reg)
 
 void nx20p348x_emul_set_tcpc_interact(const struct emul *emul, bool en)
 {
-	if (!IS_ENABLED(EMUL_PPC_NX20P348X_NO_TCPC)) {
+	if (!IS_ENABLED(CONFIG_EMUL_PPC_NX20P348X_NO_TCPC)) {
 		struct nx20p348x_emul_data *data =
 			(struct nx20p348x_emul_data *)emul->data;
 

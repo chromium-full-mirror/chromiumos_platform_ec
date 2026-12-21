@@ -57,3 +57,9 @@ ec_parse_panicinfo-objs=ec_parse_panicinfo.o
 $(out)/util/ec_parse_panicinfo: HOST_LDFLAGS+=$(LIBEC_HOST_LDLIBS)
 
 cbi-util-objs=../common/crc8.o ../common/cbi.o
+
+.PHONY: flash_fp_mcu-utils-test
+flash_fp_mcu-utils-test:
+	@python3 util/flash_fp_mcu_unittest.py
+
+utils-test: flash_fp_mcu-utils-test

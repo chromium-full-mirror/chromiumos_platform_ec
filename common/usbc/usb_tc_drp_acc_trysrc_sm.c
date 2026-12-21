@@ -3556,7 +3556,7 @@ static void tc_try_src_run(const int port)
 	enum pd_cc_states new_cc_state;
 
 	/* Check for connection */
-	if (!IS_ENABLED(CONFIG_USB_PD_EVENT_DRIVEN_CC_DRIVEN))
+	if (!IS_ENABLED(CONFIG_USB_PD_EVENT_DRIVEN_CC_STATE))
 		tcpm_get_cc(port, &tc[port].cc1, &tc[port].cc2);
 
 	if ((tc[port].cc1 == TYPEC_CC_VOLT_RD &&

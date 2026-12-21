@@ -26,7 +26,6 @@ void board_chipset_startup_c1nv(void)
 {
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_en_pp3300_s3), 1);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 1);
-	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_en_pp5000_fan), 1);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_i2c_ec_adsp_batt), 1);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_bkoff_odl), 1);
 }
@@ -37,7 +36,6 @@ void board_chipset_shutdown_c1nv(void)
 {
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_en_pp3300_s3), 0);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 0);
-	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_en_pp5000_fan), 0);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_i2c_ec_adsp_batt), 0);
 	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_ec_bkoff_odl), 0);
 }
@@ -55,13 +53,26 @@ DECLARE_HOOK(HOOK_CHIPSET_PRE_INIT, board_chipset_pre_init_c1nv,
 static void board_chipset_hard_off_c1nv(void)
 {
 	/*
-	 * C1nv HDMI power loadswitch has active discharge powered by pp5000,
-	 * and pp5000 is powering led_x.
-	 * Delay disabling pp5000 to give the loadswitch time to discharge
-	 * HDMI Power rails on C1nv.
+	 * Keep PP5000 enabled briefly after hard off so led_x can finish
+	 * its G3 transition animation.
 	 */
 	hook_call_deferred(&pp5000_pwr_disable_deferred_data,
 			   PP5000_PWR_DISABLE_DELAY);
 }
 DECLARE_HOOK(HOOK_CHIPSET_HARD_OFF, board_chipset_hard_off_c1nv,
 	     HOOK_PRIO_DEFAULT);
+
+static void board_chipset_suspend_c1nv(void)
+{
+	/* Disable OLED rail during suspend to reduce power consumption. */
+	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 0);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, board_chipset_suspend_c1nv,
+	     HOOK_PRIO_DEFAULT);
+
+static void board_chipset_resume_c1nv(void)
+{
+	gpio_pin_set_dt(GPIO_DT_FROM_NODELABEL(gpio_en_ppvar_oled), 1);
+}
+DECLARE_HOOK(HOOK_CHIPSET_RESUME, board_chipset_resume_c1nv, HOOK_PRIO_DEFAULT);
+DECLARE_HOOK(HOOK_CHIPSET_RESET, board_chipset_resume_c1nv, HOOK_PRIO_DEFAULT);

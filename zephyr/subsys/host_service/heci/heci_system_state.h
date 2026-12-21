@@ -8,6 +8,41 @@
 
 #include "heci_internal.h"
 
+#include <zephyr/sys/util.h>
+
+#define SYSTEM_STATE_SUBSCRIBE 0x1
+#define SYSTEM_STATE_STATUS 0x2
+#define SYSTEM_STATE_QUERY_SUBSCRIBERS 0x3
+#define SYSTEM_STATE_STATE_CHANGE_REQ 0x4
+
+#define SUSPEND_STATE_BIT BIT(1)
+
+struct ss_header {
+	uint32_t cmd;
+	uint32_t cmd_status;
+} __packed;
+
+struct ss_query_subscribers {
+	struct ss_header hdr;
+} __packed;
+
+struct ss_subscribe {
+	struct ss_header hdr;
+	uint32_t states;
+} __packed;
+
+struct ss_status {
+	struct ss_header hdr;
+	uint32_t supported_states;
+	uint32_t states_status;
+} __packed;
+
+struct ss_state_change_req {
+	struct ss_header hdr;
+	uint32_t requested_states;
+	uint32_t states_status;
+} __packed;
+
 /**
  * Process system state messages. Called by HECI layer when there is
  * system state message arrives

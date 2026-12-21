@@ -62,6 +62,8 @@ static bool verify_checksum(struct one_wire_uart_message *msg)
 int one_wire_uart_send(const struct device *dev, uint8_t cmd,
 		       const uint8_t *payload, int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct one_wire_uart_message msg;
 	const struct one_wire_uart_config *config = dev->config;
 	const struct device *bus = config->bus;
@@ -409,6 +411,8 @@ static void uart_handler(const struct device *bus, void *user_data)
 /* reset internal state */
 void one_wire_uart_reset(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct one_wire_uart_data *data = dev->data;
 
 	/* reset internal states */
@@ -425,6 +429,8 @@ void one_wire_uart_reset(const struct device *dev)
 
 static int one_wire_uart_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct one_wire_uart_config *config = dev->config;
 	const struct device *bus = config->bus;
 
@@ -436,6 +442,8 @@ static int one_wire_uart_init(const struct device *dev)
 
 void one_wire_uart_enable(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct one_wire_uart_config *config = dev->config;
 	const struct device *bus = config->bus;
 	struct one_wire_uart_data *data = dev->data;
@@ -452,6 +460,8 @@ void one_wire_uart_enable(const struct device *dev)
 
 void one_wire_uart_disable(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct one_wire_uart_config *config = dev->config;
 	const struct device *bus = config->bus;
 	struct one_wire_uart_data *data = dev->data;
@@ -469,6 +479,8 @@ void one_wire_uart_disable(const struct device *dev)
 void one_wire_uart_set_callback(const struct device *dev,
 				one_wire_uart_msg_received_cb_t msg_received)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct one_wire_uart_data *data = dev->data;
 
 	data->msg_received_cb = msg_received;

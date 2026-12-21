@@ -54,6 +54,9 @@ if SRAM_SIZE >= 128
 configdefault LTO
 	default n
 
+configdefault SOC_IT8XXX2_SWITCH_IN_RAM
+	default y if !LTO
+
 configdefault SOC_IT8XXX2_SERIAL_IN_RAM
 	default y if !LTO
 

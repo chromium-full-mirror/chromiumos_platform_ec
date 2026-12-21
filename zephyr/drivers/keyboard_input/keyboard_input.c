@@ -106,19 +106,30 @@ static void keyboard_input_cb(struct input_event *evt, void *user_data)
 	static int col;
 	static bool pressed;
 
-	switch (evt->code) {
-	case INPUT_ABS_X:
-		col = evt->value;
+	switch (evt->type) {
+	case INPUT_EV_ABS:
+		switch (evt->code) {
+		case INPUT_ABS_X:
+			col = evt->value;
+			break;
+		case INPUT_ABS_Y:
+			row = evt->value;
+			break;
+		default:
+			break;
+		}
+		return;
+	case INPUT_EV_KEY:
+		if (evt->code == INPUT_BTN_TOUCH) {
+			pressed = evt->value;
+		}
+		return;
+	case INPUT_EV_SYN:
+		if (evt->code != INPUT_SYN_REPORT) {
+			return;
+		}
 		break;
-	case INPUT_ABS_Y:
-		row = evt->value;
-		break;
-	case INPUT_BTN_TOUCH:
-		pressed = evt->value;
-		break;
-	}
-
-	if (!evt->sync) {
+	default:
 		return;
 	}
 
@@ -173,9 +184,10 @@ static void simulate_key(int row, int col, int pressed)
 	/* TODO(b/581421386): Use upstream input_kbd_matrix key simulation */
 	WRITE_BIT(cfg->matrix_stable_state[col], row, pressed);
 
-	input_report_abs(kbd_dev, INPUT_ABS_X, col, false, K_FOREVER);
-	input_report_abs(kbd_dev, INPUT_ABS_Y, row, false, K_FOREVER);
-	input_report_key(kbd_dev, INPUT_BTN_TOUCH, pressed, true, K_FOREVER);
+	input_report_abs(kbd_dev, INPUT_ABS_X, col);
+	input_report_abs(kbd_dev, INPUT_ABS_Y, row);
+	input_report_key(kbd_dev, INPUT_BTN_TOUCH, pressed);
+	input_sync(kbd_dev);
 
 	if (pressed) {
 		input_kbd_matrix_poll_start(kbd_dev);

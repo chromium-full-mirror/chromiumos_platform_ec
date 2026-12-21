@@ -110,6 +110,8 @@ static const struct sensor_trigger prochot_trig = {
 
 static int prochot_vcmp_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct prochot_vcmp_config *cfg = dev->config;
 	struct prochot_vcmp_data *data = dev->data;
 	int ret;

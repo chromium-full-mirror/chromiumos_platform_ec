@@ -3,6 +3,7 @@
  * found in the LICENSE file.
  */
 
+#include "benchmark.h"
 #include "common.h"
 #include "crypto/elliptic_curve_key.h"
 #include "ec_commands.h"
@@ -276,4 +277,47 @@ ZTEST(fpsensor_auth_crypto_stateless,
 	zassert_equal(decrypt_data_with_session_key(session_key, input, output,
 						    nonce, tag, aad),
 		      EC_ERROR_OVERFLOW);
+}
+
+ZTEST(fpsensor_auth_crypto_stateless, test_fp_generate_ecdh_shared_secret_speed)
+{
+	Benchmark benchmark({ .num_iterations = 50 });
+
+	bssl::UniquePtr<EC_KEY> public_key =
+		create_ec_key_from_pubkey(kTestEcdhPubkey);
+	zassert_not_equal(public_key.get(), nullptr);
+
+	bssl::UniquePtr<EC_KEY> private_key = create_ec_key_from_privkey(
+		kTestEcdhPrivkey.data(), kTestEcdhPrivkey.size());
+	zassert_not_equal(private_key.get(), nullptr);
+
+	std::array<uint8_t, 32> shared_secret{};
+	auto benchmark_ecdh = [&](const char *name, auto &&fn,
+				  const std::array<uint8_t, 32> &expected) {
+		auto run = [&]() {
+			zassert_equal(fn(*private_key, *public_key,
+					 shared_secret),
+				      EC_SUCCESS);
+		};
+
+		shared_secret.fill(0);
+		/* Warmup before benchmarking. */
+		run();
+		zassert_mem_equal(shared_secret.data(), expected.data(),
+				  shared_secret.size());
+
+		shared_secret.fill(0);
+		auto result = benchmark.run(name, run);
+		zassert_true(result.has_value());
+		zassert_mem_equal(shared_secret.data(), expected.data(),
+				  shared_secret.size());
+	};
+
+	benchmark_ecdh("generate_ecdh_shared_secret",
+		       generate_ecdh_shared_secret, kExpectedEcdhSharedSecret);
+	benchmark_ecdh("generate_ecdh_shared_secret_without_kdf",
+		       generate_ecdh_shared_secret_without_kdf,
+		       kExpectedEcdhSharedSecretWithoutKdf);
+
+	benchmark.print_results();
 }

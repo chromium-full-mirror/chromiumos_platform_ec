@@ -281,7 +281,6 @@ static void dump_charge_state(const struct shell *sh)
 	DUMP_CHG(status, "0x%x");
 	DUMP_CHG(option, "0x%x");
 	DUMP_CHG(flags, "0x%x");
-	cflush();
 	chgstate_print(sh, "batt.*:");
 	chgstate_print(sh, "\ttemperature = %dC",
 		       DECI_KELVIN_TO_CELSIUS(curr.batt.temperature));
@@ -295,7 +294,6 @@ static void dump_charge_state(const struct shell *sh)
 	DUMP_BATT(full_capacity, "%dmAh");
 	chgstate_print(sh, "\tis_present = %s",
 		       batt_pres[curr.batt.is_present]);
-	cflush();
 #ifdef CONFIG_OCPC
 	chgstate_print(sh, "ocpc.*:");
 	DUMP_OCPC(active_chg_chip, "%d");
@@ -316,7 +314,6 @@ static void dump_charge_state(const struct shell *sh)
 	DUMP_OCPC(last_error, "%d");
 	DUMP_OCPC(integral, "%d");
 	DUMP_OCPC(last_vsys, "%dmV");
-	cflush();
 #endif /* CONFIG_OCPC */
 	DUMP(requested_voltage, "%dmV");
 	DUMP(requested_current, "%dmA");
@@ -722,7 +719,6 @@ test_export_static int shutdown_on_critical_battery(void)
 				if (!chipset_in_state(CHIPSET_STATE_ANY_OFF))
 					k_sleep(K_SECONDS(1));
 				CPRINTS("Hibernate due to critical battery");
-				cflush();
 				system_enter_hibernate(0, 0);
 			}
 			break;
@@ -1822,7 +1818,7 @@ uint32_t charge_get_led_flags(void)
 	return flags;
 }
 
-enum led_pwr_state led_pwr_get_state(void)
+test_mockable enum led_pwr_state led_pwr_get_state(void)
 {
 	uint32_t chflags = charge_get_led_flags();
 

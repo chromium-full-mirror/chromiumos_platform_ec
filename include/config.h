@@ -1746,7 +1746,6 @@
 #undef CONFIG_CMD_MCDP
 #define CONFIG_CMD_MD
 #define CONFIG_CMD_MEM
-#define CONFIG_CMD_MFALLOW
 #define CONFIG_CMD_MMAPINFO
 #define CONFIG_CMD_PD
 #undef CONFIG_CMD_PD_DEV_DUMP_INFO
@@ -2504,15 +2503,6 @@
  * should be enabled or disabled, like key scanning, trackpad interrupt.
  */
 #undef CONFIG_LID_ANGLE_UPDATE
-
-/*
- * Defer the (re)configuration of motion sensors after the suspend event or
- * resume event.  Sensor power rails may be powered up or down asynchronously
- * from the EC, so it may be necessary to wait some time period before
- * reconfiguring after a transition.
- */
-#define CONFIG_MOTION_SENSE_SUSPEND_DELAY_US 0
-#define CONFIG_MOTION_SENSE_RESUME_DELAY_US 0
 
 /* Define motion sensor count in board layer */
 #undef CONFIG_DYNAMIC_MOTION_SENSOR_COUNT
@@ -3698,17 +3688,7 @@
 #undef CONFIG_PWM_DISPLIGHT
 
 /*
- * Support keyboard backlight control
- *
- * You need to define board_kblight_init unless CONFIG_PWM_KBLIGHT is used.
- * For example, lm3509 can be registered as a driver in board_kblight_init.
- */
-#undef CONFIG_KEYBOARD_BACKLIGHT
-
-/*
  * Support PWM output to keyboard backlight
- *
- * This implies CONFIG_KEYBOARD_BACKLIGHT.
  */
 #undef CONFIG_PWM_KBLIGHT
 
@@ -5092,9 +5072,6 @@
 /* Common USB / BC1.2 charger detection routines */
 #undef CONFIG_USB_CHARGER
 
-/* Only allow PI3USB9201 to advertise itself as BC1.2 client */
-#undef CONFIG_BC12_CLIENT_MODE_ONLY_PI3USB9201
-
 /*
  * Used for bc1.2 chips that need to be triggered from data role swaps instead
  * of just VBUS changes.
@@ -6162,9 +6139,6 @@
 #define CONFIG_LED_PWM_CHARGE_STATE_ONLY
 #endif
 
-/* Define for to turn off power LED in suspend for boards shipped after 2022 */
-#undef CONFIG_LED_PWM_OFF_IN_SUSPEND
-
 /*****************************************************************************/
 /*
  * Define derived configuration options for EC-EC communication
@@ -6241,7 +6215,6 @@
 /* Define derived config options for BC1.2 detection */
 #ifdef CONFIG_BC12_DETECT_PI3USB9201
 #define CONFIG_BC12_DETECT_DATA_ROLE_TRIGGER
-#undef CONFIG_BC12_CLIENT_MODE_ONLY_PI3USB9201
 #endif
 
 /*****************************************************************************/
@@ -6649,10 +6622,6 @@
  */
 #ifndef CONFIG_HARD_SLEEP_HANG_TIMEOUT
 #define CONFIG_HARD_SLEEP_HANG_TIMEOUT 10000
-#endif
-
-#ifdef CONFIG_PWM_KBLIGHT
-#define CONFIG_KEYBOARD_BACKLIGHT
 #endif
 
 /*****************************************************************************/

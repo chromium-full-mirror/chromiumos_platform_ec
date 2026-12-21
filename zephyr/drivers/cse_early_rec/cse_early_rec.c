@@ -57,6 +57,8 @@ AP_PWRSEQ_STATE_EXIT_CALLBACK_DEFINE(ap_power_g3_exit_cb, AP_POWER_STATE_G3);
  */
 static int cse_early_rec_driver_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	int ret;
 	const struct cse_early_rec_config *cfg = dev->config;
 

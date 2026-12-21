@@ -850,6 +850,8 @@ static int gpio_readiness_check(void)
  */
 static int qcom_ap_pwrseq_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	ARG_UNUSED(dev);
 
 	int ret;

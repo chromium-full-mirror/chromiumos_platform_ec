@@ -5,15 +5,21 @@
 
 """Unit tests for FlashromFlasher."""
 
+from collections.abc import Mapping
+import pathlib
+import re
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import call
 from unittest.mock import MagicMock
 from unittest.mock import mock_open
 from unittest.mock import patch
 
+from flash import flashrom_flasher
 from flash.flashrom_flasher import FlashromFlasher
 from flash.helpers import FmapArea
+from flash.npcx_flasher import NpcxSpiFlasher
 from flash.servo_utils import ServoDriver
 from flash.servo_utils import ServoError
 
@@ -177,7 +183,17 @@ class TestFlashromFlasher(unittest.TestCase):
         self.servo.get.return_value = "servo_v3"
         self.flasher.execute_flash()
         mock_run.assert_called_once_with(
-            ["sudo", "flashrom", "--programmer=linux_spi", "-r", "read.bin"],
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
+                "flashrom",
+                "--programmer=linux_spi",
+                "-r",
+                "read.bin",
+            ],
             check=True,
         )
 
@@ -219,7 +235,16 @@ class TestFlashromFlasher(unittest.TestCase):
         self.flasher.execute_flash()
 
         mock_check_output.assert_called_once_with(
-            ["sudo", "flashrom", "--programmer=linux_spi", "--flash-size"],
+            [
+                "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "60",
+                "flashrom",
+                "--programmer=linux_spi",
+                "--flash-size",
+            ],
             encoding="utf-8",
         )
         self.assertGreaterEqual(mock_run.call_count, 2)
@@ -270,6 +295,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:serial=SM123",
                 "-w",
@@ -326,6 +355,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:target=EC",
                 "-w",
@@ -488,6 +521,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_once_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=raiden_debug_spi:target=EC",
                 "-i",
@@ -526,6 +563,10 @@ class TestFlashromFlasher(unittest.TestCase):
         mock_run.assert_called_once_with(
             [
                 "sudo",
+                "timeout",
+                "-k",
+                "10",
+                "600",
                 "flashrom",
                 "--programmer=linux_spi",
                 "-i",
@@ -587,7 +628,17 @@ class TestFlashromSerial(unittest.TestCase):
                 args = MagicMock(read="out.bin", dry_run=False, raiden=False)
                 FlashromFlasher(servo, args).execute_flash()
                 mock_run.assert_called_with(
-                    ["sudo", "flashrom", programmer, "-r", "out.bin"],
+                    [
+                        "sudo",
+                        "timeout",
+                        "-k",
+                        "10",
+                        "600",
+                        "flashrom",
+                        programmer,
+                        "-r",
+                        "out.bin",
+                    ],
                     check=True,
                 )
 
@@ -833,6 +884,455 @@ class TestFlashromRegionSelection(unittest.TestCase):
                 "/tmp/dir/flash_temp.bin",
             ],
         )
+
+
+class TestFlashromSpiVoltageAndParity(unittest.TestCase):
+    """Regression tests for 1.8V/3.3V SPI vref, cold_reset, and bash parity."""
+
+    def _make_servo(
+        self,
+        servo_type: str = "servo_micro",
+        controls: Mapping[str, str] | None = None,
+    ) -> MagicMock:
+        ctrl_values = dict(controls or {})
+        servo = MagicMock()
+        servo.has_control.side_effect = lambda ctrl: ctrl in ctrl_values
+        servo.get.side_effect = lambda ctrl, default="": (
+            servo_type
+            if ctrl == "servo_type"
+            else ctrl_values.get(ctrl, default)
+        )
+        return servo
+
+    def test_reef_family_1800mv_and_hold_cold_reset(self) -> None:
+        """Reef/coral boards use pp1800 and hold cold_reset (b/583739343)."""
+        reef_boards = (
+            "pyro",
+            "PYRO",
+            "  Snappy ",
+            "sand",
+            "electro",
+            "nasher",
+            "basking",
+            "alan",
+            "bigdaddy",
+            "astronaut",
+            "lava",
+            "nasher360",
+            "coral",
+            "reef",
+        )
+        for servo_type in ("servo_micro", "servo_v2"):
+            for board in reef_boards:
+                with self.subTest(servo=servo_type, board=board):
+                    servo = self._make_servo(servo_type=servo_type)
+                    args = MagicMock(
+                        board=board,
+                        chip="npcx_spi",
+                        dry_run=False,
+                        raiden=False,
+                    )
+                    NpcxSpiFlasher(servo, args).prepare_dut()
+                    servo.set.assert_any_call("spi1_vref", "pp1800")
+                    servo.set.assert_any_call("cold_reset", "on")
+                    self.assertNotIn(
+                        call("cold_reset", "off"),
+                        servo.set.call_args_list,
+                    )
+
+    def test_legacy_gru_kevin_1800mv_without_holding_cold_reset(self) -> None:
+        """gru/kevin use pp1800 without holding cold_reset."""
+        for board in ("gru", "kevin"):
+            with self.subTest(board=board):
+                servo = self._make_servo(servo_type="servo_micro")
+                args = MagicMock(
+                    board=board, chip="npcx_spi", dry_run=False, raiden=False
+                )
+                FlashromFlasher(servo, args).prepare_dut()
+                servo.set.assert_any_call("spi1_vref", "pp1800")
+                servo.set.assert_any_call("cold_reset", "off")
+
+    def test_given_fizz_family_when_preparing_dut_then_holds_cold_reset_3300mv(
+        self,
+    ) -> None:
+        """Verifies fizz-family boards use pp3300 and hold cold_reset."""
+        fizz_boards = (
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "KARMA",
+            "  kench ",
+            "sion",
+            "teemo",
+            "wukong",
+        )
+        for servo_type in ("servo_micro", "servo_v2"):
+            for board in fizz_boards:
+                with self.subTest(servo=servo_type, board=board):
+                    servo = self._make_servo(servo_type=servo_type)
+                    flash_options = MagicMock(
+                        board=board,
+                        chip="npcx_spi",
+                        dry_run=False,
+                        raiden=False,
+                    )
+                    NpcxSpiFlasher(servo, flash_options).prepare_dut()
+                    servo.set.assert_any_call("spi1_vref", "pp3300")
+                    self.assertNotIn(
+                        call("spi1_vref", "pp1800"),
+                        servo.set.call_args_list,
+                    )
+                    servo.set.assert_any_call("cold_reset", "on")
+                    self.assertNotIn(
+                        call("cold_reset", "off"),
+                        servo.set.call_args_list,
+                    )
+
+    @patch("time.sleep")
+    def test_npcx_3300mv_boards_not_undervolted(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Non-reef npcx_spi (W25X40) and npcx_int_spi boards stay at pp3300."""
+        del mock_sleep
+        cases = (
+            ("npcx_spi", "eve"),
+            ("npcx_spi", "nami"),
+            ("npcx_spi", "nautilus"),
+            ("npcx_spi", "poppy"),
+            ("npcx_spi", "rammus"),
+            ("npcx_spi", "soraka"),
+            ("npcx_spi", "zoombini"),
+            ("npcx_spi", "buccaneer"),
+            ("npcx_spi", "helipilot"),
+            ("npcx_spi", "rosalia"),
+            ("npcx_spi", None),
+            ("npcx_int_spi", "atlas"),
+            ("npcx_int_spi", "nocturne"),
+            ("npcx_int_spi", "puff"),
+            ("npcx_int_spi", "volteer"),
+            ("npcx_int_spi", "grunt"),
+            ("npcx_int_spi", "octopus"),
+            ("npcx_int_spi", "zork"),
+        )
+        for chip, board in cases:
+            with self.subTest(chip=chip, board=board):
+                servo = self._make_servo(servo_type="servo_micro")
+                args = MagicMock(
+                    board=board, chip=chip, dry_run=False, raiden=False
+                )
+                NpcxSpiFlasher(servo, args).prepare_dut()
+                servo.set.assert_any_call("spi1_vref", "pp3300")
+                self.assertNotIn(
+                    call("spi1_vref", "pp1800"),
+                    servo.set.call_args_list,
+                )
+                servo.set.assert_any_call("cold_reset", "off")
+
+    def test_spi_board_lists_match_bash_flash_ec(self) -> None:
+        """Keep BOARDS_SPI_1800MV and BOARDS_HOLD_COLD_RESET_DBG_HDR synced."""
+        flash_ec_path = pathlib.Path(__file__).resolve().parents[2] / "flash_ec"
+        bash_src = flash_ec_path.read_text(encoding="utf-8")
+        bash_arrays = {}
+        for match in re.finditer(
+            r"^(BOARDS_(?:SPI_1800MV|HOLD_COLD_RESET_DBG_HDR))=\((.*?)\)",
+            bash_src,
+            re.M | re.S,
+        ):
+            entries = set()
+            for line in match.group(2).splitlines():
+                entries.update(line.split("#", 1)[0].split())
+            bash_arrays[match.group(1)] = entries
+
+        self.assertEqual(
+            flashrom_flasher.BOARDS_SPI_1800MV,
+            bash_arrays["BOARDS_SPI_1800MV"],
+        )
+        self.assertEqual(
+            flashrom_flasher.BOARDS_HOLD_COLD_RESET_DBG_HDR,
+            bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"],
+        )
+        self.assertTrue(
+            {"pyro", "sand", "snappy", "electro", "nasher", "astronaut", "lava"}
+            <= bash_arrays["BOARDS_SPI_1800MV"]
+        )
+        self.assertTrue(
+            {"pyro", "sand", "snappy", "electro", "nasher", "astronaut", "lava"}
+            <= bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"]
+        )
+        expected_fizz_boards = {
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "kench",
+            "sion",
+            "teemo",
+            "wukong",
+        }
+        self.assertLessEqual(
+            expected_fizz_boards,
+            bash_arrays["BOARDS_HOLD_COLD_RESET_DBG_HDR"],
+        )
+        self.assertTrue(
+            expected_fizz_boards.isdisjoint(bash_arrays["BOARDS_SPI_1800MV"])
+        )
+
+    @patch("time.sleep")
+    def test_servod_ec_spi_vref_and_hold_cold_reset_controls(
+        self, mock_sleep: MagicMock
+    ) -> None:
+        """Honor servod ec_spi_vref/ec_spi_hold_cold_reset and warn on bad values."""
+        del mock_sleep
+        # Servod overrides unlisted board to pp1800 + hold cold_reset.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={
+                "ec_spi_vref": "pp1800",
+                "ec_spi_hold_cold_reset": "yes",
+            },
+        )
+        args = MagicMock(
+            board="future_reef_model",
+            chip="npcx_spi",
+            dry_run=False,
+            raiden=False,
+        )
+        NpcxSpiFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+        servo.set.assert_any_call("cold_reset", "on")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Empty ec_spi_vref falls back to chip default (pp1800 for it8xxx2).
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="krabby", chip="it8xxx2", dry_run=False, raiden=False
+        )
+        FlashromFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+
+        # Explicit pp3300 override from servod wins over fallback list.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "pp3300", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="future_3300_board",
+            chip="it8xxx2",
+            dry_run=False,
+            raiden=False,
+        )
+        FlashromFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp3300")
+
+        # Listed reef board still holds cold_reset if servod reports "no".
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "", "ec_spi_hold_cold_reset": "no"},
+        )
+        args = MagicMock(
+            board="pyro", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        NpcxSpiFlasher(servo, args).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Servod hold_cold_reset="yes" without ec_spi_vref keeps pp3300.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_hold_cold_reset": "yes"},
+        )
+        flash_options = MagicMock(
+            board="", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        NpcxSpiFlasher(servo, flash_options).prepare_dut()
+        servo.set.assert_any_call("spi1_vref", "pp3300")
+        servo.set.assert_any_call("cold_reset", "on")
+        self.assertNotIn(call("cold_reset", "off"), servo.set.call_args_list)
+
+        # Unrecognized non-empty ec_spi_vref logs a warning and falls back.
+        servo = self._make_servo(
+            servo_type="servo_micro",
+            controls={"ec_spi_vref": "1800mv"},
+        )
+        args = MagicMock(
+            board="pyro", chip="npcx_spi", dry_run=False, raiden=False
+        )
+        with self.assertLogs("flash.flashrom_flasher", level="WARNING") as logs:
+            NpcxSpiFlasher(servo, args).prepare_dut()
+        self.assertTrue(
+            any("unrecognized ec_spi_vref" in msg for msg in logs.output)
+        )
+        servo.set.assert_any_call("spi1_vref", "pp1800")
+
+
+class TestFlashromTimeout(unittest.TestCase):
+    """Tests for graceful flashrom timeout (-k 10, no -s 9) and probe cap."""
+
+    def _make_args(self, image: str | None, **overrides: object) -> MagicMock:
+        defaults = {
+            "board": "pyro",
+            "chip": "npcx_spi",
+            "read": None,
+            "image": image,
+            "dry_run": False,
+            "raiden": False,
+            "no_preserve": True,
+            "ro": False,
+            "rw": False,
+            "verify": True,
+            "timeout": 120,
+        }
+        defaults.update(overrides)
+        return MagicMock(**defaults)
+
+    @patch("flash.flashrom_flasher.parse_fmap_areas", return_value={})
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output", return_value="8\n")
+    def test_timeout_bva_and_probe_cap(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+        mock_parse_areas: MagicMock,
+    ) -> None:
+        """Honor --timeout without -s 9 and cap --flash-size at min(60, timeout)."""
+        del mock_locate, mock_parse_areas
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            for timeout_arg, exp_probe, exp_write in (
+                (30, "30", "30"),
+                (59, "59", "59"),
+                (60, "60", "60"),
+                (61, "60", "61"),
+                (120, "60", "120"),
+            ):
+                with self.subTest(timeout=timeout_arg):
+                    mock_check_output.reset_mock()
+                    mock_run.reset_mock()
+                    args = self._make_args(str(image), timeout=timeout_arg)
+                    FlashromFlasher(servo, args).execute_flash()
+                    probe_cmd = mock_check_output.call_args.args[0]
+                    write_cmd = mock_run.call_args.args[0]
+                    self.assertEqual(
+                        probe_cmd[:5],
+                        ["sudo", "timeout", "-k", "10", exp_probe],
+                    )
+                    self.assertEqual(
+                        write_cmd[:5],
+                        ["sudo", "timeout", "-k", "10", exp_write],
+                    )
+                    self.assertNotIn("-s", probe_cmd)
+                    self.assertNotIn("-s", write_cmd)
+
+    @patch("flash.flashrom_flasher.preserve_sections_with_cur_image")
+    @patch("flash.flashrom_flasher.parse_fmap_areas", return_value={})
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output", return_value="8\n")
+    def test_read_and_preserve_preread_honor_timeout(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+        mock_parse_areas: MagicMock,
+        mock_preserve: MagicMock,
+    ) -> None:
+        """Both --read and preserve-sections pre-read honor --timeout."""
+        del mock_check_output, mock_locate, mock_parse_areas, mock_preserve
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        FlashromFlasher(
+            servo, self._make_args(None, read="out.bin", timeout=120)
+        ).execute_flash()
+        self.assertEqual(
+            mock_run.call_args.args[0][:5],
+            ["sudo", "timeout", "-k", "10", "120"],
+        )
+
+        mock_run.reset_mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            args = self._make_args(str(image), no_preserve=False, timeout=120)
+            FlashromFlasher(servo, args).execute_flash()
+            self.assertEqual(mock_run.call_count, 2)
+            for run_call in mock_run.call_args_list:
+                self.assertEqual(
+                    run_call.args[0][:5],
+                    ["sudo", "timeout", "-k", "10", "120"],
+                )
+
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    @patch("subprocess.check_output")
+    def test_flash_size_timeout_fails_fast(
+        self,
+        mock_check_output: MagicMock,
+        mock_run: MagicMock,
+        mock_locate: MagicMock,
+    ) -> None:
+        """Timeout exit codes 124/137 from --flash-size abort before writing."""
+        del mock_locate
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        with tempfile.TemporaryDirectory() as tmp:
+            image = pathlib.Path(tmp, "ec.bin")
+            image.write_bytes(b"testdata")
+            for exit_code in (124, 137):
+                with self.subTest(exit_code=exit_code):
+                    mock_run.reset_mock()
+                    mock_check_output.side_effect = (
+                        subprocess.CalledProcessError(exit_code, "flashrom")
+                    )
+                    with self.assertRaisesRegex(
+                        RuntimeError, "timed out after 60s"
+                    ):
+                        FlashromFlasher(
+                            servo, self._make_args(str(image), timeout=120)
+                        ).execute_flash()
+                    mock_run.assert_not_called()
+
+    @patch("flash.flashrom_flasher.locate_tool", return_value="flashrom")
+    @patch("subprocess.run")
+    def test_timeout_validation_and_defaults(
+        self, mock_run: MagicMock, mock_locate: MagicMock
+    ) -> None:
+        """Reject explicit non-positive ints; default non-int/bool to 600."""
+        del mock_locate
+        servo = MagicMock()
+        servo.get.return_value = "servo_v3"
+        for bad in (0, -5):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "must be positive"):
+                    FlashromFlasher(
+                        servo,
+                        self._make_args(None, read="out.bin", timeout=bad),
+                    ).execute_flash()
+        mock_run.assert_not_called()
+
+        for unset in (True, None, MagicMock()):
+            with self.subTest(unset=unset):
+                mock_run.reset_mock()
+                FlashromFlasher(
+                    servo,
+                    self._make_args(None, read="out.bin", timeout=unset),
+                ).execute_flash()
+                self.assertEqual(
+                    mock_run.call_args.args[0][:5],
+                    ["sudo", "timeout", "-k", "10", "600"],
+                )
 
 
 if __name__ == "__main__":

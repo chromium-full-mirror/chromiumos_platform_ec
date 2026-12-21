@@ -599,20 +599,7 @@ static void motion_sense_suspend(void)
 	 *  will ignore work to do.
 	 */
 	motion_sense_stop_inactive_sensors();
-	/*
-	 * During shutdown sequence sensor rails can be powered down
-	 * asynchronously to the EC hence EC cannot interlock the sensor
-	 * states with the power down states. To avoid this issue, defer
-	 * switching the sensors rate with a configurable delay if in S3.
-	 * By the time deferred function is serviced, if the chipset is
-	 * in S5 we can back out from switching the sensor rate.
-	 *
-	 * TODO: This does not fix the issue completely. It is mitigating
-	 * some of the accesses when we're going from S0->S5 with a very
-	 * brief stop in S3.
-	 */
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data,
-			   CONFIG_MOTION_SENSE_SUSPEND_DELAY_US);
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
 }
 DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, motion_sense_suspend,
 	     MOTION_SENSE_HOOK_PRIO);
@@ -622,8 +609,7 @@ static void motion_sense_resume(void)
 	motion_sense_print_stats("resume");
 
 	sensor_active = SENSOR_ACTIVE_S0;
-	hook_call_deferred(&motion_sense_switch_sensor_rate_data,
-			   CONFIG_MOTION_SENSE_RESUME_DELAY_US);
+	hook_call_deferred(&motion_sense_switch_sensor_rate_data, 0);
 }
 DECLARE_HOOK(HOOK_CHIPSET_RESUME, motion_sense_resume, MOTION_SENSE_HOOK_PRIO);
 
@@ -732,8 +718,12 @@ static int motion_sense_read(struct motion_sensor_t *sensor)
 	return sensor->drv->read(sensor, sensor->raw_xyz);
 }
 
-static inline void increment_sensor_collection(struct motion_sensor_t *sensor,
-					       const timestamp_t *ts)
+/* Next timestamp (us) at which a missed-collection warning may be printed. */
+test_export_static uint64_t motion_sense_next_missed_log_ts;
+
+test_export_static void
+increment_sensor_collection(struct motion_sensor_t *sensor,
+			    const timestamp_t *ts)
 {
 	sensor->next_collection += sensor->collection_rate;
 
@@ -746,8 +736,9 @@ static inline void increment_sensor_collection(struct motion_sensor_t *sensor,
 		 */
 		enum sensor_config cfg_index = motion_sense_get_ec_config();
 
-		if (cfg_index == SENSOR_CONFIG_EC_S0 ||
-		    sensor->config[cfg_index].ec_rate == 0) {
+		if ((cfg_index == SENSOR_CONFIG_EC_S0 ||
+		     sensor->config[cfg_index].ec_rate == 0) &&
+		    ts->val >= motion_sense_next_missed_log_ts) {
 			int missed_events =
 				time_until(sensor->next_collection, ts->le.lo) /
 				sensor->collection_rate;
@@ -757,6 +748,7 @@ static inline void increment_sensor_collection(struct motion_sensor_t *sensor,
 				sensor->name, missed_events,
 				sensor->next_collection,
 				sensor->collection_rate);
+			motion_sense_next_missed_log_ts = ts->val + SECOND;
 		}
 		sensor->next_collection = ts->le.lo + motion_min_interval;
 	}

@@ -5,6 +5,7 @@
 
 #include "battery.h"
 #include "battery_fuel_gauge.h"
+#include "battery_smart.h"
 #include "crc8.h"
 #include "emul/emul_common_i2c.h"
 #include "emul/emul_smart_battery.h"
@@ -421,3 +422,281 @@ ZTEST(battery, test_board_wants_reduced_input_voltage_cutoff)
 	test_set_chipset_to_s0();
 }
 #endif /* CONFIG_BATT_FULL_CHIPSET_OFF_INPUT_LIMIT_MV */
+
+#ifdef CONFIG_PLATFORM_EC_BATTERY_CUTOFF_DFET_RETRY
+/*
+ * Make the battery 0 emulator (lgc,ac17a8m: no MFGACC flag, FET status
+ * register 0x00, mask 0x2000, disconnect value 0x2000) report the given
+ * FET status register value to raw i2c reads. A PEC byte is appended if
+ * SMBus PEC is enabled in this build.
+ */
+static void battery_cutoff_setup_fet_read(struct battery_fixture *fixture,
+					  uint16_t reg)
+{
+	/* reg is normally 0x0 for manufacturer access, but it can come from
+	 * elsewhere. use the device tree for this purpose
+	 */
+	static uint8_t values[3];
+	static struct battery2_read_data data;
+
+	values[0] = reg & 0xff;
+	values[1] = reg >> 8;
+	data.count = 2;
+	data.values = values;
+
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_SMBUS_PEC)) {
+		uint8_t pec;
+
+		/* make room for the R/W bit */
+		const uint8_t addr_8bit = 0xb << 1;
+		const uint8_t out[3] = { addr_8bit, 0x00, addr_8bit | 1 };
+
+		pec = cros_crc8(out, ARRAY_SIZE(out));
+		pec = cros_crc8_arg(values, 2, pec);
+
+		values[2] = pec;
+		data.count = 3;
+	}
+
+	battery2_read_func_fake.custom_fake = battery2_read;
+	i2c_common_emul_set_read_func(fixture->battery_i2c_common,
+				      battery2_read_func, &data);
+}
+
+/* The battery reports its D-FET off: the cutoff verification passes */
+ZTEST_F(battery, test_board_cutoff_succeeded__dfet_off)
+{
+	battery_conf = &board_battery_info[0];
+	battery_cutoff_setup_fet_read(fixture, 0x2000);
+
+	zassert_true(board_battery_cutoff_succeeded());
+}
+
+/* The battery still reports its D-FET on: the cutoff verification fails
+ * and the cutoff command will be re-sent.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__dfet_on)
+{
+	battery_conf = &board_battery_info[0];
+	battery_cutoff_setup_fet_read(fixture, 0x0000);
+
+	zassert_false(board_battery_cutoff_succeeded());
+}
+
+/* A FET status read error fails the cutoff verification */
+ZTEST_F(battery, test_board_cutoff_succeeded__i2c_error)
+{
+	battery_conf = &board_battery_info[0];
+
+	battery2_read_func_fake.return_val = -1;
+	i2c_common_emul_set_read_func(fixture->battery_i2c_common,
+				      battery2_read_func, NULL);
+
+	zassert_false(board_battery_cutoff_succeeded());
+}
+
+/* An unknown battery has no FET configuration to check */
+ZTEST_F(battery, test_board_cutoff_succeeded__no_battery_conf)
+{
+	const struct batt_conf_embed *saved_battery_conf = battery_conf;
+
+	battery_conf = NULL;
+
+	zassert_false(board_battery_cutoff_succeeded());
+
+	/* Restore, so that later tests and the charger task see a valid
+	 * battery config.
+	 */
+	battery_conf = saved_battery_conf;
+}
+
+/*
+ * While a cutoff is in progress, the sb_read*() wrappers stay available:
+ * the cutoff state machine needs to re-send the cutoff command and to read
+ * the FET status to tell whether the cutoff completed. Access is only
+ * denied after the cutoff completed, to avoid waking the battery up.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__during_cutoff_in_progress)
+{
+	int reg;
+
+	battery_conf = &board_battery_info[0];
+
+	/* Cutoff is delayed until the AC is removed */
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+
+	/* Without AC, the cutoff state machine polls
+	 * board_battery_cutoff_succeeded() instead of assuming completion.
+	 */
+	set_ac_enabled(false);
+	hook_notify(HOOK_AC_CHANGE);
+
+	zassert_ok(shell_execute_cmd(get_ec_shell(), "cutoff"));
+	zassert_true(battery_cutoff_in_progress());
+
+	/* The sb_read() wrapper is still denied while the cutoff is in progress
+	 */
+	zassert_equal(EC_ERROR_ACCESS_DENIED, sb_read(0x00, &reg));
+
+	/*
+	 * ... but the cutoff verification reads the FET status through
+	 * the raw i2c primitives.
+	 */
+	battery_cutoff_setup_fet_read(fixture, 0x2000);
+	zassert_true(board_battery_cutoff_succeeded());
+	battery_cutoff_setup_fet_read(fixture, 0x0000);
+	zassert_false(board_battery_cutoff_succeeded());
+
+	/* Restore AC to clear the cutoff state */
+	set_ac_enabled(true);
+	hook_notify(HOOK_AC_CHANGE);
+	zassert_false(battery_cutoff_in_progress());
+}
+
+/*
+ * Make the battery 1 emulator (panasonic,ap16l5j: MFGACC flag, FET status in
+ * bit 14 of OperationStatus(), mask 0x4000, disconnect value 0x0000)
+ * report the given FET status register value in response to an
+ * OperationStatus() read via ManufacturerBlockAccess. A PEC byte is appended
+ * if SMBus PEC is enabled in this build.
+ */
+static void battery_cutoff_setup_mfgacc_read(struct battery_fixture *fixture,
+					     uint16_t reg)
+{
+	/*
+	 * SMBus block response:
+	 * [length][cmd LSB][cmd MSB][FET status LSB][FET status MSB][PEC?]
+	 */
+	static uint8_t values[6];
+	static struct battery2_read_data data;
+
+	values[0] = 4;
+	values[1] = PARAM_OPERATION_STATUS & 0xff;
+	values[2] = PARAM_OPERATION_STATUS >> 8;
+	values[3] = reg & 0xff;
+	values[4] = reg >> 8;
+	data.count = 5;
+	data.values = values;
+
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_SMBUS_PEC)) {
+		uint8_t pec;
+
+		/* make room for the R/W bit */
+		const uint8_t addr_8bit = 0xb << 1;
+		const uint8_t out[3] = { addr_8bit, SB_ALT_MANUFACTURER_ACCESS,
+					 addr_8bit | 1 };
+
+		pec = cros_crc8(out, ARRAY_SIZE(out));
+		pec = cros_crc8_arg(values, 5, pec);
+
+		values[5] = pec;
+		data.count = 6;
+	}
+
+	/*
+	 * Let the emulator handle the write of the OperationStatus()
+	 * command through its write_func callback, but disable its
+	 * finish_write and start_read callbacks so they do not disturb
+	 * the fake response.
+	 */
+	fixture->battery_i2c_common->finish_write = NULL;
+	fixture->battery_i2c_common->start_read = NULL;
+	battery2_write_func_fake.return_val = 0;
+	i2c_common_emul_set_write_func(fixture->battery_i2c_common,
+				       battery2_write_func, NULL);
+
+	battery2_read_func_fake.custom_fake = battery2_read;
+	i2c_common_emul_set_read_func(fixture->battery_i2c_common,
+				      battery2_read_func, &data);
+}
+
+/*
+ * MFGACC battery reporting its D-FET off in OperationStatus(): the cutoff
+ * verification passes without any raw i2c access.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__mfgacc_dfet_off)
+{
+	battery_conf = &board_battery_info[1];
+	battery_cutoff_setup_mfgacc_read(fixture, 0x0000);
+
+	zassert_true(board_battery_cutoff_succeeded());
+}
+
+/*
+ * MFGACC battery still reporting its D-FET on in OperationStatus(): the
+ * cutoff verification fails and the cutoff command will be re-sent.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__mfgacc_dfet_on)
+{
+	battery_conf = &board_battery_info[1];
+	battery_cutoff_setup_mfgacc_read(fixture, 0x4000);
+
+	zassert_false(board_battery_cutoff_succeeded());
+}
+
+/*
+ * MFGACC battery answering with a block response too short to hold the FET
+ * status (only the echoed command): the cutoff verification fails instead
+ * of reading uninitialized data.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__mfgacc_short_response)
+{
+	static uint8_t values[4];
+	static struct battery2_read_data data;
+
+	battery_conf = &board_battery_info[1];
+
+	values[0] = 2; /* block_length: only the echoed command */
+	values[1] = PARAM_OPERATION_STATUS & 0xff;
+	values[2] = PARAM_OPERATION_STATUS >> 8;
+	data.count = 3;
+	data.values = values;
+
+	if (IS_ENABLED(CONFIG_PLATFORM_EC_SMBUS_PEC)) {
+		uint8_t pec;
+
+		/* make room for the R/W bit */
+		const uint8_t addr_8bit = 0xb << 1;
+		const uint8_t out[3] = { addr_8bit, SB_ALT_MANUFACTURER_ACCESS,
+					 addr_8bit | 1 };
+
+		pec = cros_crc8(out, ARRAY_SIZE(out));
+		pec = cros_crc8_arg(values, 3, pec);
+
+		values[3] = pec;
+		data.count = 4;
+	}
+
+	fixture->battery_i2c_common->finish_write = NULL;
+	fixture->battery_i2c_common->start_read = NULL;
+	battery2_write_func_fake.return_val = 0;
+	i2c_common_emul_set_write_func(fixture->battery_i2c_common,
+				       battery2_write_func, NULL);
+
+	battery2_read_func_fake.custom_fake = battery2_read;
+	i2c_common_emul_set_read_func(fixture->battery_i2c_common,
+				      battery2_read_func, &data);
+
+	zassert_false(board_battery_cutoff_succeeded());
+}
+
+/*
+ * MFGACC battery using the SMB block protocol to send the OperationStatus()
+ * command: the cutoff verification passes.
+ */
+ZTEST_F(battery, test_board_cutoff_succeeded__mfgacc_smb_block)
+{
+	/* Battery 1 configuration with the SMB block protocol flag */
+	static struct batt_conf_embed smb_block_conf;
+
+	memcpy(&smb_block_conf, &board_battery_info[1], sizeof(smb_block_conf));
+	smb_block_conf.config.fuel_gauge.flags |=
+		FUEL_GAUGE_FLAG_MFGACC_SMB_BLOCK;
+
+	battery_conf = &smb_block_conf;
+	battery_cutoff_setup_mfgacc_read(fixture, 0x0000);
+
+	zassert_true(board_battery_cutoff_succeeded());
+}
+#endif /* CONFIG_PLATFORM_EC_BATTERY_CUTOFF_DFET_RETRY */

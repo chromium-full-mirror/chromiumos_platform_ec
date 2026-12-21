@@ -193,6 +193,8 @@ static int check_prot_reg(const struct device *dev, unsigned int offset,
 static int cros_flash_em32f967_write(const struct device *dev, int offset,
 				     int size, const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_flash_em32f967_config *cfg = DRV_CONFIG(dev);
 	int ret = 0;
 
@@ -226,6 +228,8 @@ static int cros_flash_em32f967_write(const struct device *dev, int offset,
 static int cros_flash_em32f967_erase(const struct device *dev, int offset,
 				     int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_flash_em32f967_config *cfg = DRV_CONFIG(dev);
 	int ret = 0;
 
@@ -276,6 +280,8 @@ static int cros_flash_em32f967_erase(const struct device *dev, int offset,
 
 static int cros_flash_em32f967_get_protect(const struct device *dev, int bank)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	uint32_t bank_start, bank_end;
 
 	/*
@@ -314,6 +320,8 @@ static int cros_flash_em32f967_get_protect(const struct device *dev, int bank)
 
 static uint32_t cros_flash_em32f967_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	if (!IS_ENABLED(CONFIG_HAS_EM32F967_PRIVATE_FLASH_WP)) {
 		return EC_ERROR_UNIMPLEMENTED;
 	}
@@ -393,6 +401,8 @@ exit_flash:
 static int cros_flash_em32f967_protect_at_boot(const struct device *dev,
 					       uint32_t new_flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	if (!IS_ENABLED(CONFIG_HAS_EM32F967_PRIVATE_FLASH_WP)) {
 		return EC_ERROR_UNIMPLEMENTED;
 	}
@@ -479,6 +489,8 @@ unlock_irq:
 
 static int cros_flash_em32f967_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	if (!IS_ENABLED(CONFIG_HAS_EM32F967_PRIVATE_FLASH_WP)) {
 		return EC_ERROR_UNIMPLEMENTED;
 	}
@@ -519,6 +531,8 @@ static DEVICE_API(cros_flash, cros_flash_em32f967_driver_api) = {
 
 static int flash_em32f967_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_flash_em32f967_config *cfg = DRV_CONFIG(dev);
 
 	if (!device_is_ready(cfg->flash_dev)) {

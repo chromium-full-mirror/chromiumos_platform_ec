@@ -591,6 +591,31 @@ ZTEST_F(console_output, test_shell_stop_when_stopped)
 	k_sleep(K_MSEC(1));
 }
 
+ZTEST_F(console_output, test_uart_tx_flush_timeout)
+{
+	static const uint8_t tx_byte = 'x';
+	int64_t start_ms;
+	int64_t elapsed_ms;
+
+	if (!IS_ENABLED(CONFIG_UART_INTERRUPT_DRIVEN)) {
+		ztest_test_skip();
+	}
+
+	uart_emul_callback_tx_data_ready_set(fixture->dev, NULL, NULL);
+	uart_emul_flush_tx_data(fixture->dev);
+
+	zassert_equal(1, uart_fifo_fill(fixture->dev, &tx_byte, 1));
+	zassert_equal(0, uart_irq_tx_complete(fixture->dev));
+
+	start_ms = k_uptime_get();
+	uart_tx_flush();
+	elapsed_ms = k_uptime_get() - start_ms;
+	zassert_true(elapsed_ms >= 200, "blocked flush took %lld ms",
+		     (long long)elapsed_ms);
+
+	uart_emul_flush_tx_data(fixture->dev);
+}
+
 void test_main(void)
 {
 	ec_app_main();

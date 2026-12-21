@@ -37,6 +37,12 @@
 		cosmx_ap25cbk {
 			compatible = "cosmx,ap25cbk", "battery-smart";
 		};
+		atl_ap25ban {
+			compatible = "atl,ap25ban", "battery-smart";
+		};
+		cosmx_ap25bbn {
+			compatible = "cosmx,ap25bbn", "battery-smart";
+		};
 	};
 
 	hibernate-wake-pins {

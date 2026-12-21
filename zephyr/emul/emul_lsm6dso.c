@@ -136,7 +136,6 @@ void emul_lsm6dso_append_sample(const struct emul *emul,
 				float z)
 {
 	static const uint32_t la_fs[] = { 2, 16, 4, 8 };
-	static const uint32_t g_fs[] = { 250, 500, 1000, 2000 };
 	struct lsm6dso_emul_data *data = emul->data;
 	int16_t reg_x, reg_y, reg_z;
 	uint8_t out_reg;
@@ -154,8 +153,12 @@ void emul_lsm6dso_append_sample(const struct emul *emul,
 		out_reg = LSM6DSO_ACCEL_OUT_X_L_ADDR;
 		status_bit = LSM6DSO_STS_XLDA_UP;
 	} else {
-		fs = g_fs[FIELD_GET(LSM6DSO_GYRO_FS_MASK,
-				    data->reg[LSM6DSO_CTRL2_ADDR])];
+		/*
+		 * Driver current_range for gyro tracks sensitivity * 2^15
+		 * (286/573/1146/2293 dps) rather than nominal FS labels.
+		 */
+		fs = LSM6DSO_GYRO_NORMALIZE_FS(FIELD_GET(
+			LSM6DSO_GYRO_FS_MASK, data->reg[LSM6DSO_CTRL2_ADDR]));
 		raw_tag = LSM6DSO_GYRO_TAG;
 		out_reg = LSM6DSO_GYRO_OUT_X_L_ADDR;
 		status_bit = LSM6DSO_STS_GDA_UP;

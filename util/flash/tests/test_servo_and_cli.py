@@ -7,8 +7,14 @@
 
 import json
 import os
+import pathlib
 import signal
+import stat
 import subprocess
+import sys
+import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -721,6 +727,198 @@ class TestFlashEcCli(unittest.TestCase):
         self.assertEqual(main(["--board=veluza"]), 1)
         mock_create.assert_not_called()
         self.assertEqual(main(["--board=veluza", "--read=/tmp/ec.bin"]), 0)
+
+    @patch("flash.flash_ec.FlasherFactory.create")
+    @patch("flash.flash_ec.ServoDriver")
+    def test_main_rejects_non_positive_timeout(
+        self, mock_servo: MagicMock, mock_create: MagicMock
+    ) -> None:
+        """Verify main() rejects --timeout <= 0 before touching servo."""
+        for bad in ("0", "-5"):
+            with self.subTest(timeout=bad):
+                self.assertEqual(
+                    main(
+                        [
+                            "--board=veluza",
+                            "--image=/tmp/ec.bin",
+                            f"--timeout={bad}",
+                        ]
+                    ),
+                    1,
+                )
+        mock_servo.assert_not_called()
+        mock_create.assert_not_called()
+
+    def test_main_sigterm_runs_cleanup_and_exits_143(self) -> None:
+        """SIGTERM during flashing unwinds finally: cleanup even if repeated."""
+        util_dir = str(pathlib.Path(__file__).resolve().parents[2])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            log_file = tmp_path / "servo.log"
+            ready_file = tmp_path / "ready"
+            image_file = tmp_path / "ec.bin"
+            image_file.write_bytes(b"\x00" * 64)
+
+            dut_ctrl = bin_dir / "dut-control"
+            dut_ctrl.write_text(
+                f"""#!/bin/bash
+log="{log_file}"
+mode=""
+args=()
+for arg in "$@"; do
+  case "${{arg}}" in
+    --port=*|--host=*) ;;
+    -i) mode="info" ;;
+    -o|--value_only) mode="get" ;;
+    *) args+=("${{arg}}") ;;
+  esac
+done
+if [[ "${{mode}}" == "info" ]]; then
+  exit 0
+fi
+if [[ "${{mode}}" == "get" ]]; then
+  if [[ "${{args[0]}}" == "servo_type" ]]; then
+    echo "servo_micro"
+  else
+    echo "off"
+  fi
+  exit 0
+fi
+for arg in "${{args[@]}}"; do
+  echo "SET ${{arg}}" >> "${{log}}"
+done
+""",
+                encoding="utf-8",
+            )
+            dut_ctrl.chmod(dut_ctrl.stat().st_mode | stat.S_IXUSR)
+
+            harness = """
+import os, pathlib, signal, sys, time
+from unittest.mock import patch
+from flash.flash_ec import main
+from flash.flashrom_flasher import FlashromFlasher
+
+ready_path, image_path = sys.argv[1], sys.argv[2]
+orig_cleanup = FlashromFlasher.cleanup_dut
+
+def block_flash(self):
+    del self
+    pathlib.Path(ready_path).write_text("ready", encoding="utf-8")
+    time.sleep(30)
+
+def cleanup_with_reentrant_sigterm(self):
+    # A second SIGTERM mid-cleanup must be ignored so servo restore finishes.
+    os.kill(os.getpid(), signal.SIGTERM)
+    orig_cleanup(self)
+
+with patch.object(FlashromFlasher, "execute_flash", block_flash), patch.object(
+    FlashromFlasher, "cleanup_dut", cleanup_with_reentrant_sigterm
+):
+    sys.exit(
+        main([
+            "--board=pyro",
+            "--chip=npcx_spi",
+            f"--image={image_path}",
+            "--no_preserve",
+        ])
+    )
+"""
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+                PYTHONPATH=util_dir,
+            )
+            with subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    harness,
+                    str(ready_file),
+                    str(image_file),
+                ],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as proc:
+                try:
+                    deadline = time.monotonic() + 10.0
+                    while not ready_file.exists():
+                        if proc.poll() is not None:
+                            _, err_out = proc.communicate(timeout=5)
+                            self.fail(
+                                f"Process exited early ({proc.returncode}): "
+                                f"{err_out}"
+                            )
+                        if time.monotonic() > deadline:
+                            self.fail("Timed out waiting for flasher to start")
+                        time.sleep(0.05)
+
+                    os.kill(proc.pid, signal.SIGTERM)
+                    _, stderr = proc.communicate(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+
+                self.assertEqual(
+                    proc.returncode,
+                    128 + signal.SIGTERM,
+                    msg=f"stderr: {stderr}",
+                )
+
+            calls = log_file.read_text(encoding="utf-8").splitlines()
+            self.assertIn("SET spi1_vref:pp1800", calls)
+            buf_on_idx = calls.index("SET spi1_buf_en:on")
+            buf_off_idx = calls.index("SET spi1_buf_en:off")
+            vref_off_idx = calls.index("SET spi1_vref:off")
+            self.assertLess(buf_on_idx, buf_off_idx)
+            self.assertLess(buf_on_idx, vref_off_idx)
+
+    @patch("flash.flash_ec.FlasherFactory.create")
+    @patch("flash.flash_ec.ServoDriver")
+    def test_main_sigterm_preserves_143_on_post_sigterm_oserror(
+        self, mock_servo: MagicMock, mock_create: MagicMock
+    ) -> None:
+        """A PermissionError killing sudo on SIGTERM still returns 143."""
+        del mock_servo
+
+        def simulate_sudo_kill_eperm() -> None:
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+            except SystemExit as exc:
+                raise PermissionError("cannot signal root sudo") from exc
+
+        mock_create.return_value.run.side_effect = simulate_sudo_kill_eperm
+        prev = signal.getsignal(signal.SIGTERM)
+        ret = main(["--board=veluza", "--image=/tmp/ec.bin"])
+        self.assertEqual(ret, 128 + signal.SIGTERM)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), prev)
+
+    @patch("flash.flash_ec.FlasherFactory.create")
+    @patch("flash.flash_ec.ServoDriver")
+    def test_main_restores_sigterm_and_supports_worker_thread(
+        self, mock_servo: MagicMock, mock_create: MagicMock
+    ) -> None:
+        """main() restores prior SIGTERM handler and runs in worker threads."""
+        del mock_servo, mock_create
+        prev = signal.getsignal(signal.SIGTERM)
+        self.assertEqual(main(["--board=veluza", "--image=/tmp/ec.bin"]), 0)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), prev)
+        self.assertEqual(main(["--board=veluza"]), 1)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), prev)
+
+        results: list[int] = []
+
+        def run_in_thread() -> None:
+            results.append(main(["--board=veluza", "--image=/tmp/ec.bin"]))
+
+        worker = threading.Thread(target=run_in_thread)
+        worker.start()
+        worker.join(timeout=5)
+        self.assertEqual(results, [0])
 
 
 if __name__ == "__main__":

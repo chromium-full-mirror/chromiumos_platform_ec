@@ -196,6 +196,8 @@ DECLARE_HOOK(HOOK_CHIPSET_HARD_OFF, ap_throttle_chipset_hard_off,
 
 static int ap_throttle_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ap_throttle_config *cfg = dev->config;
 	int ret;
 

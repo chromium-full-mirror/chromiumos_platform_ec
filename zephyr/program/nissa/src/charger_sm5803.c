@@ -6,7 +6,6 @@
 #include "battery.h"
 #include "battery_fuel_gauge.h"
 #include "charger.h"
-#include "console.h"
 #include "driver/charger/sm5803.h"
 #include "extpower.h"
 #include "usb_pd.h"
@@ -52,7 +51,6 @@ __override void board_hibernate(void)
 		sm5803_hibernate(CHARGER_SECONDARY);
 	sm5803_hibernate(CHARGER_PRIMARY);
 	LOG_INF("Charger(s) hibernated");
-	cflush();
 }
 
 #if defined(CONFIG_BOARD_YAVIKS) || defined(CONFIG_BOARD_YAVISTA) || \

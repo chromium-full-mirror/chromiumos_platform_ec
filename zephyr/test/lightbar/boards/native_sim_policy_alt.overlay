@@ -1,0 +1,67 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <board-overlays/native_sim.dts>
+
+/ {
+	lightbar-test-policies {
+		lb_state_shutdown: lb-state-shutdown {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_suspend: lb-state-suspend {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_logo_ac: lb-state-logo-ac {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_logo_battery: lb-state-logo-battery {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_resume_debounce: lb-state-resume-debounce {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_plug_low: lb-state-plug-low {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_unplug_low: lb-state-unplug-low {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+		lb_state_unplug_debounce_s0: lb-state-unplug-debounce-s0 {
+			pattern-0 {
+				color-0 {
+					period-ms = <100>;
+				};
+			};
+		};
+	};
+};

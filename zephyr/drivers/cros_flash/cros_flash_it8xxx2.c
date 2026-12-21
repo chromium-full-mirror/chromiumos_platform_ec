@@ -199,6 +199,8 @@ static void try_lock_rw_rb(void)
 /* cros ec flash api functions */
 static int cros_flash_it8xxx2_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_it8xxx2_data *const data = DRV_DATA(dev);
 	int32_t reset_flags, prot_flags, unwanted_prot_flags;
 
@@ -274,6 +276,8 @@ static int cros_flash_it8xxx2_init(const struct device *dev)
 static int cros_flash_it8xxx2_write(const struct device *dev, int offset,
 				    int size, const char *src_data)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_it8xxx2_data *const data = DRV_DATA(dev);
 
 	if (data->all_protected) {
@@ -294,6 +298,8 @@ static int cros_flash_it8xxx2_write(const struct device *dev, int offset,
 static int cros_flash_it8xxx2_erase(const struct device *dev, int offset,
 				    int size)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_it8xxx2_data *const data = DRV_DATA(dev);
 	int ret = 0;
 
@@ -346,6 +352,8 @@ static int cros_flash_it8xxx2_get_protect(const struct device *dev, int bank)
 
 static uint32_t cros_flash_it8xxx2_get_protect_flags(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_flash_it8xxx2_data *const data = DRV_DATA(dev);
 	uint32_t flags = 0;
 	uint8_t unlock_flags;
@@ -411,6 +419,8 @@ static int cros_flash_it8xxx2_protect_at_boot(const struct device *dev,
 
 static int cros_flash_it8xxx2_protect_now(const struct device *dev, bool all)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct gctrl_it8xxx2_regs *const gctrl_base = GCTRL_IT8XXX2_REG_BASE;
 	struct cros_flash_it8xxx2_data *const data = DRV_DATA(dev);
 

@@ -157,3 +157,17 @@ ZTEST(isl9238c, test_isl9238c_init)
 			      input_current);
 	}
 }
+
+ZTEST(isl9238c, test_isl9238c_init_psys_disabled)
+{
+	const struct emul *isl923x_emul = ISL923X_EMUL;
+	uint16_t control1;
+
+	isl923x_emul_reset_registers(isl923x_emul);
+	isl923x_drv.init(CHARGER_NUM);
+
+	control1 = isl923x_emul_peek_reg(isl923x_emul, ISL923X_REG_CONTROL1);
+	zassert_false(control1 & ISL923X_C1_ENABLE_PSYS,
+		      "ISL923X_C1_ENABLE_PSYS should not be set (0x%04x)",
+		      control1);
+}

@@ -20,14 +20,14 @@ It leverages the shared [`dut_handlers`](../util/dut_handlers/) implementations:
     `ecrw` payload using `futility swap_cbfs_file`, writes the modified
     AP image back (`futility update --fast`), and reboots the DUT so AP
     Software Sync updates EC RW.
-  * **EC RO**: Writes directly to the EC flash chip via `flashrom -p ec -w` and
-    reboots the EC (`ectool reboot_ec`).
+  * **EC RO**: Writes `EC_RO` directly to the EC flash chip via
+    `flashrom -p ec -i EC_RO -N -w` and reboots the EC (`ectool reboot_ec`).
 * **GoogleBook (`alos`) DUTs**: Connects over ADB (`corp-adb-helper` or direct ADB).
   * **EC RW**: Reads the AP firmware image (`futility read`), swaps the EC RW
     payload and re-signs using `futility swap_cbfs_file`, writes the image back
     (`futility update --fast`), and reboots the DUT.
-  * **EC RO**: Flashes the EC image via `futility update --ec_image` (falling
-    back to `flashrom -p ec -w`) and reboots the EC (`ectool reboot_ec`).
+  * **EC RO**: Flashes the EC `EC_RO` region via
+    `flashrom -p ec -i EC_RO -N -w` and reboots the EC (`ectool reboot_ec`).
 
 After flashing completes, `flash_dut.py` automatically waits for the DUT AP to
 boot up and verifies the active EC firmware version using `ectool version`

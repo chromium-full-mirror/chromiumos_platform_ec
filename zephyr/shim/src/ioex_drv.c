@@ -70,6 +70,8 @@ struct ioex_drv_data {
 static int shim_ioex_pin_configure(const struct device *dev, gpio_pin_t pin,
 				   gpio_flags_t flags)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int res;
@@ -86,6 +88,8 @@ static int shim_ioex_pin_configure(const struct device *dev, gpio_pin_t pin,
 static int shim_ioex_port_get_raw(const struct device *dev,
 				  gpio_port_value_t *value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int res;
@@ -101,6 +105,8 @@ static int shim_ioex_port_set_masked_raw(const struct device *dev,
 					 gpio_port_pins_t mask,
 					 gpio_port_value_t value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int res;
@@ -115,6 +121,8 @@ static int shim_ioex_port_set_masked_raw(const struct device *dev,
 static int shim_ioex_port_set_bits_raw(const struct device *dev,
 				       gpio_port_pins_t pins)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int res;
@@ -129,6 +137,8 @@ static int shim_ioex_port_set_bits_raw(const struct device *dev,
 static int shim_ioex_port_clear_bits_raw(const struct device *dev,
 					 gpio_port_pins_t pins)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int res;
@@ -143,6 +153,8 @@ static int shim_ioex_port_clear_bits_raw(const struct device *dev,
 static int shim_ioex_port_toggle_bits(const struct device *dev,
 				      gpio_port_pins_t pins)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int to_set;
@@ -173,6 +185,8 @@ static int shim_ioex_pin_interrupt_configure(const struct device *dev,
 					     enum gpio_int_mode mode,
 					     enum gpio_int_trig trig)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct ioexpander_config_t *cfg = dev->config;
 	struct ioex_drv_data *drv_data = dev->data;
 	int flags;
@@ -296,6 +310,8 @@ static void shim_ioex_worker(struct k_work *worker)
 
 static int shim_ioex_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct ioex_drv_data *drv_data = dev->data;
 
 	drv_data->dev = dev;
@@ -332,6 +348,8 @@ static int shim_ioex_manage_callback(const struct device *dev,
 				     struct gpio_callback *callback,
 				     bool enable)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct ioex_drv_data *drv_data = dev->data;
 
 	return gpio_manage_callback(&drv_data->callbacks, callback, enable);

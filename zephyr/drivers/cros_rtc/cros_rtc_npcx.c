@@ -122,6 +122,8 @@ static void counter_npcx_reset_alarm(const struct device *dev)
 /* Counter local functions */
 static void counter_npcx_isr(const struct device *dev, struct npcx_wui *wui)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_npcx_data *data = DRV_DATA(dev);
 
 	LOG_DBG("%s", __func__);
@@ -139,6 +141,8 @@ static void counter_npcx_isr(const struct device *dev, struct npcx_wui *wui)
 static int cros_rtc_npcx_configure(const struct device *dev,
 				   cros_rtc_alarm_callback_t callback)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	struct cros_rtc_npcx_data *data = DRV_DATA(dev);
 
 	if (callback == NULL) {
@@ -151,6 +155,8 @@ static int cros_rtc_npcx_configure(const struct device *dev,
 
 static int cros_rtc_npcx_get_value(const struct device *dev, uint32_t *value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	*value = counter_npcx_get_val(dev);
 
 	return 0;
@@ -158,6 +164,8 @@ static int cros_rtc_npcx_get_value(const struct device *dev, uint32_t *value)
 
 static int cros_rtc_npcx_set_value(const struct device *dev, uint32_t value)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	counter_npcx_set_val(dev, value);
 
 	return 0;
@@ -165,6 +173,8 @@ static int cros_rtc_npcx_set_value(const struct device *dev, uint32_t value)
 static int cros_rtc_npcx_get_alarm(const struct device *dev, uint32_t *seconds,
 				   uint32_t *microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	*seconds = counter_npcx_get_alarm_val(dev);
 	*microseconds = 0;
 
@@ -173,6 +183,8 @@ static int cros_rtc_npcx_get_alarm(const struct device *dev, uint32_t *seconds,
 static int cros_rtc_npcx_set_alarm(const struct device *dev, uint32_t seconds,
 				   uint32_t microseconds)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_rtc_npcx_config *config = DRV_CONFIG(dev);
 	ARG_UNUSED(microseconds);
 
@@ -188,6 +200,8 @@ static int cros_rtc_npcx_set_alarm(const struct device *dev, uint32_t seconds,
 
 static int cros_rtc_npcx_reset_alarm(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_rtc_npcx_config *config = DRV_CONFIG(dev);
 
 	/* Disable interrupt of the MTC alarm wake-up input source */
@@ -210,6 +224,8 @@ static DEVICE_API(cros_rtc, cros_rtc_npcx_driver_api) = {
 
 static int cros_rtc_npcx_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_rtc_npcx_config *config = DRV_CONFIG(dev);
 	struct cros_rtc_npcx_data *data = DRV_DATA(dev);
 

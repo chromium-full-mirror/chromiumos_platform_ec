@@ -34,6 +34,12 @@ config TEST_AP_POWER_OCELOTRVP
 	  Run the AP power sequence tests using the Ocelot RVP devicetree
 	  configuration and the Ocelot RVP project specific source files.
 
+config TEST_AP_POWER_BIANCO
+	bool "AP Power sequence tests for Ocelot bianco project"
+	help
+	  Run the AP power sequence tests using the Ocelot devicetree
+	  configuration and the bianco project specific source files.
+
 config TEST_AP_POWER_RECOVERY_MODE
 	bool "AP power sequencing tests for recovery boot"
 	help

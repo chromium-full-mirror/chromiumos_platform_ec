@@ -13,7 +13,10 @@ import sys
 from typing import List
 
 
-DEFAULT_REGISTRY = "us-docker.pkg.dev/chromeos-partner-moblab/satlab"
+DEFAULT_REGISTRY = (
+    "us-docker.pkg.dev/chromeos-partner-moblab/"
+    "satlab-firmware-plugins-internal"
+)
 
 
 def run_cmd(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:

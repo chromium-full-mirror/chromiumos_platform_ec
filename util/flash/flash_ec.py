@@ -8,8 +8,11 @@
 import argparse
 import logging
 import os
+import signal
 import subprocess
 import sys
+import threading
+import types
 from typing import List, Optional
 
 from flash.factory import FlasherFactory
@@ -301,9 +304,27 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
     setup_logging(args.verbose)
 
+    sigterm_received = False
+
+    def handle_sigterm(signum: int, frame: types.FrameType | None) -> None:
+        """Unwind finally: cleanup on SIGTERM and ignore re-entrant signals."""
+        nonlocal sigterm_received
+        del frame
+        sigterm_received = True
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    is_main_thread = threading.current_thread() is threading.main_thread()
+    prev_sigterm = (
+        signal.signal(signal.SIGTERM, handle_sigterm)
+        if is_main_thread
+        else None
+    )
     try:
         if not args.read and not args.image:
             raise ValueError("--image is required unless --read is given")
+        if args.timeout <= 0:
+            raise ValueError(f"--timeout must be positive, got {args.timeout}")
 
         need_servo = True
         if args.chip == "stm32_dfu" or args.interface == "dfu":
@@ -326,10 +347,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         NotImplementedError,
         subprocess.SubprocessError,
     ) as err:
+        if sigterm_received:
+            return 128 + signal.SIGTERM
         logging.error("Flash operation failed: %s", err)
         if args.verbose:
             logging.exception("Detailed traceback:")
         return 1
+    finally:
+        if prev_sigterm is not None:
+            signal.signal(signal.SIGTERM, prev_sigterm)
 
 
 if __name__ == "__main__":

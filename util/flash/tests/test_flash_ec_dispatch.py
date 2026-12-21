@@ -5,7 +5,7 @@
 
 """Tests for the FLASH_EC_IMPLEMENTATION dispatch in util/flash_ec."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import os
 import pathlib
 import signal
@@ -428,6 +428,388 @@ exit {tool_exit_code}
             any("cold_reset:off" in line for line in dry_lines[hold_idx:]),
             f"Unexpected cold_reset:off after hold: {dry_lines[hold_idx:]}",
         )
+
+
+class TestBashFlashEcSpiVrefAndReset(unittest.TestCase):
+    """End-to-end tests for bash util/flash_ec SPI vref and cold_reset."""
+
+    def setUp(self) -> None:
+        self.shflags = _find_shflags()
+        if self.shflags is None:
+            self.skipTest("shflags not found")
+
+    def _run_bash_flashrom(
+        self,
+        *,
+        board: str,
+        chip: str,
+        servo_type: str = "servo_v4_with_servo_micro",
+        active_dut_controller: str = "",
+        extra_controls: Mapping[str, str] | None = None,
+        extra_flags: Sequence[str] = (),
+        flashrom_size_exit: int = 0,
+        flashrom_size_stdout: str = "64",
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Runs bash util/flash_ec through flash_flashrom with fake tools."""
+        ctrl_map = dict(extra_controls or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            log_file = tmp_path / "calls.log"
+            log_file.write_text("", encoding="utf-8")
+            image_file = tmp_path / "ec.bin"
+            image_file.write_bytes(b"\x00" * 64)
+
+            info_cases = "\n".join(
+                f"    {k}) exit 0 ;;" for k in sorted(ctrl_map)
+            )
+            get_cases = "\n".join(
+                f'    {k}) echo "{v}" ;;' for k, v in sorted(ctrl_map.items())
+            )
+            dut_control_script = f"""#!/bin/bash
+log_file="{log_file}"
+args=()
+mode=""
+for arg in "$@"; do
+  case "${{arg}}" in
+    --port=*|--host=*) ;;
+    -i) mode="info" ;;
+    --value_only|-o) mode="get" ;;
+    *) args+=("${{arg}}") ;;
+  esac
+done
+if [[ "${{mode}}" == "info" ]]; then
+  ctrl="${{args[0]}}"
+  base="${{ctrl##*.}}"
+  case "${{base}}" in
+    cold_reset|spi1_vref|spi1_buf_en|dev_mode|fw_up) exit 0 ;;
+{info_cases}
+    *) exit 1 ;;
+  esac
+fi
+if [[ "${{mode}}" == "get" ]]; then
+  ctrl="${{args[0]}}"
+  base="${{ctrl##*.}}"
+  case "${{base}}" in
+    servo_type) echo "{servo_type}" ;;
+    active_dut_controller) echo "{active_dut_controller}" ;;
+    *serialname) echo "SM123" ;;
+{get_cases}
+    *) echo "off" ;;
+  esac
+  exit 0
+fi
+if [[ "${{#args[@]}}" -eq 1 && "${{args[0]}}" != *:* ]]; then
+  echo "${{args[0]}}:off"
+  exit 0
+fi
+echo "SET ${{args[*]}}" >> "${{log_file}}"
+"""
+            _write_executable(bin_dir / "dut-control", dut_control_script)
+            _write_executable(
+                bin_dir / "sudo",
+                f'#!/bin/bash\necho "SUDO $*" >> "{log_file}"\nexec "$@"\n',
+            )
+            _write_executable(
+                bin_dir / "timeout",
+                f"""#!/bin/bash
+echo "TIMEOUT $*" >> "{log_file}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -k|-s) shift 2 ;;
+    -*) shift ;;
+    *) shift; break ;;
+  esac
+done
+exec "$@"
+""",
+            )
+            _write_executable(
+                bin_dir / "flashrom",
+                f"""#!/bin/bash
+echo "FLASHROM $*" >> "{log_file}"
+for arg in "$@"; do
+  if [[ "${{arg}}" == "--flash-size" ]]; then
+    printf '%s\\n' "{flashrom_size_stdout}"
+    exit {flashrom_size_exit}
+  fi
+done
+exit 0
+""",
+            )
+            _write_executable(bin_dir / "sleep", "#!/bin/bash\nexit 0\n")
+
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ.get('PATH', '')}",
+                SHFLAGS=str(self.shflags),
+                FLASH_EC_IMPLEMENTATION="",
+            )
+            cmd = [
+                str(FLASH_EC),
+                f"--board={board}",
+                f"--chip={chip}",
+                "--no_preserve",
+                *extra_flags,
+            ]
+            if not any(flag.startswith("--read") for flag in extra_flags):
+                cmd.append(f"--image={image_file}")
+            result = subprocess.run(
+                cmd,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            calls = log_file.read_text(encoding="utf-8").splitlines()
+            return result, calls
+
+    def test_bash_reef_family_uses_pp1800_and_holds_cold_reset(self) -> None:
+        """Bash util/flash_ec protects pyro/sand/snappy/coral models at 1.8V."""
+        for board in (
+            "pyro",
+            "PYRO",
+            "sand",
+            "snappy",
+            "astronaut",
+            "lava",
+            "nasher360",
+        ):
+            with self.subTest(board=board):
+                result, calls = self._run_bash_flashrom(
+                    board=board, chip="npcx_spi"
+                )
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_idx = next(
+                    i
+                    for i, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash = calls[:first_flash_idx]
+                self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+                self.assertIn("SET cold_reset:on", pre_flash)
+                self.assertNotIn("SET cold_reset:off", pre_flash)
+
+    def test_given_fizz_family_when_bash_flashing_then_holds_cold_reset_3300mv(
+        self,
+    ) -> None:
+        """Verifies fizz-family bash flashing holds cold_reset at pp3300."""
+        for board in (
+            "endeavour",
+            "excelsior",
+            "fizz",
+            "jax",
+            "kalista",
+            "karma",
+            "KARMA",
+            "kench",
+            "sion",
+            "teemo",
+            "wukong",
+        ):
+            with self.subTest(board=board):
+                result, calls = self._run_bash_flashrom(
+                    board=board, chip="npcx_spi"
+                )
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_index = next(
+                    index
+                    for index, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash_calls = calls[:first_flash_index]
+                self.assertIn(
+                    "SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash_calls
+                )
+                self.assertIn("SET cold_reset:on", pre_flash_calls)
+                self.assertNotIn("SET cold_reset:off", pre_flash_calls)
+
+    def test_bash_npcx_3300mv_boards_keep_pp3300_and_release_reset(
+        self,
+    ) -> None:
+        """Bash util/flash_ec keeps 3.3V npcx_spi/npcx_int_spi boards at pp3300."""
+        for board, chip in (("eve", "npcx_spi"), ("atlas", "npcx_int_spi")):
+            with self.subTest(board=board, chip=chip):
+                result, calls = self._run_bash_flashrom(board=board, chip=chip)
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                first_flash_idx = next(
+                    i
+                    for i, line in enumerate(calls)
+                    if line.startswith("FLASHROM ")
+                )
+                pre_flash = calls[:first_flash_idx]
+                self.assertIn("SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash)
+                self.assertIn("SET cold_reset:off", pre_flash)
+
+    def test_bash_honors_servod_ec_spi_vref_and_hold_cold_reset(self) -> None:
+        """Bash util/flash_ec honors servod ec_spi_vref/hold_cold_reset."""
+        result, calls = self._run_bash_flashrom(
+            board="future_reef_model",
+            chip="npcx_spi",
+            servo_type="servo_v4_with_servo_micro_and_ccd_cr50",
+            active_dut_controller="servo_micro",
+            extra_controls={
+                "ec_spi_vref": "pp1800",
+                "ec_spi_hold_cold_reset": "yes",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+        self.assertIn("SET cold_reset:on", pre_flash)
+        self.assertNotIn("SET cold_reset:off", pre_flash)
+
+        # Empty ec_spi_vref preserves it8xxx2 pp1800 chip default.
+        result, calls = self._run_bash_flashrom(
+            board="krabby",
+            chip="it8xxx2",
+            extra_controls={
+                "ec_spi_vref": "",
+                "ec_spi_hold_cold_reset": "no",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+
+        # Servod hold_cold_reset="yes" without ec_spi_vref or --board keeps
+        # pp3300 and holds cold_reset (e.g. fizz/kalista overlays).
+        result, calls = self._run_bash_flashrom(
+            board="",
+            chip="npcx_spi",
+            extra_controls={"ec_spi_hold_cold_reset": "yes"},
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        first_flash_index = next(
+            index
+            for index, line in enumerate(calls)
+            if line.startswith("FLASHROM ")
+        )
+        pre_flash_calls = calls[:first_flash_index]
+        self.assertIn("SET spi1_vref:pp3300 spi1_buf_en:on", pre_flash_calls)
+        self.assertIn("SET cold_reset:on", pre_flash_calls)
+        self.assertNotIn("SET cold_reset:off", pre_flash_calls)
+
+        # Unrecognized non-empty ec_spi_vref warns and falls back safely.
+        result, calls = self._run_bash_flashrom(
+            board="pyro",
+            chip="npcx_spi",
+            extra_controls={
+                "ec_spi_vref": "1800mv",
+                "ec_spi_hold_cold_reset": "no",
+            },
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("Ignoring unrecognized ec_spi_vref value", result.stderr)
+        first_flash_idx = next(
+            i for i, line in enumerate(calls) if line.startswith("FLASHROM ")
+        )
+        pre_flash = calls[:first_flash_idx]
+        self.assertIn("SET spi1_vref:pp1800 spi1_buf_en:on", pre_flash)
+        self.assertNotIn("SET cold_reset:off", pre_flash)
+
+    def test_bash_flashrom_graceful_timeout_and_probe_cap(self) -> None:
+        """Bash util/flash_ec uses graceful timeout (no -s 9) and bounds probe."""
+        result, calls = self._run_bash_flashrom(board="pyro", chip="npcx_spi")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertGreaterEqual(len(timeout_calls), 2, msg=calls)
+        self.assertTrue(
+            any(
+                "--flash-size" in line and "-k 10 60 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected bounded --flash-size timeout, got: {timeout_calls}",
+        )
+        self.assertTrue(
+            any(
+                " -w " in line and "-k 10 600 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected graceful write timeout, got: {timeout_calls}",
+        )
+        for line in timeout_calls:
+            self.assertNotIn("-s", line.split(), msg=f"Unexpected -s: {line}")
+
+        # Small --timeout caps both probe and write.
+        result, calls = self._run_bash_flashrom(
+            board="pyro", chip="npcx_spi", extra_flags=("--timeout=30",)
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertTrue(
+            any(
+                "--flash-size" in line and "-k 10 30 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected 30s probe cap, got: {timeout_calls}",
+        )
+        self.assertTrue(
+            any(
+                " -w " in line and "-k 10 30 " in line for line in timeout_calls
+            ),
+            msg=f"Expected 30s write timeout, got: {timeout_calls}",
+        )
+
+        # --read honors custom --timeout without -s 9.
+        with tempfile.TemporaryDirectory() as tmp:
+            read_out = pathlib.Path(tmp, "out.bin")
+            result, calls = self._run_bash_flashrom(
+                board="pyro",
+                chip="npcx_spi",
+                extra_flags=(f"--read={read_out}", "--timeout=120"),
+            )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        timeout_calls = [line for line in calls if line.startswith("TIMEOUT ")]
+        self.assertTrue(
+            any(
+                " -r " in line and "-k 10 120 " in line
+                for line in timeout_calls
+            ),
+            msg=f"Expected 120s read timeout, got: {timeout_calls}",
+        )
+        for line in timeout_calls:
+            self.assertNotIn("-s", line.split(), msg=f"Unexpected -s: {line}")
+
+    def test_bash_flash_size_timeout_fails_fast_and_rejects_bad_timeout(
+        self,
+    ) -> None:
+        """Timeout exit 124 on --flash-size fails fast; --timeout<=0 rejected."""
+        result, calls = self._run_bash_flashrom(
+            board="pyro",
+            chip="npcx_spi",
+            flashrom_size_stdout="flashrom v1.2-1234",
+            flashrom_size_exit=124,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Failed to determine chip size!", result.stderr)
+        self.assertFalse(
+            any(" -w " in line for line in calls),
+            msg=f"Should not invoke flashrom -w after probe timeout: {calls}",
+        )
+
+        for bad_timeout in ("0", "-5"):
+            with self.subTest(timeout=bad_timeout):
+                result, calls = self._run_bash_flashrom(
+                    board="pyro",
+                    chip="npcx_spi",
+                    extra_flags=(f"--timeout={bad_timeout}",),
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "--timeout must be a positive integer", result.stderr
+                )
+                self.assertFalse(
+                    any(line.startswith("SET ") for line in calls),
+                    msg=f"Unexpected servo writes on invalid timeout: {calls}",
+                )
 
 
 if __name__ == "__main__":

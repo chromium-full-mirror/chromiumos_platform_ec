@@ -324,6 +324,8 @@ void spi_event(enum gpio_signal signal)
  */
 static int cros_shi_ite_init(const struct device *dev)
 {
+	DEVICE_DT_INST_ASSUME_ANY(dev);
+
 	const struct cros_shi_it8xxx2_cfg *const config = DRV_CONFIG(dev);
 	/* Set FIFO data target count */
 	struct ec_host_request cmd_head;

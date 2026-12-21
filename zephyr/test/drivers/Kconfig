@@ -172,6 +172,9 @@ config LINK_TEST_SUITE_LIS2DH
 config LINK_TEST_SUITE_LSM6DSM
 	bool "Link tests for lsm6dsm driver"
 
+config LINK_TEST_SUITE_LSM6DSO
+	bool "Link tests for lsm6dso driver"
+
 config LINK_TEST_SUITE_LED_DRIVER_MAX695X
 	bool "Link and test the MAX695x 7-segment display driver tests"
 	help
@@ -489,6 +492,11 @@ config LINK_TEST_SUITE_RT3645
 	bool "Link and test rt3645 tests"
 	help
 	  Verifies functionality of rt3645 IMVP driver
+
+config LINK_TEST_SUITE_RTQ3700
+	bool "Link and test rtq3700 tests"
+	help
+	  Verifies functionality of rtq3700 IMVP driver
 
 config LINK_TEST_SUITE_PCHG
 	bool "Link and test the pchg tests"
