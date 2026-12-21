@@ -3,7 +3,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-"""Perform pre-submit checks on testcase.yaml files"""
+"""Perform pre-submit checks on Twister test metadata YAML files."""
 
 # [VPYTHON:BEGIN]
 # python_version: "3.11"
@@ -26,13 +26,24 @@ BLOCKED_FIELDS = {
     "DTC_OVERLAY_FILE": "extra_dtc_overlay_files",
 }
 
+# Accept both filenames while migrating testcase.yaml files to tests.yaml.
+_TEST_METADATA_FILENAMES = frozenset(("testcase.yaml", "tests.yaml"))
+
 
 def main(argv: Optional[List[str]] = None) -> Optional[int]:
-    """Look at all testcase.yaml files passed in on commandline for invalid fields."""
+    """Checks Twister test metadata YAML files for invalid fields.
+
+    Args:
+        argv: Command-line arguments passed to the pre-upload hook.
+
+    Returns:
+        Exit status code: 0 when all checked metadata files pass, 1 when any
+        file uses a blocked field in ``extra_args``.
+    """
     return_code = 0
     args = preupload.lib.parse_args(argv)
     for filename in args.filename:
-        if filename.name == "testcase.yaml":
+        if filename.name in _TEST_METADATA_FILENAMES:
             lines = preupload.lib.cat_file(args, filename)
             data = yaml.load(lines, Loader=yaml.SafeLoader)
 

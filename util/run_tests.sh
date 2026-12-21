@@ -28,4 +28,5 @@ pytest check_zephyr_project_config_unittest.py
 # Run the Zephyr check_compliance wrapper test.
 # NOTE: these use vpython so they do not run correctly through pytest.
 ./zephyr_check_compliance_unittest.py
+./zephyr_check_testcase_yaml_unittest.py
 ./kconfig_check_unittest.py

@@ -78,7 +78,8 @@ TEST_PATTERNS='**/*_benchmark.cc' \
 
 ifeq ($(filter 1/%,$(TWISTER_SUBSET)),$(TWISTER_SUBSET))
 test_host: zmake_unit_tests test_host_utils \
-	zephyr_check_compliance_unittest run_device_tests_unittest
+	zephyr_check_compliance_unittest zephyr_check_testcase_yaml_unittest \
+	run_device_tests_unittest
 
 test_llvm: zmake_unit_tests test_host_utils
 
@@ -115,6 +116,10 @@ test_host_utils:
 
 zephyr_check_compliance_unittest:
 	$(PLATFORM_EC)/util/zephyr_check_compliance_unittest.py
+
+.PHONY: zephyr_check_testcase_yaml_unittest
+zephyr_check_testcase_yaml_unittest:
+	$(PLATFORM_EC)/util/zephyr_check_testcase_yaml_unittest.py
 
 .PHONY: run_device_tests_unittest
 run_device_tests_unittest:

@@ -69,6 +69,7 @@ def populate_default_filenames(args):
                 "diff-tree",
                 "--no-commit-id",
                 "--name-only",
+                "--diff-filter=d",
                 "-z",
                 "-r",
                 args.commit,
