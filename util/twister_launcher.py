@@ -11,6 +11,7 @@ parameters that may be used, please consult the Twister documentation.
 """
 
 import argparse
+from collections.abc import Sequence
 import contextlib
 import json
 import logging
@@ -354,6 +355,83 @@ def _parse_args(argv=None):
     return parser.parse_known_args(argv)
 
 
+def _is_zephyr_module(module_path: Path) -> bool:
+    """Returns True if module_path contains Zephyr module metadata.
+
+    Matches zephyr_module.process_module() so launcher-managed paths without
+    module metadata are omitted from EXTRA_ZEPHYR_MODULES, where
+    zephyr_module.py treats invalid entries as fatal.
+
+    Args:
+        module_path: Candidate Zephyr module root directory.
+
+    Returns:
+        True if module_path is a valid Zephyr module directory, else False.
+    """
+    zephyr_directory = module_path / "zephyr"
+    return (
+        (zephyr_directory / "module.yml").is_file()
+        or (zephyr_directory / "module.yaml").is_file()
+        or (
+            (zephyr_directory / "CMakeLists.txt").is_file()
+            and (zephyr_directory / "Kconfig").is_file()
+        )
+    )
+
+
+def _build_extra_zephyr_modules(
+    zephyr_modules: Sequence[Path],
+    existing_values: Sequence[str],
+    origin_checkout: Path | None,
+    shadow_checkout: Path | None,
+) -> str:
+    """Builds the semicolon-delimited EXTRA_ZEPHYR_MODULES value for Twister.
+
+    Combines valid launcher-managed modules with caller-supplied module entries
+    (from EXTRA_ZEPHYR_MODULES and legacy ZEPHYR_EXTRA_MODULES), normalizing
+    relative paths, remapping origin checkout paths into the active shadow
+    checkout when present, and deduplicating by resolved path.
+
+    Args:
+        zephyr_modules: Module paths configured by the launcher.
+        existing_values: Existing environment values in precedence order.
+        origin_checkout: Origin checkout root when running in a shadow copy.
+        shadow_checkout: Shadow checkout root when running in a shadow copy.
+
+    Returns:
+        Semicolon-separated list of deduplicated module paths, or an empty
+        string when no valid launcher or caller modules are present.
+    """
+    candidate_paths: list[Path] = [
+        module_path
+        for module_path in zephyr_modules
+        if _is_zephyr_module(module_path)
+    ]
+    for existing_value in existing_values:
+        for entry in existing_value.split(";"):
+            stripped_entry = entry.strip()
+            if not stripped_entry:
+                continue
+            entry_path = Path(os.path.abspath(stripped_entry))
+            if shadow_checkout and origin_checkout:
+                mapped_path = remap_to_shadow(
+                    entry_path, origin_checkout, shadow_checkout
+                )
+                if mapped_path.exists():
+                    entry_path = mapped_path
+            candidate_paths.append(entry_path)
+
+    extra_modules: list[Path] = []
+    included_resolved_paths: set[Path] = set()
+    for candidate_path in candidate_paths:
+        resolved_path = candidate_path.resolve()
+        if resolved_path not in included_resolved_paths:
+            included_resolved_paths.add(resolved_path)
+            extra_modules.append(candidate_path)
+
+    return ";".join(str(module_path) for module_path in extra_modules)
+
+
 def _run_twister(intercepted_args, other_args) -> int:
     """Run Twister using defaults for the EC project."""
 
@@ -525,6 +603,18 @@ def _run_twister(intercepted_args, other_args) -> int:
         extra_env_vars = {
             "TOOLCHAIN_ROOT": toolchain_root,
             "ZEPHYR_BASE": str(zephyr_base),
+            # Export the active module list so Twister's module discovery
+            # (zephyr_module.parse_modules) populates self.modules and honors
+            # `modules:` filters in testcase.yaml outside a west workspace.
+            "EXTRA_ZEPHYR_MODULES": _build_extra_zephyr_modules(
+                zephyr_modules,
+                (
+                    os.environ.get("EXTRA_ZEPHYR_MODULES", ""),
+                    os.environ.get("ZEPHYR_EXTRA_MODULES", ""),
+                ),
+                origin_checkout,
+                shadow_checkout,
+            ),
             # TODO(https://github.com/zephyrproject-rtos/zephyr/issues/59453):
             # This ought to be passed as a CMake variable but can't due to how
             # Zephyr calls verify-toolchain.cmake
@@ -556,6 +646,10 @@ def _run_twister(intercepted_args, other_args) -> int:
         if gcov_tool:
             twister_cli.extend(["--gcov-tool", gcov_tool])
 
+        # Legacy ZEPHYR_EXTRA_MODULES entries were folded into
+        # EXTRA_ZEPHYR_MODULES above; drop the legacy variable so Twister and
+        # CMake do not re-read unremapped origin paths or clobber overrides.
+        twister_env.pop("ZEPHYR_EXTRA_MODULES", None)
         twister_env.update(extra_env_vars)
 
         # Append additional user-supplied args

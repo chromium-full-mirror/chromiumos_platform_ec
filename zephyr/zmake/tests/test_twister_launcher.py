@@ -33,6 +33,8 @@ def fixture_twister_env(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delenv("ZMAKE_WORKSPACE_PREPARED", raising=False)
     monkeypatch.delenv("ZMAKE_ORIGIN_CHECKOUT", raising=False)
+    monkeypatch.delenv("EXTRA_ZEPHYR_MODULES", raising=False)
+    monkeypatch.delenv("ZEPHYR_EXTRA_MODULES", raising=False)
 
     spec = importlib.util.spec_from_file_location(
         "twister_launcher", launcher_path
@@ -229,3 +231,162 @@ def test_no_shadow_skip_conditions_and_prep_error(
         mock.Mock(side_effect=RepositoryPrepError("prep failed")),
     )
     assert twister_env.launcher.main(["-O", str(out_dir)]) == 1
+
+
+def _create_zephyr_module(
+    module_directory: pathlib.Path,
+    *,
+    metadata_filename: str = "module.yml",
+    use_cmake_kconfig: bool = False,
+) -> pathlib.Path:
+    """Creates a minimal valid Zephyr module layout under module_directory.
+
+    Args:
+        module_directory: Root directory for the fake Zephyr module.
+        metadata_filename: Module metadata filename under zephyr/.
+        use_cmake_kconfig: When True, creates zephyr/CMakeLists.txt and
+            zephyr/Kconfig instead of module metadata YAML.
+
+    Returns:
+        The created module_directory path.
+    """
+    zephyr_directory = module_directory / "zephyr"
+    zephyr_directory.mkdir(parents=True, exist_ok=True)
+    if use_cmake_kconfig:
+        (zephyr_directory / "CMakeLists.txt").touch()
+        (zephyr_directory / "Kconfig").touch()
+    else:
+        (zephyr_directory / metadata_filename).write_text(
+            "name: test\n", encoding="utf-8"
+        )
+    return module_directory
+
+
+def test_given_modules_when_run_twister_then_exports_valid_extra_modules(
+    twister_env: types.SimpleNamespace,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Exports only valid Zephyr modules in EXTRA_ZEPHYR_MODULES."""
+    modules_root = (
+        twister_env.shadow_co
+        / "src"
+        / "third_party"
+        / "zephyrproject"
+        / "modules"
+    )
+    cmsis_directory = _create_zephyr_module(
+        modules_root / "hal" / "cmsis_6", metadata_filename="module.yaml"
+    )
+    picolibc_directory = _create_zephyr_module(
+        modules_root / "lib" / "picolibc"
+    )
+    empty_stub_directory = modules_root / "hal" / "stm32"
+    empty_stub_directory.mkdir(parents=True)
+    partial_metadata_directory = modules_root / "hal" / "intel"
+    (partial_metadata_directory / "zephyr").mkdir(parents=True)
+    (partial_metadata_directory / "zephyr" / "CMakeLists.txt").touch()
+    cmake_module_directory = _create_zephyr_module(
+        modules_root / "lib" / "nanopb",
+        use_cmake_kconfig=True,
+    )
+    _create_zephyr_module(twister_env.shadow_ec)
+    output_directory = tmp_path / "out"
+
+    return_code = twister_env.launcher.main(["-O", str(output_directory)])
+
+    assert return_code == 0
+    command, environment = twister_env.run_calls[-1]
+    expected_cmake_modules = [
+        str(cmsis_directory.resolve()),
+        str(picolibc_directory.resolve()),
+        str(empty_stub_directory.resolve()),
+        str(partial_metadata_directory.resolve()),
+        str(cmake_module_directory.resolve()),
+        str(twister_env.shadow_ec),
+        str(twister_env.shadow_co / "src" / "third_party" / "pigweed"),
+    ]
+    assert f"-x=ZEPHYR_MODULES={';'.join(expected_cmake_modules)}" in command
+    assert environment["EXTRA_ZEPHYR_MODULES"].split(";") == [
+        str(cmsis_directory.resolve()),
+        str(picolibc_directory.resolve()),
+        str(cmake_module_directory.resolve()),
+        str(twister_env.shadow_ec),
+    ]
+    assert "ZEPHYR_EXTRA_MODULES" not in environment
+
+
+def test_given_caller_modules_when_shadow_run_then_merges_and_deduplicates(
+    twister_env: types.SimpleNamespace,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Merges caller module variables, remaps shadow paths, and deduplicates."""
+    _create_zephyr_module(twister_env.shadow_ec)
+    remapped_module_origin = (
+        twister_env.real_co / "src" / "third_party" / "remapped_module"
+    )
+    remapped_module_origin.mkdir(parents=True)
+    remapped_module_shadow = (
+        twister_env.shadow_co / "src" / "third_party" / "remapped_module"
+    )
+    remapped_module_shadow.mkdir(parents=True)
+    origin_only_module = (
+        twister_env.real_co / "src" / "third_party" / "origin_only_module"
+    )
+    origin_only_module.mkdir(parents=True)
+    custom_module = tmp_path / "custom_module"
+    custom_module.mkdir()
+    custom_symlink = tmp_path / "custom_module_link"
+    custom_symlink.symlink_to(custom_module)
+    relative_module = tmp_path / "relative_module"
+    relative_module.mkdir()
+    output_directory = tmp_path / "out"
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(
+        "EXTRA_ZEPHYR_MODULES",
+        ";".join(
+            [
+                "",
+                "   ",
+                str(twister_env.real_ec),
+                str(remapped_module_origin),
+                str(origin_only_module),
+                "relative_module",
+            ]
+        ),
+    )
+    monkeypatch.setenv(
+        "ZEPHYR_EXTRA_MODULES",
+        f";{custom_module};{custom_symlink};",
+    )
+
+    return_code = twister_env.launcher.main(["-O", str(output_directory)])
+
+    assert return_code == 0
+    _, environment = twister_env.run_calls[-1]
+    assert "ZEPHYR_EXTRA_MODULES" not in environment
+    assert environment["EXTRA_ZEPHYR_MODULES"].split(";") == [
+        str(twister_env.shadow_ec),
+        str(remapped_module_shadow.resolve()),
+        str(origin_only_module),
+        str(relative_module.resolve()),
+        str(custom_module),
+    ]
+
+
+def test_given_no_valid_modules_when_no_shadow_then_exports_empty_string(
+    twister_env: types.SimpleNamespace,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Exports an empty EXTRA_ZEPHYR_MODULES when no valid modules exist."""
+    output_directory = tmp_path / "out"
+
+    return_code = twister_env.launcher.main(
+        ["--no-shadow", "-O", str(output_directory)]
+    )
+
+    assert return_code == 0
+    _, environment = twister_env.run_calls[-1]
+    assert environment["EXTRA_ZEPHYR_MODULES"] == ""
+    assert "ZEPHYR_EXTRA_MODULES" not in environment
