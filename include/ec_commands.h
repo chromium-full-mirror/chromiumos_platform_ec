@@ -5212,16 +5212,16 @@ enum ec_chargesplash_cmd {
 	EC_CHARGESPLASH_LOCKOUT,
 };
 
-struct __ec_align1 ec_params_chargesplash {
+struct ec_params_chargesplash {
 	/* enum ec_chargesplash_cmd */
 	uint8_t cmd;
-};
+} __ec_align1;
 
-struct __ec_align1 ec_response_chargesplash {
+struct ec_response_chargesplash {
 	uint8_t requested;
 	uint8_t display_initialized;
 	uint8_t locked_out;
-};
+} __ec_align1;
 
 /*****************************************************************************/
 /* Hibernate/Deep Sleep Commands */
@@ -5639,19 +5639,19 @@ enum ec_codec_shm_type {
 	EC_CODEC_SHM_TYPE_SYSTEM_RAM = 0x1,
 };
 
-struct __ec_align1 ec_param_ec_codec_get_shm_addr {
+struct ec_param_ec_codec_get_shm_addr {
 	uint8_t shm_id;
 	uint8_t reserved[3];
-};
+} __ec_align1;
 
-struct __ec_align4 ec_param_ec_codec_set_shm_addr {
+struct ec_param_ec_codec_set_shm_addr {
 	uint64_t phys_addr;
 	uint32_t len;
 	uint8_t shm_id;
 	uint8_t reserved[3];
-};
+} __ec_align4;
 
-struct __ec_align4 ec_param_ec_codec {
+struct ec_param_ec_codec {
 	uint8_t cmd; /* enum ec_codec_subcmd */
 	uint8_t reserved[3];
 
@@ -5659,18 +5659,18 @@ struct __ec_align4 ec_param_ec_codec {
 		struct ec_param_ec_codec_get_shm_addr get_shm_addr_param;
 		struct ec_param_ec_codec_set_shm_addr set_shm_addr_param;
 	};
-};
+} __ec_align4;
 
-struct __ec_align4 ec_response_ec_codec_get_capabilities {
+struct ec_response_ec_codec_get_capabilities {
 	uint32_t capabilities;
-};
+} __ec_align4;
 
-struct __ec_align4 ec_response_ec_codec_get_shm_addr {
+struct ec_response_ec_codec_get_shm_addr {
 	uint64_t phys_addr;
 	uint32_t len;
 	uint8_t type;
 	uint8_t reserved[3];
-};
+} __ec_align4;
 
 /*****************************************************************************/
 
@@ -5696,18 +5696,18 @@ enum ec_codec_dmic_channel {
 	EC_CODEC_DMIC_CHANNEL_COUNT,
 };
 
-struct __ec_align1 ec_param_ec_codec_dmic_set_gain_idx {
+struct ec_param_ec_codec_dmic_set_gain_idx {
 	uint8_t channel; /* enum ec_codec_dmic_channel */
 	uint8_t gain;
 	uint8_t reserved[2];
-};
+} __ec_align1;
 
-struct __ec_align1 ec_param_ec_codec_dmic_get_gain_idx {
+struct ec_param_ec_codec_dmic_get_gain_idx {
 	uint8_t channel; /* enum ec_codec_dmic_channel */
 	uint8_t reserved[3];
-};
+} __ec_align1;
 
-struct __ec_align4 ec_param_ec_codec_dmic {
+struct ec_param_ec_codec_dmic {
 	uint8_t cmd; /* enum ec_codec_dmic_subcmd */
 	uint8_t reserved[3];
 
@@ -5715,15 +5715,15 @@ struct __ec_align4 ec_param_ec_codec_dmic {
 		struct ec_param_ec_codec_dmic_set_gain_idx set_gain_idx_param;
 		struct ec_param_ec_codec_dmic_get_gain_idx get_gain_idx_param;
 	};
-};
+} __ec_align4;
 
-struct __ec_align1 ec_response_ec_codec_dmic_get_max_gain {
+struct ec_response_ec_codec_dmic_get_max_gain {
 	uint8_t max_gain;
-};
+} __ec_align1;
 
-struct __ec_align1 ec_response_ec_codec_dmic_get_gain_idx {
+struct ec_response_ec_codec_dmic_get_gain_idx {
 	uint8_t gain;
-};
+} __ec_align1;
 
 /*****************************************************************************/
 
@@ -5754,27 +5754,27 @@ enum ec_codec_i2s_rx_daifmt {
 	EC_CODEC_I2S_RX_DAIFMT_COUNT,
 };
 
-struct __ec_align1 ec_param_ec_codec_i2s_rx_set_sample_depth {
+struct ec_param_ec_codec_i2s_rx_set_sample_depth {
 	uint8_t depth;
 	uint8_t reserved[3];
-};
+} __ec_align1;
 
-struct __ec_align1 ec_param_ec_codec_i2s_rx_set_gain {
+struct ec_param_ec_codec_i2s_rx_set_gain {
 	uint8_t left;
 	uint8_t right;
 	uint8_t reserved[2];
-};
+} __ec_align1;
 
-struct __ec_align1 ec_param_ec_codec_i2s_rx_set_daifmt {
+struct ec_param_ec_codec_i2s_rx_set_daifmt {
 	uint8_t daifmt;
 	uint8_t reserved[3];
-};
+} __ec_align1;
 
-struct __ec_align4 ec_param_ec_codec_i2s_rx_set_bclk {
+struct ec_param_ec_codec_i2s_rx_set_bclk {
 	uint32_t bclk;
-};
+} __ec_align4;
 
-struct __ec_align4 ec_param_ec_codec_i2s_rx {
+struct ec_param_ec_codec_i2s_rx {
 	uint8_t cmd; /* enum ec_codec_i2s_rx_subcmd */
 	uint8_t reserved[3];
 
@@ -5784,7 +5784,7 @@ struct __ec_align4 ec_param_ec_codec_i2s_rx {
 		struct ec_param_ec_codec_i2s_rx_set_daifmt set_daifmt_param;
 		struct ec_param_ec_codec_i2s_rx_set_bclk set_bclk_param;
 	};
-};
+} __ec_align4;
 
 /*****************************************************************************/
 /* Commands for WoV on audio codec. */
@@ -5809,20 +5809,20 @@ enum ec_codec_wov_subcmd {
  * @buf is the packet buffer.
  * @len denotes how many bytes in the buf.
  */
-struct __ec_align4 ec_param_ec_codec_wov_set_lang {
+struct ec_param_ec_codec_wov_set_lang {
 	uint8_t hash[32];
 	uint32_t total_len;
 	uint32_t offset;
 	uint8_t buf[128];
 	uint32_t len;
-};
+} __ec_align4;
 
-struct __ec_align4 ec_param_ec_codec_wov_set_lang_shm {
+struct ec_param_ec_codec_wov_set_lang_shm {
 	uint8_t hash[32];
 	uint32_t total_len;
-};
+} __ec_align4;
 
-struct __ec_align4 ec_param_ec_codec_wov {
+struct ec_param_ec_codec_wov {
 	uint8_t cmd; /* enum ec_codec_wov_subcmd */
 	uint8_t reserved[3];
 
@@ -5830,21 +5830,21 @@ struct __ec_align4 ec_param_ec_codec_wov {
 		struct ec_param_ec_codec_wov_set_lang set_lang_param;
 		struct ec_param_ec_codec_wov_set_lang_shm set_lang_shm_param;
 	};
-};
+} __ec_align4;
 
-struct __ec_align4 ec_response_ec_codec_wov_get_lang {
+struct ec_response_ec_codec_wov_get_lang {
 	uint8_t hash[32];
-};
+} __ec_align4;
 
-struct __ec_align4 ec_response_ec_codec_wov_read_audio {
+struct ec_response_ec_codec_wov_read_audio {
 	uint8_t buf[128];
 	uint32_t len;
-};
+} __ec_align4;
 
-struct __ec_align4 ec_response_ec_codec_wov_read_audio_shm {
+struct ec_response_ec_codec_wov_read_audio_shm {
 	uint32_t offset;
 	uint32_t len;
-};
+} __ec_align4;
 
 /*****************************************************************************/
 /* Commands for PoE PSE controller */
@@ -5858,10 +5858,10 @@ enum ec_pse_subcmd {
 	EC_PSE_SUBCMD_COUNT,
 };
 
-struct __ec_align1 ec_params_pse {
+struct ec_params_pse {
 	uint8_t cmd; /* enum ec_pse_subcmd */
 	uint8_t port; /* PSE port */
-};
+} __ec_align1;
 
 enum ec_pse_status {
 	EC_PSE_STATUS_DISABLED = 0x0,
@@ -5869,9 +5869,9 @@ enum ec_pse_status {
 	EC_PSE_STATUS_POWERED = 0x2,
 };
 
-struct __ec_align1 ec_response_pse_status {
+struct ec_response_pse_status {
 	uint8_t status; /* enum ec_pse_status */
-};
+} __ec_align1;
 
 /*****************************************************************************/
 /* System commands */
