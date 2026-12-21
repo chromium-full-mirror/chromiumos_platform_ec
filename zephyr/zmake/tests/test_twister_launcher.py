@@ -306,6 +306,7 @@ def test_given_modules_when_run_twister_then_exports_valid_extra_modules(
         str(twister_env.shadow_co / "src" / "third_party" / "pigweed"),
     ]
     assert f"-x=ZEPHYR_MODULES={';'.join(expected_cmake_modules)}" in command
+    assert "--board-root" not in command
     assert environment["EXTRA_ZEPHYR_MODULES"].split(";") == [
         str(cmsis_directory.resolve()),
         str(picolibc_directory.resolve()),

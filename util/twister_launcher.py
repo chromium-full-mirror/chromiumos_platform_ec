@@ -577,9 +577,6 @@ def _run_twister(intercepted_args, other_args) -> int:
 
     twister_cli.extend(["--outdir", intercepted_args.outdir])
 
-    # Look for board yaml files in the EC zephyr/boards directory
-    twister_cli.extend(["--board-root", str(ec_base / "zephyr" / "boards")])
-
     def is_coreboot_sdk():
         return in_cros_sdk() or intercepted_args.toolchain == "coreboot-sdk"
 
