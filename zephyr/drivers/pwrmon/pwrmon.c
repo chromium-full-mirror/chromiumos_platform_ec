@@ -181,7 +181,7 @@ static int pwrmon_monitors_start(void)
 	return 0;
 }
 
-static enum ec_status pwrmon_channels_enable(bool start)
+static enum ec_host_cmd_status pwrmon_channels_enable(bool start)
 {
 	const struct device *power_monitor;
 	const struct channel_config *channel;
@@ -211,13 +211,13 @@ static enum ec_status pwrmon_channels_enable(bool start)
 	}
 
 	if (enabled_channels != pwrmon_config.channels_count) {
-		return EC_RES_ERROR;
+		return EC_HOST_CMD_ERROR;
 	}
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
 
-static enum ec_status pwrmon_set_rate(uint16_t sample_rate)
+static enum ec_host_cmd_status pwrmon_set_rate(uint16_t sample_rate)
 {
 	struct sensor_value val = { .val1 = sample_rate };
 	int ret;
@@ -227,15 +227,15 @@ static enum ec_status pwrmon_set_rate(uint16_t sample_rate)
 				      SENSOR_CHAN_ALL,
 				      SENSOR_ATTR_SAMPLING_FREQUENCY, &val);
 		if (ret) {
-			return EC_RES_ERROR;
+			return EC_HOST_CMD_ERROR;
 		}
 	}
 
 	pwrmon_data.sample_rate = sample_rate;
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
 
-static enum ec_status pwrmon_latch(void)
+static enum ec_host_cmd_status pwrmon_latch(void)
 {
 	enum sensor_channel sample_count_channel;
 	enum sensor_attribute latch_attr;
@@ -252,7 +252,7 @@ static enum ec_status pwrmon_latch(void)
 			if (ret) {
 				LOG_WRN("Failed to latch power monitor %d err: %d",
 					i, ret);
-				return EC_RES_ERROR;
+				return EC_HOST_CMD_ERROR;
 			}
 
 			/* Give power monitor time to capture accumulators */
@@ -263,7 +263,7 @@ static enum ec_status pwrmon_latch(void)
 			if (ret) {
 				LOG_WRN("Failed to fetch sample count for power monitor %d err: %d",
 					i, ret);
-				return EC_RES_ERROR;
+				return EC_HOST_CMD_ERROR;
 			}
 		}
 	}
@@ -273,7 +273,7 @@ static enum ec_status pwrmon_latch(void)
 	 */
 	k_sem_give(&pwrmon_data.pwrmon_sem);
 
-	return EC_RES_SUCCESS;
+	return EC_HOST_CMD_SUCCESS;
 }
 
 static enum ec_status pwrmon_sample_get(uint8_t channel_id, uint32_t *samples,
