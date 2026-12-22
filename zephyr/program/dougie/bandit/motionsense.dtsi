@@ -1,0 +1,262 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <dt-bindings/motionsense/utils.h>
+
+/ {
+	aliases {
+		/*
+		 * Interrupt bindings for sensor devices. All three point to
+		 * base_accel (the primary slot in motion_sensors[]) so every
+		 * driver's *_INT_EVENT maps to SENSOR_ID(base_accel).
+		 */
+		da618-int = &base_accel;
+		bma4xx-int = &base_accel;
+		lis2dw12-int = &base_accel;
+	};
+
+	gpio-interrupts {
+		compatible = "cros-ec,gpio-interrupts";
+
+		int_imu: ec-imu {
+			irq-pin = <&gpio_imu_int_ec_l>;
+			flags = <GPIO_INT_EDGE_FALLING>;
+			handler = "motion_interrupt";
+		};
+	};
+
+	motionsense-mutex {
+		compatible = "cros-ec,motionsense-mutex";
+
+		base_mutex: base-mutex {
+		};
+
+		lid_mutex: lid-mutex {
+		};
+	};
+
+	/* Placeholder identity rotation matrices until orientation is tuned. */
+	motionsense-rotation-ref {
+		compatible = "cros-ec,motionsense-rotation-ref";
+
+		base_rot_ref: base-rotation-ref {
+			mat33 = <1 0 0
+				 0 1 0
+				 0 0 1>;
+		};
+
+		lid_rot_ref: lid-rotation-ref {
+			mat33 = <1 0 0
+				 0 1 0
+				 0 0 1>;
+		};
+	};
+
+	motionsense-sensor-data {
+		da618_base_data: da618-base-drv-data {
+			compatible = "cros-ec,drvdata-da618";
+			status = "okay";
+		};
+
+		da618_lid_data: da618-lid-drv-data {
+			compatible = "cros-ec,drvdata-da618";
+			status = "okay";
+		};
+
+		bma422_base_data: bma422-base-drv-data {
+			compatible = "cros-ec,drvdata-bma4xx";
+			status = "okay";
+		};
+
+		bma422_lid_data: bma422-lid-drv-data {
+			compatible = "cros-ec,drvdata-bma4xx";
+			status = "okay";
+		};
+
+		lis2dw12_base_data: lis2dw12-base-drv-data {
+			compatible = "cros-ec,drvdata-lis2dw12";
+			status = "okay";
+		};
+
+		lis2dw12_lid_data: lis2dw12-lid-drv-data {
+			compatible = "cros-ec,drvdata-lis2dw12";
+			status = "okay";
+		};
+	};
+
+	/*
+	 * Default sensor slots (DA618, UFSC value 1).
+	 * Base sensor (U7702, SDO pull-down) uses ADDR0 (0x26) and IRQ mode;
+	 * lid sensor (U7703, SDO pull-up) uses ADDR1 (0x27) and force mode.
+	 */
+	motionsense-sensor {
+		base_accel: base-accel {
+			compatible = "cros-ec,da618";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_BASE";
+			mutex = <&base_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&base_rot_ref>;
+			default-range = <4>;
+			drv-data = <&da618_base_data>;
+			i2c-spi-addr-flags = "DA618_ADDR0_FLAGS";
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+
+		lid_accel: lid-accel {
+			compatible = "cros-ec,da618";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_LID";
+			mutex = <&lid_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&lid_rot_ref>;
+			default-range = <4>;
+			drv-data = <&da618_lid_data>;
+			i2c-spi-addr-flags = "DA618_ADDR1_FLAGS";
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+	};
+
+	/*
+	 * Alternate motion sensors swapped in at boot via CBI UFSC
+	 * (UFSC_BASE_SENSOR / UFSC_LID_SENSOR):
+	 * - value 2: BMA422 (0x18 base, 0x19 lid)
+	 * - value 3: LIS2DW12 / LIS2DWL (0x18 base, 0x19 lid)
+	 */
+	motionsense-sensor-alt {
+		alt_base_accel_bma422: alt-base-accel-bma422 {
+			compatible = "cros-ec,bma4xx";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_BASE";
+			mutex = <&base_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&base_rot_ref>;
+			default-range = <4>;
+			drv-data = <&bma422_base_data>;
+			i2c-spi-addr-flags = "BMA4_I2C_ADDR_PRIMARY";
+			alternate-for = <&base_accel>;
+			alternate-ufsc-indicator = <&ufsc_base_sensor_bma422>;
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+
+		alt_lid_accel_bma422: alt-lid-accel-bma422 {
+			compatible = "cros-ec,bma4xx";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_LID";
+			mutex = <&lid_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&lid_rot_ref>;
+			default-range = <4>;
+			drv-data = <&bma422_lid_data>;
+			i2c-spi-addr-flags = "BMA4_I2C_ADDR_SECONDARY";
+			alternate-for = <&lid_accel>;
+			alternate-ufsc-indicator = <&ufsc_lid_sensor_bma422>;
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+
+		alt_base_accel_lis2dw12: alt-base-accel-lis2dw12 {
+			compatible = "cros-ec,lis2dw12";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_BASE";
+			mutex = <&base_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&base_rot_ref>;
+			default-range = <4>;
+			drv-data = <&lis2dw12_base_data>;
+			i2c-spi-addr-flags = "LIS2DWL_ADDR0_FLAGS";
+			alternate-for = <&base_accel>;
+			alternate-ufsc-indicator = <&ufsc_base_sensor_lis2dw12>;
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+
+		alt_lid_accel_lis2dw12: alt-lid-accel-lis2dw12 {
+			compatible = "cros-ec,lis2dw12";
+			status = "okay";
+
+			active-mask = "SENSOR_ACTIVE_S0_S3";
+			location = "MOTIONSENSE_LOC_LID";
+			mutex = <&lid_mutex>;
+			port = <&i2c_ec_i2c_sensor_1v8>;
+			rot-standard-ref = <&lid_rot_ref>;
+			default-range = <4>;
+			drv-data = <&lis2dw12_lid_data>;
+			i2c-spi-addr-flags = "LIS2DWL_ADDR1_FLAGS";
+			alternate-for = <&lid_accel>;
+			alternate-ufsc-indicator = <&ufsc_lid_sensor_lis2dw12>;
+			configs {
+				compatible =
+					"cros-ec,motionsense-sensor-config";
+				ec-s0 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+				ec-s3 {
+					odr = <(10000 | ROUND_UP_FLAG)>;
+				};
+			};
+		};
+	};
+
+	motionsense-sensor-info {
+		compatible = "cros-ec,motionsense-sensor-info";
+
+		sensor-irqs = <&int_imu>;
+		accel-force-mode-sensors = <&lid_accel>;
+	};
+};

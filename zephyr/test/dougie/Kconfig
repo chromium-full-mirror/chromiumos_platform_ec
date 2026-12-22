@@ -1,0 +1,16 @@
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+config TEST_PROJECT_BANDIT
+	bool "Enable Bandit project tests"
+	help
+	  Enable tests for the Bandit project under Dougie.
+
+config TEST_PROJECT_BANDIT_SENSOR
+	bool "Enable Bandit motion sensor tests"
+	depends on TEST_PROJECT_BANDIT
+	help
+	  Enable unit tests for dougie/bandit/src/sensor.c.
+
+source "Kconfig.zephyr"

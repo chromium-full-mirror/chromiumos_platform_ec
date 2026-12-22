@@ -43,3 +43,14 @@
 &i2c_ec_smb_batt_scl_3v3 {
 	enum-names = "I2C_PORT_BATTERY";
 };
+
+/ {
+	named-i2c-ports {
+		compatible = "named-i2c-ports";
+
+		i2c_ec_i2c_sensor_1v8: ec_i2c_sensor_1v8 {
+			i2c-port = <&i2c5>;
+			enum-names = "I2C_PORT_SENSOR";
+		};
+	};
+};

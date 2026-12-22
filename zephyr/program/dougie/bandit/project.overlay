@@ -21,6 +21,8 @@
 #include "../led_policy.dtsi"
 
 /* Bandit project DTS includes*/
+#include "bandit_ec_ufsc.dtsi"
+#include "motionsense.dtsi"
 
 /* Bandit overrides follow... */
 

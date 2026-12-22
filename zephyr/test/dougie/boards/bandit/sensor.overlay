@@ -1,0 +1,28 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <board-overlays/native_sim.dts>
+#include <dt-bindings/gpio_defines.h>
+#include "../program/dougie/bandit/bandit_ec_ufsc.dtsi"
+#include "../program/dougie/bandit/motionsense.dtsi"
+
+/ {
+	named-gpios {
+		compatible = "named-gpios";
+
+		gpio_imu_int_ec_l: imu_int_ec_l {
+			gpios = <&gpio0 1 (GPIO_INPUT | GPIO_VOLTAGE_1P8)>;
+		};
+	};
+
+	named-i2c-ports {
+		compatible = "named-i2c-ports";
+
+		i2c_ec_i2c_sensor_1v8: ec_i2c_sensor_1v8 {
+			i2c-port = <&i2c0>;
+			enum-names = "I2C_PORT_SENSOR";
+		};
+	};
+};

@@ -1,0 +1,48 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+#include <cros/cbi_ufsc_std_schema.dtsi>
+
+/*
+ * Value 0 is left unassigned (unknown) and falls back to the primary DT sensor
+ * (DA618), matching missing/unprovisioned CBI via the default property below.
+ */
+&ufsc_base_sensor {
+	ufsc_base_sensor_da618: base-sensor-da618 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <1>;
+		default;
+	};
+	ufsc_base_sensor_bma422: base-sensor-bma422 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <2>;
+	};
+	ufsc_base_sensor_lis2dw12: base-sensor-lis2dw12 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <3>;
+	};
+};
+
+&ufsc_lid_sensor {
+	ufsc_lid_sensor_da618: lid-sensor-da618 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <1>;
+		default;
+	};
+	ufsc_lid_sensor_bma422: lid-sensor-bma422 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <2>;
+	};
+	ufsc_lid_sensor_lis2dw12: lid-sensor-lis2dw12 {
+		compatible = "cros-ec,cbi-ufsc-value";
+		status = "okay";
+		value = <3>;
+	};
+};
