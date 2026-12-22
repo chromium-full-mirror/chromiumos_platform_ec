@@ -911,6 +911,41 @@ static int test_sink(void)
 	return EC_SUCCESS;
 }
 
+static int test_src_startup_disconnect_without_cc_event(void)
+{
+	uint8_t port = PORT1;
+	int i;
+
+	plug_in_sink(port, 1);
+	task_wake(PD_PORT_TO_TASK_ID(port));
+
+	/* Wait until SRC_DISCONNECTED_DEBOUNCE transitions into SRC_STARTUP. */
+	for (i = 0; i < 250 && !pd_is_connected(port); ++i)
+		crec_usleep(1 * MSEC);
+	TEST_ASSERT(pd_is_connected(port));
+
+	/*
+	 * Let PD_STATE_SRC_STARTUP execute once and schedule its
+	 * PD_POWER_SUPPLY_TURN_ON_DELAY (20 ms) timeout.
+	 */
+	crec_usleep(8 * MSEC);
+	TEST_EQ(pd_get_task_state(port), PD_STATE_SRC_STARTUP, "%d");
+
+	/*
+	 * Simulate partner disconnect (e.g. Try.SRC switching Rd -> Rp)
+	 * without sending PD_EVENT_CC, matching on-chip TCPCs that rely on
+	 * tcpc_run() polling.
+	 */
+	pd_port[port].partner_role = -1;
+	crec_usleep(10 * MSEC);
+
+	/* Disconnect must be detected before PD_POWER_SUPPLY_TURN_ON_DELAY. */
+	i = pd_is_connected(port);
+	unplug(port);
+	TEST_ASSERT(!i);
+	return EC_SUCCESS;
+}
+
 void run_test(int argc, const char **argv)
 {
 	test_reset();
@@ -920,6 +955,7 @@ void run_test(int argc, const char **argv)
 
 	RUN_TEST(test_request);
 	RUN_TEST(test_sink);
+	RUN_TEST(test_src_startup_disconnect_without_cc_event);
 	RUN_TEST(test_request_with_wait);
 	RUN_TEST(test_request_with_wait_no_src_cap);
 	RUN_TEST(test_request_with_wait_and_contract);

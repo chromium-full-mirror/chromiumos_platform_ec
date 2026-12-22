@@ -3420,6 +3420,14 @@ void pd_task(void *u)
 #endif
 					PD_STATE_SRC_DISCOVERY);
 			}
+			/*
+			 * On-chip TCPCs only refresh CC state in tcpc_run();
+			 * poll within tSRCDisconnect (20 ms) so disconnect and
+			 * VBUS shutoff are not delayed by
+			 * PD_POWER_SUPPLY_TURN_ON_DELAY.
+			 */
+			if (IS_ENABLED(CONFIG_USB_PD_TCPC))
+				timeout = 5 * MSEC;
 			break;
 		case PD_STATE_SRC_DISCOVERY:
 			now = get_time();
@@ -3464,6 +3472,9 @@ void pd_task(void *u)
 			} else if (caps_count < PD_CAPS_COUNT) {
 				timeout = next_src_cap - now.val;
 			}
+			if (IS_ENABLED(CONFIG_USB_PD_TCPC) &&
+			    timeout > 5 * MSEC)
+				timeout = 5 * MSEC;
 			break;
 		case PD_STATE_SRC_NEGOCIATE:
 			/* wait for a "Request" message */
@@ -3492,6 +3503,8 @@ void pd_task(void *u)
 						PD_POWER_SUPPLY_TURN_ON_DELAY,
 					PD_STATE_SRC_TRANSITION);
 			}
+			if (IS_ENABLED(CONFIG_USB_PD_TCPC))
+				timeout = 5 * MSEC;
 			break;
 		case PD_STATE_SRC_TRANSITION:
 			/* the voltage output is good, notify the source */
