@@ -12,4 +12,12 @@ endif()
 
 set(TOOLCHAIN_HAS_LIBCXX ON CACHE BOOL "True if toolchain supports libc++")
 
+if(NOT ("${BOARD_DIR}" MATCHES "boards/native")
+   AND NOT ("${BOARD}" STREQUAL "unit_testing")
+   AND (EXISTS "/usr/armv7m-cros-eabi/picolibc.cfg"
+        OR EXISTS "/usr/riscv32-cros-elf/picolibc.cfg"
+        OR EXISTS "/usr/i686-cros-elf/picolibc.cfg"))
+  set(TOOLCHAIN_HAS_PICOLIBC ON CACHE BOOL "True if toolchain supports picolibc")
+endif()
+
 set(TOOLCHAIN_VARIANT_COMPILER llvm CACHE STRING "Variant compiler being used")

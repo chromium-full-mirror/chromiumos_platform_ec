@@ -9,7 +9,7 @@ include("${ZEPHYR_BASE}/cmake/compiler/clang/target.cmake")
 
 # TODO(b/407786163): Fix the path reported by "--print-libgcc-file-name" so that
 # this is not necessary.
-if("${ARCH}" STREQUAL "riscv")
+if("${ARCH}" STREQUAL "riscv" AND NOT EXISTS "/usr/${CROSS_COMPILE_TARGET}/multilib.yaml")
   # Provide a custom "compiler_set_linker_properties" that overrides the
   # default in upstream Zephyr (cmake/compiler/target_template.cmake).
   function(compiler_set_linker_properties)

@@ -36,7 +36,8 @@ if("${ARCH}" STREQUAL "arm")
     # board project, because hardware floating point operations are not use.
     # Using multilib is the only reasonable solution, but it is not supported
     # for now.
-    if(NOT DEFINED CONFIG_FPU AND NOT DEFINED CONFIG_BOARD_EM32F967)
+    if(NOT EXISTS "/usr/armv7m-cros-eabi/multilib.yaml"
+       AND NOT DEFINED CONFIG_FPU AND NOT DEFINED CONFIG_BOARD_EM32F967)
       message(FATAL_ERROR "The armv7m-cros-eabi toolchain requires enabled FPU")
     endif()
     set(CROSS_COMPILE_TARGET armv7m-cros-eabi)
@@ -49,6 +50,9 @@ if("${ARCH}" STREQUAL "arm")
 elseif("${ARCH}" STREQUAL "riscv")
   set(CROSS_COMPILE_TARGET riscv32-cros-elf)
   set(toolchain_uses_newlib TRUE)
+elseif("${ARCH}" STREQUAL "x86" AND NOT DEFINED CONFIG_64BIT
+       AND EXISTS "/usr/i686-cros-elf/multilib.yaml")
+  set(CROSS_COMPILE_TARGET i686-cros-elf)
 endif()
 
 if(toolchain_uses_newlib)
@@ -58,11 +62,16 @@ if(toolchain_uses_newlib)
   set(TOOLCHAIN_HAS_NEWLIB ON CACHE BOOL "True if toolchain supports newlib")
 endif()
 
-# LLVM_TOOLCHAIN_PATH is used as a base path to look for 'newlib.cfg' or
-# 'picolibc.cfg' provided by toolchain. Our compiler doesn't provide these files
-# but without this variable, CMake looks for these files starting from '/' which
-# takes long time and can lead to errors if somebody creates the file somewhere.
+# LLVM_TOOLCHAIN_PATH is used by Zephyr as the base path to look for
+# 'newlib.cfg' or 'picolibc.cfg'. Multilib baremetal toolchains install
+# 'picolibc.cfg' here; keeping the search scoped to the target sysroot also
+# prevents CMake from scanning from '/' when no config file exists.
 set(LLVM_TOOLCHAIN_PATH "/usr/${CROSS_COMPILE_TARGET}")
+
+if(CONFIG_PICOLIBC_USE_TOOLCHAIN
+   AND NOT EXISTS "${LLVM_TOOLCHAIN_PATH}/picolibc.cfg")
+  message(FATAL_ERROR "${CROSS_COMPILE_TARGET} toolchain does not provide picolibc.cfg")
+endif()
 
 # CMAKE_{C, ASM, CXX}_COMPILER_TARGET is used by CMake to provide correct
 # "--target" option to Clang and by Zephyr to determine which runtime library

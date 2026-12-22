@@ -4,7 +4,8 @@
 
 include("${ZEPHYR_BASE}/cmake/bintools/llvm/target.cmake")
 
-if ("${ARCH}" STREQUAL "arm" OR "${ARCH}" STREQUAL "riscv")
+if("${ARCH}" STREQUAL "arm" OR "${ARCH}" STREQUAL "riscv"
+   OR ("${ARCH}" STREQUAL "x86" AND NOT DEFINED CONFIG_64BIT))
   # CMake is looking for bintools by adding a suffix to compiler binary
   # e.g for AR it would be armv7m-cros-eabi-clang-ar, which doesn't exist.
   # Set bintools locations manually
