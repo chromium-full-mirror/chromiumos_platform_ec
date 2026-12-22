@@ -643,6 +643,41 @@ class RunDeviceTestsTest(unittest.TestCase):
                         renode.skip_test(test, board_config, zephyr=True)
                     )
 
+    def test_renode_skip_test_dartmonkey_benchmark(self) -> None:
+        renode = run_device_tests.Renode()
+        hardware = run_device_tests.Hardware()
+        benchmark_test = run_device_tests.TestConfig(test_name="benchmark")
+        other_test = run_device_tests.TestConfig(test_name="aes")
+
+        self.assertTrue(
+            renode.skip_test(
+                benchmark_test,
+                run_device_tests.DARTMONKEY_CONFIG,
+                zephyr=True,
+            )
+        )
+        self.assertFalse(
+            renode.skip_test(
+                benchmark_test,
+                run_device_tests.DARTMONKEY_CONFIG,
+                zephyr=False,
+            )
+        )
+        self.assertFalse(
+            renode.skip_test(
+                other_test,
+                run_device_tests.DARTMONKEY_CONFIG,
+                zephyr=True,
+            )
+        )
+        self.assertFalse(
+            hardware.skip_test(
+                benchmark_test,
+                run_device_tests.DARTMONKEY_CONFIG,
+                zephyr=True,
+            )
+        )
+
     def test_run_test_preserves_subsecond_remaining_timeout(self) -> None:
         self.clock.now = 100.0
         self._feed_boot()
