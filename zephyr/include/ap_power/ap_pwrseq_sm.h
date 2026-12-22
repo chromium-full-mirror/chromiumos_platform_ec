@@ -115,17 +115,6 @@
  * `entry` or `exit` action handler.
  */
 
-/*
- * This is required to ensure macro AP_POWER_SM_DEF_STATE_HANDLER handles
- * passing `NULL` properly.
- */
-#ifdef NULL
-#undef NULL
-#define NULL 0
-#else
-#define NULL 0
-#endif
-
 /* User define action handler, each action handler must follow this type. */
 typedef int (*ap_pwr_state_action_handler)(void *data);
 
@@ -151,10 +140,10 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  * @retval Defines static wrapper function of handler to be called by AP power
  * sequence state machine.
  **/
-#define AP_POWER_SM_DEF_STATE_METHOD_HANDLER(name, level, action, handler)     \
-	static void ap_pwr_##name##_##level##_##action##_##handler(void *data) \
-	{                                                                      \
-		ap_pwrseq_sm_exec_##action##_handler(data, handler);           \
+#define AP_POWER_SM_DEF_STATE_METHOD_HANDLER(name, level, action, handler) \
+	static void ap_pwr_##name##_##level##_##action(void *data)         \
+	{                                                                  \
+		ap_pwrseq_sm_exec_##action##_handler(data, handler);       \
 	}
 
 /**
@@ -172,12 +161,11 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  * @retval Defines static wrapper function of handler to be called by AP power
  * sequence state machine.
  **/
-#define AP_POWER_SM_DEF_STATE_EXECUTE_HANDLER(name, level, handler)           \
-	static enum smf_state_result ap_pwr_##name##_##level##_run_##handler( \
-		void *data)                                                   \
-	{                                                                     \
-		ap_pwrseq_sm_exec_run_handler(data, handler);                 \
-		return SMF_EVENT_PROPAGATE;                                   \
+#define AP_POWER_SM_DEF_STATE_EXECUTE_HANDLER(name, level, handler)            \
+	static enum smf_state_result ap_pwr_##name##_##level##_run(void *data) \
+	{                                                                      \
+		ap_pwrseq_sm_exec_run_handler(data, handler);                  \
+		return SMF_EVENT_PROPAGATE;                                    \
 	}
 
 /**
@@ -212,13 +200,11 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  *
  * @param action One of the three SMF action handlers: entry, run or exit.
  *
- * @param handler Action handler function of type `ap_pwr_state_action_handler`.
- *
  * @retval Constructs static name of handler wrapper function to be called by
  * AP power sequence state machine.
  **/
-#define AP_POWER_SM_ACTION(name, level, action, handler) \
-	ap_pwr_##name##_##level##_##action##_##handler
+#define AP_POWER_SM_ACTION(name, level, action) \
+	ap_pwr_##name##_##level##_##action
 
 /**
  * @brief Macro to create SMF state following AP power sequence.
@@ -227,20 +213,15 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  *
  * @param level One of the three AP power sequence levels: arch, chipset or app.
  *
- * @param _entry Function to be called when entrying state.
- *
- * @param _run Function to be called when executing `run` operation.
- *
- * @param _exit Function to be called when exiting state.
+ * @param parent Pointer to parent SMF state, or NULL for top-level states.
  *
  * @retval Defines global structure with action handlers to be used by AP
  * power sequence state machine.
  **/
-#define AP_POWER_SM_CREATE_STATE(name, level, _entry, _run, _exit, parent)     \
-	SMF_CREATE_STATE(AP_POWER_SM_ACTION(name, level, entry, _entry),       \
-			 AP_POWER_SM_ACTION(name, level, run, _run),           \
-			 AP_POWER_SM_ACTION(name, level, exit, _exit), parent, \
-			 NULL)
+#define AP_POWER_SM_CREATE_STATE(name, level, parent)            \
+	SMF_CREATE_STATE(AP_POWER_SM_ACTION(name, level, entry), \
+			 AP_POWER_SM_ACTION(name, level, run),   \
+			 AP_POWER_SM_ACTION(name, level, exit), parent, NULL)
 
 /**
  * @brief Define architecture level state action handlers.
@@ -259,7 +240,7 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
 #define AP_POWER_ARCH_STATE_DEFINE(name, entry, run, exit)           \
 	AP_POWER_SM_DEF_STATE_HANDLERS(name, arch, entry, run, exit) \
 	const struct smf_state arch_##name##_actions =               \
-		AP_POWER_SM_CREATE_STATE(name, arch, entry, run, exit, NULL)
+		AP_POWER_SM_CREATE_STATE(name, arch, NULL)
 
 /**
  * @brief Define chipset level state action handlers.
@@ -275,10 +256,10 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  * @retval Defines global structure with action handlers to be used by AP
  * power sequence state machine.
  **/
-#define AP_POWER_CHIPSET_STATE_DEFINE(name, entry, run, exit)             \
-	AP_POWER_SM_DEF_STATE_HANDLERS(name, chipset, entry, run, exit)   \
-	const struct smf_state chipset_##name##_actions =                 \
-		AP_POWER_SM_CREATE_STATE(name, chipset, entry, run, exit, \
+#define AP_POWER_CHIPSET_STATE_DEFINE(name, entry, run, exit)           \
+	AP_POWER_SM_DEF_STATE_HANDLERS(name, chipset, entry, run, exit) \
+	const struct smf_state chipset_##name##_actions =               \
+		AP_POWER_SM_CREATE_STATE(name, chipset,                 \
 					 &arch_##name##_actions)
 
 /**
@@ -295,13 +276,12 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  * @retval Defines global structure with action handlers to be used by AP
  * power sequence state machine.
  **/
-#define AP_POWER_APP_STATE_DEFINE(name, entry, run, exit)                     \
-	AP_POWER_SM_DEF_STATE_HANDLERS(name, app, entry, run, exit)           \
-	const struct ap_pwrseq_smf app_state_##name = {                       \
-		.actions =                                                    \
-			AP_POWER_SM_CREATE_STATE(name, app, entry, run, exit, \
-						 &chipset_##name##_actions),  \
-		.state = AP_POWER_STATE_##name                                \
+#define AP_POWER_APP_STATE_DEFINE(name, entry, run, exit)           \
+	AP_POWER_SM_DEF_STATE_HANDLERS(name, app, entry, run, exit) \
+	const struct ap_pwrseq_smf app_state_##name = {             \
+		.actions = AP_POWER_SM_CREATE_STATE(                \
+			name, app, &chipset_##name##_actions),      \
+		.state = AP_POWER_STATE_##name                      \
 	}
 
 /**
@@ -324,8 +304,7 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
 #define AP_POWER_CHIPSET_SUB_STATE_DEFINE(name, entry, run, exit, parent)      \
 	AP_POWER_SM_DEF_STATE_HANDLERS(name, chipset, entry, run, exit)        \
 	const struct ap_pwrseq_smf chipset_##name##_actions = {                \
-		.actions = AP_POWER_SM_CREATE_STATE(name, chipset, entry, run, \
-						    exit,                      \
+		.actions = AP_POWER_SM_CREATE_STATE(name, chipset,             \
 						    &arch_##parent##_actions), \
 		.state = AP_POWER_STATE_##name                                 \
 	}
@@ -347,13 +326,12 @@ void ap_pwrseq_sm_exec_exit_handler(void *const data,
  * @retval Defines global structure with action handlers to be used by AP
  * power sequence state machine.
  **/
-#define AP_POWER_APP_SUB_STATE_DEFINE(name, entry, run, exit, parent)          \
-	AP_POWER_SM_DEF_STATE_HANDLERS(name, app, entry, run, exit)            \
-	const struct ap_pwrseq_smf app_state_##name = {                        \
-		.actions =                                                     \
-			AP_POWER_SM_CREATE_STATE(name, app, entry, run, exit,  \
-						 &chipset_##parent##_actions), \
-		.state = AP_POWER_STATE_##name                                 \
+#define AP_POWER_APP_SUB_STATE_DEFINE(name, entry, run, exit, parent) \
+	AP_POWER_SM_DEF_STATE_HANDLERS(name, app, entry, run, exit)   \
+	const struct ap_pwrseq_smf app_state_##name = {               \
+		.actions = AP_POWER_SM_CREATE_STATE(                  \
+			name, app, &chipset_##parent##_actions),      \
+		.state = AP_POWER_STATE_##name                        \
 	}
 
 /**

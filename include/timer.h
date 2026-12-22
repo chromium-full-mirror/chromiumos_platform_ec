@@ -14,7 +14,11 @@
 #include <sys/types.h>
 #else
 #include <zephyr/kernel.h>
-#ifndef __clock_t_defined
+#if defined(CONFIG_PICOLIBC) || defined(CONFIG_NEWLIB_LIBC)
+#include <time.h>
+
+#include <sys/types.h>
+#elif !defined(__clock_t_defined)
 #define __clock_t_defined 1
 /* Data type for POSIX style clock() implementation */
 typedef long unsigned int clock_t;
@@ -92,11 +96,14 @@ timestamp_t get_time(void);
  */
 void timer_print_info(void);
 
+#if !defined(HOST_TOOLS_BUILD) && !defined(CONFIG_PICOLIBC) && \
+	!defined(CONFIG_NEWLIB_LIBC)
 /**
  * Returns a free running millisecond clock counter, which matches tpm2
  * library expectations.
  */
 clock_t clock(void) __THROW;
+#endif
 
 /**
  * Compute how far to_time is from from_time with rollover taken into account
