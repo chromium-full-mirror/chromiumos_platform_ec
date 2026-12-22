@@ -1,0 +1,44 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/*
+ * Devicetree for the ocelot/libra board_power.c tests.
+ *
+ * libra uses the same power sequencing signals and emulation as the Ocelot
+ * RVP, with three differences that board_power.c depends on:
+ *   - the primary rail enable signal is PWR_EN_PP5000_A, not PWR_EN_PP3300_A
+ *   - PWR_EC_PCH_SYS_PWROK is a GPIO output, not an external signal
+ *   - board_power.c controls gpio_ec_en_edp_bl, gpio_ec_codec_mute_odl,
+ *     and gpio_ec_tpad_en
+ *
+ * Reuse the Ocelot RVP overlay and apply those differences.
+ */
+
+#include "ocelotrvp_native_sim.overlay"
+
+/* The emulators reference this node by label, only the enum name changes. */
+&pwr_en_pp3300_a {
+	enum-name = "PWR_EN_PP5000_A";
+};
+
+&{/pwr-ec-pch-sys-pwrok} {
+	compatible = "intel,ap-pwrseq-gpio";
+	gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+	output;
+};
+
+/ {
+	named-gpios {
+		gpio_ec_en_edp_bl: ec_en_edp_bl {
+			gpios = <&gpio0 8 GPIO_OUTPUT_LOW>;
+		};
+		gpio_ec_codec_mute_odl: ec_codec_mute_odl {
+			gpios = <&gpio0 9 GPIO_OUTPUT_LOW>;
+		};
+		gpio_ec_tpad_en: ec_tpad_en {
+			gpios = <&gpio0 10 GPIO_OUTPUT_LOW>;
+		};
+	};
+};

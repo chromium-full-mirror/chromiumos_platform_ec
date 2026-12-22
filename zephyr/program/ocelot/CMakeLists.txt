@@ -58,6 +58,10 @@ if(DEFINED CONFIG_BOARD_HEKLA)
 	zephyr_library_sources("hekla/src/prochot.c")
 endif()
 
+if(DEFINED CONFIG_BOARD_LIBRA)
+	project(libra)
+endif()
+
 if(DEFINED CONFIG_BOARD_MATSU)
 	project(matsu)
 	zephyr_library_sources("matsu/src/board_power.c")

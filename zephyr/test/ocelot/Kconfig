@@ -37,6 +37,12 @@ config TEST_OCELOT_BIANCO_SUSPEND_RESUME
 	  Enable tests for the AMP_MUTE_ODL handling in
 	  program/ocelot/bianco/src/suspend_resume.c.
 
+config TEST_OCELOT_LIBRA_KEYBOARD
+	bool "Ocelot libra keyboard customization tests"
+	help
+	  Enable tests for the keycap label table in
+	  program/ocelot/libra/src/keyboard_customization.c.
+
 config PLATFORM_EC_KEYBOARD_CUSTOMIZATION
 	bool "Support keyboard customization"
 

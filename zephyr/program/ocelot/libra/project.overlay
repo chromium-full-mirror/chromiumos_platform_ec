@@ -1,0 +1,72 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/* libra board-specific DTS includes */
+
+#include <cros/integrated_fwid.dtsi>
+
+#include "binman.dtsi"
+#include "gpios.dtsi"
+#include "power_signals.dtsi"
+
+/*
+ * Map I2C buses to common names
+ */
+
+i2c_port_pd1: &i2c1 {};
+i2c_port_charger: &i2c4 {};
+i2c_port_ish: &i2c5 {};
+
+/*
+ * Map GPIOs used for interrupts to common names
+ */
+
+gpio_acok: &gpio_acok_od {};
+gpio_lid: &gpio_lid_open {};
+gpio_pwrbtn: &gpio_gsc_ec_pwr_btn_odl {};
+gpio_temp_sensor_power_good: &gpio_en_s5_rails {};
+
+/* Power sequencing */
+gpio_ec_pch_wake_odl: &gpio_ec_soc_wake_odl {};
+
+/* Map tachometers to common names */
+tach_fan0: &tach0 {};
+
+/* libra project DTS includes */
+#include "adc.dtsi"
+#include "battery.dtsi"
+#include "console.dtsi"
+#include "fan.dtsi"
+#include "i2c.dtsi"
+#include "interrupts.dtsi"
+#include "keyboard.dtsi"
+#include "pwm.dtsi"
+#include "thermistor.dtsi"
+#include "temp_sensors.dtsi"
+#include "usb_typec.dtsi"
+#include "lightbar.dtsi"
+
+#include "../ite_hibernate.dtsi"
+
+/ {
+	cse_early_recovery: cse-early-recovery {
+		compatible = "cros-ec,cse-early-rec";
+		cse-early-rec-gpios = <&gpioj 3 (GPIO_OPEN_DRAIN | GPIO_ACTIVE_HIGH)>;
+	};
+};
+
+&espi0 {
+	status = "okay";
+};
+
+&sha0 {
+	status = "okay";
+};
+
+&dsp_service {
+	int-gpios = <&gpioh 6 (GPIO_ACTIVE_LOW |
+				GPIO_VOLTAGE_1P8 |
+				GPIO_OPEN_DRAIN)>;
+};

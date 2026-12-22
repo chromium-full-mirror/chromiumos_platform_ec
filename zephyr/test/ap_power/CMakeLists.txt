@@ -47,3 +47,7 @@ target_sources_ifdef(CONFIG_TEST_AP_POWER_OCELOTRVP app PRIVATE
 target_sources_ifdef(CONFIG_TEST_AP_POWER_BIANCO app PRIVATE
   ${PLATFORM_EC_PROGRAM_DIR}/ocelot/bianco/src/board_power.c
   src/boards/bianco.c)
+
+target_sources_ifdef(CONFIG_TEST_AP_POWER_LIBRA app PRIVATE
+  ${PLATFORM_EC_PROGRAM_DIR}/ocelot/libra/src/board_power.c
+  src/boards/libra.c)

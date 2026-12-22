@@ -255,6 +255,14 @@ register_it8xxx2_project(
     ],
 )
 
+register_it8xxx2_project(
+    project_name="libra",
+    chip="it8xxx2/it82002bw",
+    extra_kconfig_base_files=[
+        here / "dsp_comms.conf",
+    ],
+)
+
 matsu = register_it8xxx2_project(
     project_name="matsu",
 )
@@ -413,6 +421,7 @@ assert_rw_fwid_DO_NOT_EDIT(project_name="blanc", addr=0x80144)
 assert_rw_fwid_DO_NOT_EDIT(project_name="hekla", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="heklas", addr=0x80404)
 assert_rw_fwid_DO_NOT_EDIT(project_name="kodkod", addr=0x80404)
+assert_rw_fwid_DO_NOT_EDIT(project_name="libra", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="matsu_it82000", addr=0x60098)
 assert_rw_fwid_DO_NOT_EDIT(project_name="ocelotrvp-npcx", addr=0x80144)

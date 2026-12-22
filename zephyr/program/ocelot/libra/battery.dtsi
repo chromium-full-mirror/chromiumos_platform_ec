@@ -1,0 +1,15 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	batteries {
+		default_battery: smp_hpt_5_451 {
+			compatible = "smp,smp-hpt-5-451", "battery-smart";
+		};
+		byd_wp6gm {
+			compatible = "byd,wp6gm", "battery-smart";
+		};
+	};
+};

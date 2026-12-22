@@ -49,4 +49,9 @@ target_sources_ifdef(CONFIG_TEST_OCELOT_BIANCO_SUSPEND_RESUME app PRIVATE
 	src/bianco_suspend_resume_test.c
 )
 
+target_sources_ifdef(CONFIG_TEST_OCELOT_LIBRA_KEYBOARD app PRIVATE
+	${PLATFORM_EC_PROGRAM_DIR}/ocelot/libra/src/keyboard_customization.c
+	src/libra_keyboard_test.c
+)
+
 set_compiler_property(APPEND PROPERTY coverage -O0)
