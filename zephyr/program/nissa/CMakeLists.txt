@@ -402,7 +402,7 @@ if(DEFINED CONFIG_BOARD_EPIC)
 			"src/hdmi.c"
 			"src/gothrax_usb_mux_config.c"
 			"src/form_factor.c"
-			"src/gothrax_sub_board.c"
+			"src/epic_sub_board.c"
 			"src/gothrax_thermal.c"
 	)
 	zephyr_library_sources_ifdef(CONFIG_PLATFORM_EC_USBC "src/usbc_raa489000.c")
