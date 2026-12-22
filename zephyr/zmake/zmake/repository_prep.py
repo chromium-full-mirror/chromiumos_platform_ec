@@ -44,8 +44,10 @@ _CONFIG = {"checkout_path": None}
 _SHADOW_GIT_ENV = {
     "GIT_AUTHOR_NAME": "Shadow Builder",
     "GIT_AUTHOR_EMAIL": "shadow@builder.org",
+    "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
     "GIT_COMMITTER_NAME": "Shadow Builder",
     "GIT_COMMITTER_EMAIL": "shadow@builder.org",
+    "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
 }
 _NO_AUTO_GC = (
     "-c",

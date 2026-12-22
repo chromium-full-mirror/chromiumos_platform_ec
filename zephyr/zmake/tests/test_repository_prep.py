@@ -291,13 +291,42 @@ def test_codebase_preparer_commit(cros_checkout, tmp_path):
     )
     assert status.stdout.strip() == ""
     log = subprocess.run(
-        ["git", "log", "-n", "1", "--format=%s"],
+        ["git", "log", "-n", "1", "--format=%s%n%at%n%ct"],
         cwd=ec_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert log.stdout.strip() == "applied patches and overrides"
+    assert log.stdout.splitlines() == [
+        "applied patches and overrides",
+        "946684800",
+        "946684800",
+    ]
+
+    first_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ec_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(
+        ["git", "reset", "--hard", "HEAD~1"], cwd=ec_path, check=True
+    )
+    CodebasePreparer(
+        real_co,
+        patches_dirs=[],
+        src_override_dirs=[override_root],
+        commit=True,
+    ).prepare()
+    second_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ec_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert second_sha == first_sha
 
     preparer.restore()
     assert (ec_path / "file_to_override.c").read_text(
@@ -681,6 +710,14 @@ def test_create_shadow_checkout_and_fix_symlinks(cros_checkout, tmp_path):
         text=True,
     ).stdout.strip()
     assert len(short_hash) >= 8
+    commit_dates = subprocess.run(
+        ["git", "log", "-n", "1", "--format=%at%n%ct"],
+        cwd=shadow_ec,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.splitlines()
+    assert commit_dates == ["946684800", "946684800"]
     for cfg_key, expected in (
         ("gc.auto", "0"),
         ("maintenance.auto", "false"),
