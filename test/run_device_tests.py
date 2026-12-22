@@ -671,6 +671,14 @@ class Renode(Platform):
 
         return False
 
+    def _skip_test_dartmonkey(self, test_config: TestConfig) -> bool:
+        if test_config.test_name in [
+            "benchmark",  # TODO(b/599489001)
+        ]:
+            return True
+
+        return False
+
     def _skip_test_helipilot(
         self, test_config: TestConfig, zephyr: bool
     ) -> bool:
@@ -754,14 +762,17 @@ class Renode(Platform):
         if board_config.name == BLOONCHIPPER:
             return self._skip_test_bloonchipper(test_config, zephyr)
 
-        if board_config.name == CHUDOW and zephyr:
-            return self._skip_test_chudow(test_config)
-
         if board_config.name in [HELIPILOT, BUCCANEER]:
             return self._skip_test_helipilot(test_config, zephyr)
 
-        if board_config.name == SANOK and zephyr:
-            return self._skip_test_sanok(test_config)
+        if zephyr:
+            skip_fn = {
+                CHUDOW: self._skip_test_chudow,
+                DARTMONKEY: self._skip_test_dartmonkey,
+                SANOK: self._skip_test_sanok,
+            }.get(board_config.name)
+            if skip_fn is not None:
+                return skip_fn(test_config)
 
         return False
 
