@@ -59,6 +59,9 @@
 		gpio_en_pp5000_usba: en_pp5000_usba {
 			gpios = <RTS5912_GPIO081 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
 		};
+		gpio_fan1_pwm_off: fan1_pwm_off {
+			gpios = <RTS5912_GPIO026 (GPIO_OUTPUT | GPIO_OUTPUT_INIT_LOW)>;
+		};
 		/* PG_PP1250_SOC_S5_OD */
 		gpio_pg_pp1250_soc_s5_od: pg_pp1250_soc_s5_od {
 			gpios = <RTS5912_GPIO075 GPIO_INPUT>;
@@ -217,6 +220,7 @@
 			<RTS5912_GPIO027 0>,	/* EC_LED_BAT_CHG */
 			<RTS5912_GPIO031 0>,	/* EC_LED_BAT_FULL */
 			<RTS5912_GPIO094 0>,	/* EC_A13 */
-			<RTS5912_GPIO040 0>;	/* EC_N8 */
+			<RTS5912_GPIO040 0>,	/* EC_N8 */
+			<RTS5912_GPIO053 0>;	/* EC_FAN1_TACH (fan_1 removed) */
 	};
 };
