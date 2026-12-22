@@ -8,6 +8,9 @@
 # chroot right now.
 include("${TOOLCHAIN_ROOT}/cmake/toolchain/host/llvm/generic.cmake")
 
+# coreboot-sdk uses GCC/libstdc++ (via EXTERNAL_LIBCPP), not LLVM's libc++.
+set(TOOLCHAIN_HAS_LIBCXX OFF CACHE BOOL "True if toolchain supports libc++" FORCE)
+
 set(TOOLCHAIN_HAS_PICOLIBC ON CACHE BOOL "True if toolchain supports picolibc")
 
 # Treat some DTS warnings as errors for boards. There is no -Eall flag.

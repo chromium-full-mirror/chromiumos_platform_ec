@@ -16,7 +16,8 @@ endchoice
 # change the implementation, so we always use the default (compiler-rt), but
 # this could be checked in some places, so it's better to say the truth.
 choice RTLIB_IMPLEMENTATION
-    default COMPILER_RT_RTLIB if COMPILER_RT_SUPPORTED
+	default COMPILER_RT_RTLIB if COMPILER_RT_SUPPORTED && \
+		"$(ZEPHYR_TOOLCHAIN_VARIANT)" != "coreboot-sdk"
 endchoice
 
 rsource "app/Kconfig"
