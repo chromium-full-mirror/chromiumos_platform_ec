@@ -189,16 +189,22 @@ test_mockable void keyboard_raw_drive_column(int col)
 	it8801_write(IT8801_REG_KSOMCR, kso_val);
 }
 
+static bool it8801_kbd_int_enabled;
+
 test_mockable int keyboard_raw_read_rows(void)
 {
 	int data = 0;
-	int ksieer = 0;
+
+	/*
+	 * While waiting for a key-press interrupt, clear KSIEER before reading
+	 * KSIDR so a brief bounce that released before wake does not keep
+	 * SMB_INT# asserted low; during polling, KSI interrupts are masked and
+	 * cleared on re-enable, so skip the two extra I2C transfers per column.
+	 */
+	if (it8801_kbd_int_enabled)
+		it8801_write(IT8801_REG_KSIEER, 0xff);
 
 	it8801_read(IT8801_REG_KSIDR, &data);
-
-	/* This register needs to write clear after reading data */
-	it8801_read(IT8801_REG_KSIEER, &ksieer);
-	it8801_write(IT8801_REG_KSIEER, ksieer);
 
 	/* Bits are active-low, so invert returned levels */
 	return (~data) & 0xff;
@@ -206,6 +212,8 @@ test_mockable int keyboard_raw_read_rows(void)
 
 void keyboard_raw_enable_interrupt(int enable)
 {
+	it8801_kbd_int_enabled = !!enable;
+
 	if (enable) {
 		/* Clear pending iterrupts */
 		it8801_write(IT8801_REG_KSIEER, 0xff);
