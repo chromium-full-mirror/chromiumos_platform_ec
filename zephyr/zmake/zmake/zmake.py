@@ -7,6 +7,7 @@
 """Module encapsulating Zmake wrapper object."""
 
 import atexit
+from collections.abc import Iterable, Sequence
 import difflib
 import fnmatch
 import functools
@@ -18,7 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Dict, Iterable, Optional, Set, Union
+from typing import Dict, Optional, Set, TextIO, Union
 
 from zmake import util
 import zmake.analyze_build_diff
@@ -34,6 +35,117 @@ import zmake.version
 
 ninja_warnings = re.compile(r"^(\S*: )?warning:.*")
 ninja_errors = re.compile(r"error:.*")
+
+# GCC gcov emits zero-hit DA: entries for switch case/default label-only lines,
+# whereas Clang llvm-cov does not (b/600083926).
+_SWITCH_LABEL_LINE_RE = re.compile(
+    r"""
+    ^\s*
+    (?:
+        # C/C++ case expression (allows :: scoped enums and ':' char literals)
+        case\b(?:[^:'"]|::|'[^'\\]*(?:\\.[^'\\]*)*')+
+        |
+        default
+    )
+    \s*:\s*
+    # Optional trailing block or line comments, but no executable statement
+    (?:/\*.*?\*/\s*)*
+    (?://.*)?
+    $
+    """,
+    re.VERBOSE,
+)
+
+
+def _read_source_lines(source_path: pathlib.Path) -> tuple[str, ...]:
+    """Reads source lines for a coverage SF: path using universal newlines.
+
+    Args:
+        source_path: Resolved path to the source file.
+
+    Returns:
+        Tuple of source lines without trailing CR/LF characters, or an empty
+        tuple if the file cannot be read.
+    """
+    try:
+        with source_path.open(
+            encoding="utf-8", errors="replace"
+        ) as source_file:
+            return tuple(line.rstrip("\r\n") for line in source_file)
+    except OSError:
+        return ()
+
+
+def _is_switch_label_line(
+    line_number: int,
+    current_source_lines: Sequence[str],
+) -> bool:
+    """Returns True if line_number points to a switch case/default label.
+
+    Args:
+        line_number: 1-based source line number from an LCOV DA: record.
+        current_source_lines: Lines of the current SF: source file.
+
+    Returns:
+        True when the referenced source line is a switch case/default label
+        with no executable statement on the same line.
+    """
+    if not 1 <= line_number <= len(current_source_lines):
+        return False
+    return bool(
+        _SWITCH_LABEL_LINE_RE.fullmatch(current_source_lines[line_number - 1])
+    )
+
+
+def _filter_lcov_stream(
+    input_lines: Iterable[str],
+    output_file: TextIO,
+) -> None:
+    """Normalizes SF: paths and drops 0-hit switch label DA: lines.
+
+    Recomputes LF: and LH: counts per record so lcov merges remain consistent.
+
+    Args:
+        input_lines: Raw LCOV lines produced by lcov.
+        output_file: Destination text stream for normalized LCOV output.
+    """
+    source_lines_by_path: dict[pathlib.Path, tuple[str, ...]] = {}
+    current_source_lines: tuple[str, ...] = ()
+    lines_found = 0
+    lines_hit = 0
+
+    for line in input_lines:
+        if line.startswith("SF:"):
+            resolved_path = pathlib.Path(os.path.realpath(line[3:].rstrip()))
+            output_file.write(f"SF:{resolved_path}\n")
+            cached_lines = source_lines_by_path.get(resolved_path)
+            if cached_lines is None:
+                cached_lines = _read_source_lines(resolved_path)
+                source_lines_by_path[resolved_path] = cached_lines
+            current_source_lines = cached_lines
+            lines_found = 0
+            lines_hit = 0
+        elif line.startswith("DA:"):
+            raw_line_number, hit_count, *_ = line[3:].rstrip().split(",", 2)
+            if hit_count == "0" and _is_switch_label_line(
+                int(raw_line_number), current_source_lines
+            ):
+                continue
+            output_file.write(line)
+            lines_found += 1
+            if hit_count != "0":
+                lines_hit += 1
+        elif line.startswith("LF:"):
+            output_file.write(f"LF:{lines_found}\n")
+        elif line.startswith("LH:"):
+            output_file.write(f"LH:{lines_hit}\n")
+        elif line.strip() == "end_of_record":
+            output_file.write(line)
+            current_source_lines = ()
+            lines_found = 0
+            lines_hit = 0
+        else:
+            output_file.write(line)
 
 
 def ninja_stdout_log_level_override(line, current_log_level):
@@ -1062,12 +1174,7 @@ class Zmake:
         )
 
         with open(lcov_file, "w", encoding="utf-8") as outfile:
-            for line in proc.stdout:
-                if line.startswith("SF:"):
-                    path = line[3:].rstrip()
-                    outfile.write(f"SF:{os.path.realpath(path)}\n")
-                else:
-                    outfile.write(line)
+            _filter_lcov_stream(proc.stdout, outfile)
         if proc.wait():
             raise OSError(get_process_failure_msg(proc))
 

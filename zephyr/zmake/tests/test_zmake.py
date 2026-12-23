@@ -4,6 +4,7 @@
 
 """Do a run of 'zmake build' and check the output"""
 
+import io
 import json
 import logging
 import os
@@ -499,3 +500,114 @@ def test_configure_default_build_dir(
         (build_dir / "fakeproject/cfg-ro.json").read_text(encoding="utf-8")
     )
     assert cfg["cmake_defs"]["USER_CACHE_DIR"] == str(build_dir / "user-cache")
+
+
+def test_given_switch_labels_when_filtering_lcov_then_zero_hit_labels_dropped(
+    tmp_path,
+):
+    """Verify 0-hit switch case/default label DA lines are dropped."""
+    source_file = tmp_path / "sensor.c"
+    source_file.write_text(
+        "\n".join(
+            [
+                "void handle(int value) {",
+                "\tswitch (value) {",
+                "\tcase 1:",
+                "\t\tdo_one();",
+                "\t\tbreak;",
+                "\tcase ':': /* colon char literal */",
+                "\tcase 2 ... 4: // range case",
+                "\t\tdo_range();",
+                "\t\tbreak;",
+                "\tcase 5: do_inline(); break;",
+                "\tdefault:",
+                "\t\tbreak;",
+                "\t}",
+                "}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    raw_lcov = (
+        "TN:bandit\n"
+        f"SF:{source_file}\n"
+        "DA:2,0\n"
+        "DA:3,0\n"
+        "DA:4,0\n"
+        "DA:6,0\n"
+        "DA:7,0\n"
+        "DA:8,0\n"
+        "DA:10,0\n"
+        "DA:11,0\n"
+        "DA:12,0\n"
+        "LF:9\n"
+        "LH:0\n"
+        "end_of_record\n"
+    )
+    output_buffer = io.StringIO()
+
+    zm._filter_lcov_stream(  # pylint: disable=protected-access
+        raw_lcov.splitlines(keepends=True), output_buffer
+    )
+
+    assert output_buffer.getvalue() == (
+        "TN:bandit\n"
+        f"SF:{source_file.resolve()}\n"
+        "DA:2,0\n"
+        "DA:4,0\n"
+        "DA:8,0\n"
+        "DA:10,0\n"
+        "DA:12,0\n"
+        "LF:5\n"
+        "LH:0\n"
+        "end_of_record\n"
+    )
+
+
+def test_given_nonzero_hit_switch_label_when_filtering_lcov_then_kept(
+    tmp_path,
+):
+    """Verify non-zero-hit switch label DA lines are preserved."""
+    source_file = tmp_path / "fallthrough.c"
+    source_file.write_text("case FOO:\ndefault:\n\tbreak;\n", encoding="utf-8")
+    raw_lcov = (
+        f"SF:{source_file}\n"
+        "DA:1,3\n"
+        "DA:2,0\n"
+        "DA:3,3\n"
+        "LF:3\n"
+        "LH:2\n"
+        "end_of_record\n"
+    )
+    output_buffer = io.StringIO()
+
+    zm._filter_lcov_stream(  # pylint: disable=protected-access
+        raw_lcov.splitlines(keepends=True), output_buffer
+    )
+
+    assert output_buffer.getvalue() == (
+        f"SF:{source_file.resolve()}\n"
+        "DA:1,3\n"
+        "DA:3,3\n"
+        "LF:2\n"
+        "LH:2\n"
+        "end_of_record\n"
+    )
+
+
+def test_given_missing_source_when_filtering_lcov_then_da_lines_preserved(
+    tmp_path,
+):
+    """Verify DA lines are kept when the SF source file cannot be opened."""
+    missing_file = tmp_path / "nonexistent.c"
+    raw_lcov = f"SF:{missing_file}\nDA:1,0\nLF:1\nLH:0\nend_of_record\n"
+    output_buffer = io.StringIO()
+
+    zm._filter_lcov_stream(  # pylint: disable=protected-access
+        raw_lcov.splitlines(keepends=True), output_buffer
+    )
+
+    assert output_buffer.getvalue() == (
+        f"SF:{missing_file.resolve()}\nDA:1,0\nLF:1\nLH:0\nend_of_record\n"
+    )
