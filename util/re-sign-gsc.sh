@@ -160,7 +160,8 @@ main () {
   dev_id1="$2"
 
   if [[ -z ${full_bin} ]] ; then
-    for f in  build/ti50/dauntless/dauntless/full_image.signed.bin \
+    for f in build/ti50/dauntless/full_image.signed.bin \
+      build/ti50/dauntless/dauntless/full_image.signed.bin \
       build/cr50/ec.bin; do
       if [[ -f ${f} ]]; then
         full_bin="${f}"

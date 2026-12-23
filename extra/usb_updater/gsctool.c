@@ -4480,17 +4480,25 @@ static int process_set_strongbox(struct transfer_descriptor *td, uint8_t arg)
 {
 	char *cmd_str;
 	int rv;
+	if (gsc_dev == GSC_DEVICE_NT) {
+		printf("set strongbox not supported on Ti50 NT\n");
+		return 0;
+	}
 	/*
-	 * Set strongbox state support was added in 0.{5,6}.322. Don't run the
-	 * command if the Cr50 image does not support it.
-	 * TODO(b/466410556): Remove this check after Q2 2026 when the cr50
+	 * Ti50 DT set strongbox state support was initially added in
+	 * 0.{23,24}.330. 0.2X.340 does not support it. All images after
+	 * 0.2X.350 should have it.
+	 * Don't run the command if the Ti50 image does not support it.
+	 * TODO(b/597713437): Remove this check after Q2 2027 when the ti50
 	 * support has been out for a while.
 	 */
-	if (targ.shv[1].major < 5 ||
-	    (targ.shv[1].major < 7 &&
-	     (targ.shv[1].minor < 320 || targ.shv[1].minor == 350))) {
-		printf("%s: skip command\n", __func__);
-		return 0;
+	if (gsc_dev == GSC_DEVICE_DT) {
+		if (targ.shv[1].major < 23 ||
+		    (targ.shv[1].major < 25 &&
+		     (targ.shv[1].minor < 330 || targ.shv[1].minor == 340))) {
+			printf("%s: skip command\n", __func__);
+			return 0;
+		}
 	}
 	if (arg)
 		cmd_str = "en";
@@ -6390,10 +6398,6 @@ int main(int argc, char *argv[])
 	}
 
 	if (set_strongbox) {
-		if (is_ti50_device()) {
-			printf("set strongbox not supported on Ti50\n");
-			exit(1);
-		}
 		exit(process_set_strongbox(&td, set_strongbox_arg));
 	}
 
