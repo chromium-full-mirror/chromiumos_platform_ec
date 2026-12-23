@@ -71,6 +71,9 @@ def register_binman_project(**kwargs):
 
 def register_npcx_project(**kwargs):
     """Register a project that uses NpcxPacker."""
+    kwargs.setdefault(
+        "supported_toolchains", ["coreboot-sdk", "zephyr", "host/llvm"]
+    )
     kwargs.setdefault("output_packer", zmake.output_packers.NpcxPacker)
     kwargs.setdefault("modules", ["cmsis_6", "ec"])
     return register_binman_project(**kwargs)

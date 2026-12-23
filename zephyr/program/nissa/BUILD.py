@@ -45,7 +45,6 @@ def register_nissa_project(
         ],
         kconfig_files=kconfig_files,
         boards=["nissa"],
-        supported_toolchains=["coreboot-sdk", "zephyr"],
         snippets=snippets,
         **kwargs,
     )
