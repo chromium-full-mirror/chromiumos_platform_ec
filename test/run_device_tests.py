@@ -80,9 +80,6 @@ EC_DIR = Path(os.path.dirname(os.path.realpath(__file__))).parent
 JTRACE_FLASH_SCRIPT = os.path.join(EC_DIR, "util/flash_jlink.py")
 SERVO_MICRO_FLASH_SCRIPT = os.path.join(EC_DIR, "util/flash_ec")
 ZEPHYR_FPMCU_DIR = os.path.join(EC_DIR, "zephyr/program/fpmcu")
-# Prefer Zephyr's unified tests.yaml while keeping testcase.yaml fallback
-# during the migration of FPMCU test metadata.
-_ZEPHYR_TEST_METADATA_FILENAMES = ("tests.yaml", "testcase.yaml")
 ZEPHYR_TWISTER = os.path.join(EC_DIR, "twister")
 ZEPHYR_TWISTER_BUILD_DIR = os.path.join(EC_DIR, "build/zephyr/fpmcu-test")
 
@@ -1789,24 +1786,6 @@ def build_zephyr_upstream(
     return cmd
 
 
-def _find_fpmcu_test_metadata_path() -> Path:
-    """Finds the FPMCU Twister test metadata YAML file.
-
-    Checks ``tests.yaml`` first and falls back to ``testcase.yaml`` while test
-    metadata files are being migrated.
-
-    Returns:
-        Path to the existing FPMCU test metadata file, or the ``tests.yaml``
-        path when neither file exists.
-    """
-    fpmcu_directory = Path(ZEPHYR_FPMCU_DIR)
-    for filename in _ZEPHYR_TEST_METADATA_FILENAMES:
-        candidate_path = fpmcu_directory / filename
-        if candidate_path.is_file():
-            return candidate_path
-    return fpmcu_directory / _ZEPHYR_TEST_METADATA_FILENAMES[0]
-
-
 def build_zephyr(
     test: TestConfig, board_name: str, zephyr_extra_configs: list[str]
 ) -> list[str]:
@@ -1832,20 +1811,15 @@ def build_zephyr(
     with open(test_conf, "w", encoding="utf-8") as f_test_config:
         cmd = cmd + ["-DOVERLAY_CONFIG=" + test_conf]
         # Get list of supported tests
-        test_metadata_path = _find_fpmcu_test_metadata_path()
+        test_metadata_path = Path(ZEPHYR_FPMCU_DIR) / "tests.yaml"
         with open(test_metadata_path, encoding="utf-8") as metadata_file:
             lines = metadata_file.read()
         testcase_data = yaml.load(lines, Loader=yaml.SafeLoader)
         if "tests" not in testcase_data:
-            raise ValueError(
-                f"{test_metadata_path.name} file doesn't contain "
-                '"tests" section'
-            )
+            raise ValueError('tests.yaml file doesn\'t contain "tests" section')
         # Make sure the current test is supported
         if test_name not in testcase_data["tests"]:
-            raise ValueError(
-                f"{test_name} not present in {test_metadata_path.name}"
-            )
+            raise ValueError(f"{test_name} not present in tests.yaml")
         # Add configs needed for a specific test from "extra_conf_files"
         # and "extra_configs" sections
         if "extra_conf_files" in testcase_data["tests"][test_name]:
