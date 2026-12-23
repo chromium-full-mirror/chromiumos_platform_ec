@@ -201,8 +201,27 @@ class Project:
                 )
         return result
 
-    def get_toolchain(self, module_paths, override=None):
-        """Get the first supported toolchain that is actually available."""
+    def get_toolchain(
+        self,
+        module_paths,
+        override=None,
+        preferred_toolchain: str | None = None,
+    ):
+        """Get the first supported toolchain that is actually available.
+
+        Args:
+            module_paths: A dictionary mapping module names to their paths.
+            override: Optional toolchain name forcing that toolchain regardless
+                of supported_toolchains or probe().
+            preferred_toolchain: Optional toolchain name to probe first when it
+                is present in supported_toolchains and override is not set.
+
+        Returns:
+            A GenericToolchain instance for the selected toolchain.
+
+        Raises:
+            OSError: If no supported toolchain is available on the system.
+        """
         if override:
             if override not in self.config.supported_toolchains:
                 logging.warning(
@@ -213,7 +232,13 @@ class Project:
                 override, toolchains.GenericToolchain
             )
             return support_class(name=override, modules=module_paths)
-        for name in self.config.supported_toolchains:
+
+        candidate_toolchains = list(self.config.supported_toolchains)
+        if preferred_toolchain and preferred_toolchain in candidate_toolchains:
+            candidate_toolchains.remove(preferred_toolchain)
+            candidate_toolchains.insert(0, preferred_toolchain)
+
+        for name in candidate_toolchains:
             support_class = toolchains.support_classes[name]
             toolchain = support_class(name=name, modules=module_paths)
             if toolchain.probe():

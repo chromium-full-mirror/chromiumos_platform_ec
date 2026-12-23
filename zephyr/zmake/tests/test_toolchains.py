@@ -195,3 +195,70 @@ def test_override_without_sdk(
         RuntimeError, match=r"No installed Zephyr SDK was found"
     ):
         chain.get_build_config()
+
+
+def test_given_preferred_llvm_when_supported_and_available_then_llvm_selected(
+    tmp_path,
+    llvm_exists,
+    no_environ,
+):
+    """Verify preferred_toolchain selects host/llvm ahead of coreboot-sdk."""
+    dual_toolchain_project = project.Project(
+        project.ProjectConfig(
+            project_name="npcx_board",
+            zephyr_board="npcx9/npcx9m7f",
+            supported_toolchains=["coreboot-sdk", "host/llvm", "zephyr"],
+            output_packer=zmake.output_packers.RawBinPacker,
+            project_dir=tmp_path,
+        ),
+    )
+    chain = dual_toolchain_project.get_toolchain(
+        module_paths, preferred_toolchain="host/llvm"
+    )
+    assert isinstance(chain, toolchains.HostLlvmToolchain)
+
+
+def test_given_preferred_llvm_when_unsupported_then_default_selected(
+    tmp_path,
+    llvm_exists,
+    no_environ,
+):
+    """Verify preferred_toolchain is ignored if not in supported_toolchains."""
+    gcc_only_project = project.Project(
+        project.ProjectConfig(
+            project_name="ish_board",
+            zephyr_board="intel_ish_5_8_0",
+            supported_toolchains=["coreboot-sdk", "zephyr"],
+            output_packer=zmake.output_packers.RawBinPacker,
+            project_dir=tmp_path,
+        ),
+    )
+    chain = gcc_only_project.get_toolchain(
+        module_paths, preferred_toolchain="host/llvm"
+    )
+    assert isinstance(chain, toolchains.CorebootSdkToolchain)
+
+
+def test_given_preferred_llvm_when_unavailable_then_falls_back(
+    fake_project: project.Project,
+    no_environ,
+):
+    """Verify preferred_toolchain falls back when probe() returns False."""
+    chain = fake_project.get_toolchain(
+        module_paths, preferred_toolchain="host/llvm"
+    )
+    assert isinstance(chain, toolchains.CorebootSdkToolchain)
+
+
+def test_given_override_and_preferred_when_getting_toolchain_then_override_wins(
+    fake_project: project.Project,
+    llvm_exists,
+    no_environ,
+):
+    """Verify explicit override takes precedence over preferred_toolchain."""
+    chain = fake_project.get_toolchain(
+        module_paths,
+        override="coreboot-sdk",
+        preferred_toolchain="host/llvm",
+    )
+    assert isinstance(chain, toolchains.CorebootSdkToolchain)

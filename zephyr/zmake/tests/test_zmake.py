@@ -70,7 +70,11 @@ class FakeProject:
         return zmake.build_config.BuildConfig()
 
     @staticmethod
-    def get_toolchain(module_paths, override=None):
+    def get_toolchain(
+        module_paths,
+        override=None,
+        preferred_toolchain=None,  # pylint: disable=unused-argument
+    ):
         """Fake implementation of get_toolchain."""
         return zmake.toolchains.GenericToolchain(
             override or "foo",
@@ -517,6 +521,7 @@ def test_given_switch_labels_when_filtering_lcov_then_zero_hit_labels_dropped(
                 "\t\tbreak;",
                 "\tcase ':': /* colon char literal */",
                 "\tcase 2 ... 4: // range case",
+                "\tcase LedColor::BLUE:",
                 "\t\tdo_range();",
                 "\t\tbreak;",
                 "\tcase 5: do_inline(); break;",
@@ -534,14 +539,15 @@ def test_given_switch_labels_when_filtering_lcov_then_zero_hit_labels_dropped(
         f"SF:{source_file}\n"
         "DA:2,0\n"
         "DA:3,0\n"
-        "DA:4,0\n"
-        "DA:6,0\n"
+        "DA:4,0,abc123\n"
+        "DA:6,0,def456\n"
         "DA:7,0\n"
         "DA:8,0\n"
-        "DA:10,0\n"
+        "DA:9,0\n"
         "DA:11,0\n"
         "DA:12,0\n"
-        "LF:9\n"
+        "DA:13,0\n"
+        "LF:10\n"
         "LH:0\n"
         "end_of_record\n"
     )
@@ -555,10 +561,10 @@ def test_given_switch_labels_when_filtering_lcov_then_zero_hit_labels_dropped(
         "TN:bandit\n"
         f"SF:{source_file.resolve()}\n"
         "DA:2,0\n"
-        "DA:4,0\n"
-        "DA:8,0\n"
-        "DA:10,0\n"
-        "DA:12,0\n"
+        "DA:4,0,abc123\n"
+        "DA:9,0\n"
+        "DA:11,0\n"
+        "DA:13,0\n"
         "LF:5\n"
         "LH:0\n"
         "end_of_record\n"
@@ -610,4 +616,41 @@ def test_given_missing_source_when_filtering_lcov_then_da_lines_preserved(
 
     assert output_buffer.getvalue() == (
         f"SF:{missing_file.resolve()}\nDA:1,0\nLF:1\nLH:0\nend_of_record\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("coverage", "expected_preferred_toolchain"),
+    [
+        (True, "host/llvm"),
+        (False, None),
+    ],
+)
+def test_given_coverage_flag_when_configuring_then_passes_preferred_toolchain(
+    zmake_factory_from_dir,
+    coverage,
+    expected_preferred_toolchain,
+):
+    """Verify Zmake.configure prefers host/llvm only when coverage is enabled."""
+    fnames = {
+        re.compile(r".*build-ro"): get_test_filepath("ro"),
+        re.compile(r".*build-rw"): get_test_filepath("rw"),
+    }
+    zmk = zmake_factory_from_dir(jobserver=FakeJobserver(fnames))
+    fake_project = FakeProject()
+    with unittest.mock.patch.object(
+        zmake.project,
+        "find_projects",
+        return_value={"fakeproject": fake_project},
+    ), unittest.mock.patch.object(
+        fake_project,
+        "get_toolchain",
+        wraps=fake_project.get_toolchain,
+    ) as mock_get_toolchain:
+        zmk.configure(["fakeproject"], clobber=True, coverage=coverage)
+
+    mock_get_toolchain.assert_called_once_with(
+        zmk.module_paths,
+        override=None,
+        preferred_toolchain=expected_preferred_toolchain,
     )

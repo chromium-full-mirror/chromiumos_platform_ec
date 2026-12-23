@@ -786,7 +786,9 @@ class Zmake:
                 )
 
                 toolchain_support = project.get_toolchain(
-                    self.module_paths, override=toolchain
+                    self.module_paths,
+                    override=toolchain,
+                    preferred_toolchain="host/llvm" if coverage else None,
                 )
                 toolchain_config = toolchain_support.get_build_config()
 
