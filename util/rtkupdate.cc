@@ -46,6 +46,13 @@
 /* Retry count */
 #define SYNC_RETRY_CNT 3
 #define FLASH_RETRY_CNT 2
+/*
+ * Control ops retry up to 3x; read_bin() retries up to 5x per 4095-byte chunk
+ * using set_cmd_sel_once() (avoiding nested retry multiplication), capping a
+ * wedged chunk well inside flash_ec's 600s timeout (~31s on a dead link).
+ */
+#define CTRL_RETRY_CNT 3
+#define READ_RETRY_CNT 5
 /* Timeout value */
 #define RESPONSE_TIMEOUT 5 /* in seconds */
 #define FRAME_RESPONSE_TIMEOUT 5 /* in seconds */
@@ -100,6 +107,7 @@ static struct termios saved_tty;
 static uint8_t tty_changed = TTY_NO_CHANGE;
 static int g_uart_fd;
 static int bootrom_timeouts;
+static int ctrl_retries;
 
 /* Function to calculate Tool-side checksum (sum of all bytes) */
 uint16_t calculate_checksum_tool(const unsigned char *data, size_t length)
@@ -435,8 +443,34 @@ int wait_for_response(int uart_fd, uint8_t expected_response,
 	return -1;
 }
 
-/* Function: Set command selection address value */
-int set_cmd_sel(int uart_fd, uint32_t val)
+/* Function: Send upload header and wait for ACK with retries */
+static int send_upload_header_ack(int uart_fd, uint32_t sram_address,
+				  uint32_t spi_address, uint32_t data_size)
+{
+	for (int attempt = 0; attempt <= CTRL_RETRY_CNT; attempt++) {
+		if (attempt > 0) {
+			ctrl_retries++;
+			usleep(200 * 1000);
+		}
+		uart_flush(uart_fd);
+		if (send_upload_header(uart_fd, sram_address, spi_address,
+				       data_size) != 0) {
+			return -1;
+		}
+		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
+				      RESPONSE_TIMEOUT) == 0) {
+			return 0;
+		}
+	}
+	return -1;
+}
+
+/*
+ * Send a single CMD_SEL update and wait for ACK.
+ * Returns 0 on ACK, 1 on transient response timeout/mismatch, -1 on write
+ * error.
+ */
+static int set_cmd_sel_once(int uart_fd, uint32_t val)
 {
 	uint32_t sram_address = SRAM_CMD_BASE_ADDRESS;
 	uint8_t data_buffer[4];
@@ -445,16 +479,32 @@ int set_cmd_sel(int uart_fd, uint32_t val)
 	data_buffer[2] = (val >> 16) & 0xFF;
 	data_buffer[3] = (val >> 24) & 0xFF;
 
+	uart_flush(uart_fd);
 	if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, 4, sram_address,
 			  data_buffer) != 0) {
 		return -1;
 	}
-
 	if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM, RESPONSE_TIMEOUT) !=
 	    0) {
-		return -1;
+		return 1;
 	}
 	return 0;
+}
+
+/* Function: Set command selection address value (with retries) */
+int set_cmd_sel(int uart_fd, uint32_t val)
+{
+	for (int attempt = 0; attempt <= CTRL_RETRY_CNT; attempt++) {
+		if (attempt > 0) {
+			ctrl_retries++;
+			usleep(200 * 1000);
+		}
+		int rc = set_cmd_sel_once(uart_fd, val);
+		if (rc <= 0) {
+			return rc;
+		}
+	}
+	return -1;
 }
 
 int send_page_from_buf(int uart_fd, const unsigned char *data_buffer,
@@ -569,14 +619,9 @@ bool probe_monitor(int uart_fd, char *version_str, size_t version_len,
 	 * Legacy monitors skip the erase and write operation if the size
 	 * is zero, but still return the response bytes 0x06 0x03.
 	 */
-	if (send_upload_header(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
-			       RTS_CMD_PROBE_CAP_OFFSET,
-			       RTS_CMD_PROBE_CAP_SIZE) != 0) {
-		return false;
-	}
-
-	if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM, RESPONSE_TIMEOUT) !=
-	    0) {
+	if (send_upload_header_ack(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
+				   RTS_CMD_PROBE_CAP_OFFSET,
+				   RTS_CMD_PROBE_CAP_SIZE) != 0) {
 		ERR_PRINT(
 			"\nFailed to receive expected response for probe upload header\n");
 		return false;
@@ -719,6 +764,7 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 	}
 
 	printf("Flash operation initiated\n");
+	ctrl_retries = 0;
 	char monitor_version[32] = "";
 	uint32_t monitor_features = 0;
 	bool monitor_supports_erase_only = false;
@@ -793,15 +839,9 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 		/* Send upload header packet to inform EC of the remaining data
 		 * size */
 		DBG_PRINT("Sending upload header for new round\n");
-		if (send_upload_header(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
-				       upload_header_spi_address,
-				       data_size_to_write) != 0) {
-			goto flash_err;
-		}
-
-		/* Wait for EC to respond with 0x09 */
-		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
-				      RESPONSE_TIMEOUT) != 0) {
+		if (send_upload_header_ack(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
+					   upload_header_spi_address,
+					   data_size_to_write) != 0) {
 			fprintf(stderr,
 				"\nFailed to receive expected response for upload header\n");
 			goto flash_err;
@@ -918,8 +958,9 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 		}
 	}
 
-	printf("\nFlash operation finished. bootrom timeout retries = %d\n",
-	       bootrom_timeouts);
+	printf("\nFlash operation finished.\n");
+	printf("Retries: bootrom_timeouts=%d, ctrl=%d\n", bootrom_timeouts,
+	       ctrl_retries);
 	fclose(file);
 	return 0;
 
@@ -1068,25 +1109,107 @@ void out_of_read_bin(int uart_fd)
 		      data_buffer);
 }
 
+/*
+ * Read one chunk (up to 4095 bytes) with retries. Uses set_cmd_sel_once() to
+ * avoid nested retry multiplication. Returns 0 after both read_exact() and the
+ * trailing 0x06 0x05 completion status succeed, or -1 on error.
+ */
+static int read_chunk(int uart_fd, uint32_t spi_addr, unsigned char *response,
+		      size_t data_size, int *read_retries)
+{
+	bool burst_started = false;
+
+	for (int attempt = 0; attempt <= READ_RETRY_CNT; attempt++) {
+		if (attempt > 0) {
+			(*read_retries)++;
+			ERR_PRINT("\nRetrying read at 0x%08X (attempt %d/%d)\n",
+				  spi_addr, attempt, READ_RETRY_CNT);
+			/*
+			 * A full 4095-byte burst at 115200 baud takes ~356 ms
+			 * on the wire plus SPI read overhead; wait 500 ms
+			 * before flushing if eflash_read() may still be
+			 * transmitting (200 ms otherwise).
+			 */
+			usleep((burst_started ? 500 : 200) * 1000);
+		}
+		uart_flush(uart_fd);
+		burst_started = false;
+
+		DBG_PRINT("Sending upload header for new round\n");
+		if (send_upload_header(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
+				       spi_addr, data_size) != 0) {
+			return -1;
+		}
+		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
+				      RESPONSE_TIMEOUT) != 0) {
+			ERR_PRINT(
+				"\nFailed to receive expected response for upload header\n");
+			continue;
+		}
+
+		int cmd_rc = set_cmd_sel_once(uart_fd, RTS_CMD_FLASH_READ);
+		if (cmd_rc < 0) {
+			return -1;
+		}
+		if (cmd_rc > 0) {
+			continue;
+		}
+
+		burst_started = true;
+		if (send_packet_b(uart_fd, START_FRAME_TO_WRITE_TO_FLASH,
+				  UPLOAD_FUNCTION_POINTER) != 0) {
+			return -1;
+		}
+		if (wait_for_response(uart_fd, 0x06, RESPONSE_TIMEOUT) != 0) {
+			ERR_PRINT(
+				"\nFailed to receive expected response (first 0x06)\n");
+			continue;
+		}
+
+		if (read_exact(uart_fd, response, data_size, 1000) != 0) {
+			ERR_PRINT("\nRead data timeout/short read at 0x%08X\n",
+				  spi_addr);
+			continue;
+		}
+
+		unsigned char bootrom_response[2];
+		if (read_exact(uart_fd, bootrom_response, 2, 1000) != 0) {
+			ERR_PRINT(
+				"\nExpected 0x06 0x05 response, received: no data\n");
+			continue;
+		}
+		if (bootrom_response[0] != START_FRAME_TO_WRITE_TO_FLASH ||
+		    bootrom_response[1] != SUCCESS_READ_FROM_FLASH) {
+			ERR_PRINT(
+				"\nExpected 0x06 0x05 response, received: 0x%X 0x%X\n",
+				bootrom_response[0], bootrom_response[1]);
+			continue;
+		}
+
+		usleep(200 * 1000);
+		return 0;
+	}
+	return -1;
+}
+
 /* Function: Read EC bin operation */
 int read_bin(int uart_fd, uint32_t spi_start, const char *file_name,
 	     uint32_t bin_length)
 {
 	printf("Read Bin operation initiated\n");
 
-	FILE *file = fopen(file_name, "w");
+	FILE *file = fopen(file_name, "wb");
 	if (!file) {
 		perror("Failed to open binary file");
 		return -1;
 	}
-	fseek(file, 0, SEEK_SET);
-	unsigned char data_buffer[PAGE_SIZE];
 	size_t total_bytes_get = 0;
+	int read_retries = 0;
+	ctrl_retries = 0;
 #if TOOL_DBG
 	uint32_t page_read = 0;
 #endif
 	uint32_t upload_header_spi_address = spi_start;
-	uint32_t sram_address = SRAM_CMD_BASE_ADDRESS;
 
 	while (total_bytes_get < bin_length) {
 		printf(".");
@@ -1097,47 +1220,16 @@ int read_bin(int uart_fd, uint32_t spi_start, const char *file_name,
 				(PAGES_PER_ROUND * PAGE_SIZE - 1) :
 				remaining_data;
 
-		/* Send upload header packet to inform EC of the remaining data
-		 * size */
-		DBG_PRINT("Sending upload header for new round\n");
-		if (send_upload_header(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
-				       upload_header_spi_address,
-				       data_size_to_read) != 0) {
-			goto read_bin_err1;
-		}
-
-		/* Wait for EC to respond with 0x09 */
-		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
-				      RESPONSE_TIMEOUT) != 0) {
-			fprintf(stderr,
-				"Failed to receive expected response for upload header\n");
-			goto read_bin_err1;
-		}
-
-		/* Initiate the flash read */
-		if (set_cmd_sel(uart_fd, RTS_CMD_FLASH_READ)) {
-			goto read_bin_err2;
-		}
-
-		if (send_packet_b(uart_fd, START_FRAME_TO_WRITE_TO_FLASH,
-				  UPLOAD_FUNCTION_POINTER) != 0) {
-			goto read_bin_err2;
-		}
-
-		/* Wait for EC to respond with 0x06 (acknowledgment for function
-		 * pointer) */
-		if (wait_for_response(uart_fd, 0x06, RESPONSE_TIMEOUT) != 0) {
-			ERR_PRINT(
-				"\nFailed to receive expected response (first 0x06)\n");
-			goto read_bin_err2;
-		}
 		unsigned char response[PAGES_PER_ROUND * PAGE_SIZE];
-		int ret =
-			read_exact(uart_fd, response, data_size_to_read, 1000);
-		if (ret != 0) {
-			DBG_PRINT("read page failed\n");
-			out_of_read_bin(uart_fd);
-			return -1;
+		if (read_chunk(uart_fd, upload_header_spi_address, response,
+			       data_size_to_read, &read_retries) != 0) {
+			goto read_bin_err2;
+		}
+
+		if (fwrite(response, 1, data_size_to_read, file) !=
+		    data_size_to_read) {
+			perror("Failed to write binary file");
+			goto read_bin_err2;
 		}
 
 		total_bytes_get += data_size_to_read;
@@ -1146,24 +1238,6 @@ int read_bin(int uart_fd, uint32_t spi_start, const char *file_name,
 #if TOOL_DBG
 		page_read += PAGES_PER_ROUND;
 #endif
-		fwrite(response, 1, data_size_to_read, file);
-
-		/* Wait for EC to respond with 0x06 0x03 (execution success) */
-		unsigned char bootrom_response[2];
-		ret = read_exact(uart_fd, bootrom_response, 2, 1000);
-		usleep(200 * 1000);
-		if (ret != 0) {
-			ERR_PRINT(
-				"\nExpected 0x06 0x05 response, received: no data\n");
-			goto read_bin_err2;
-		}
-		if ((bootrom_response[0] != START_FRAME_TO_WRITE_TO_FLASH) ||
-		    (bootrom_response[1] != SUCCESS_READ_FROM_FLASH)) {
-			ERR_PRINT(
-				"\nExpected 0x06 0x05 response, received: 0x%X 0x%X\n",
-				bootrom_response[0], bootrom_response[1]);
-			goto read_bin_err2;
-		}
 		/* Update SPI address for next round */
 		upload_header_spi_address += data_size_to_read;
 		DBG_PRINT("EC successfully processed function pointer.\n");
@@ -1172,35 +1246,28 @@ int read_bin(int uart_fd, uint32_t spi_start, const char *file_name,
 			break;
 		}
 	}
-	printf("Read bin operation finished.\n");
-	fclose(file);
 
-	data_buffer[0] = 0x00;
-	data_buffer[1] = 0x00;
-	data_buffer[2] = 0x00;
-	data_buffer[3] = 0x00;
+	if (fclose(file) != 0) {
+		perror("Failed to close binary file");
+		file = NULL;
+		goto read_bin_err2;
+	}
+	file = NULL;
 
-	/* Send this page's data */
-	if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, 4, sram_address,
-			  data_buffer) != 0) {
+	if (set_cmd_sel(uart_fd, 0x00000000) != 0) {
 		goto read_bin_err2;
 	}
 
-	/* Wait for EC to respond with 0x09 (acknowledgment for
-	 * this page) */
-	if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM, RESPONSE_TIMEOUT) !=
-	    0) {
-		DBG_PRINT(
-			"Failed to receive expected response for data page %u\n",
-			page_read + 1);
-	}
-
+	printf("\nRead bin operation finished.\n");
+	printf("Retries: read=%d, bootrom_timeouts=%d, ctrl=%d\n", read_retries,
+	       bootrom_timeouts, ctrl_retries);
 	return 0;
 
 read_bin_err2:
 	out_of_read_bin(uart_fd);
-read_bin_err1:
-	fclose(file);
+	if (file) {
+		fclose(file);
+	}
 	return -1;
 }
 
