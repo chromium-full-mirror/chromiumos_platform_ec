@@ -128,6 +128,8 @@ class TestBashFlashEcHoldReset(unittest.TestCase):
             "cold_reset",
             "gsc_ec_reset",
         ),
+        failing_sets: tuple[str, ...] = (),
+        fail_after_tool: bool = False,
         tool_exit_code: int = 0,
     ) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Runs bash util/flash_ec with fake dut-control and flasher tools."""
@@ -142,6 +144,7 @@ class TestBashFlashEcHoldReset(unittest.TestCase):
             (tmp_path / "npcx_monitor.bin").write_bytes(b"\x00" * 16)
 
             supported_list = " ".join(supported_controls)
+            failing_sets_list = " ".join(failing_sets)
             dut_control_script = f"""#!/bin/bash
 log_file="{log_file}"
 args=()
@@ -186,6 +189,13 @@ if [[ "${{#args[@]}}" -eq 1 && "${{args[0]}}" != *:* ]]; then
   exit 0
 fi
 echo "SET ${{args[*]}}" >> "${{log_file}}"
+if [[ "{int(fail_after_tool)}" -eq 0 ]] || grep -q '^TOOL ' "${{log_file}}"; then
+  for bad in {failing_sets_list}; do
+    if [[ "${{args[0]}}" == "${{bad}}" ]]; then
+      exit 1
+    fi
+  done
+fi
 """
             _write_executable(bin_dir / "dut-control", dut_control_script)
             for tool in ("uartupdatetool", "stm32mon", "iteflash"):
@@ -326,6 +336,95 @@ exit {tool_exit_code}
         post_flash = calls[last_tool_idx + 1 :]
         self.assertNotIn("SET gsc_ec_reset:on", post_flash)
         self.assertIn("SET cold_reset:off", post_flash)
+
+    def test_cleanup_propagates_hard_reset_on_failure(self) -> None:
+        """Does not mask cold_reset:on failure when cold_reset:off succeeds."""
+        for servo_type in ("servo_v4p1_with_ccd_ti50", "c2d2"):
+            with self.subTest(servo_type=servo_type):
+                result, calls = self._run_bash_flash_ec(
+                    ["--chip=npcx_uut"],
+                    servo_type=servo_type,
+                    supported_controls=("cold_reset", "gsc_ec_reset"),
+                    failing_sets=("cold_reset:on",),
+                    fail_after_tool=True,
+                    tool_exit_code=0,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                last_tool_idx = max(
+                    idx
+                    for idx, line in enumerate(calls)
+                    if line.startswith("TOOL ")
+                )
+                post_flash = calls[last_tool_idx + 1 :]
+                self.assertIn("SET cold_reset:on", post_flash)
+                self.assertIn("SET cold_reset:off", post_flash)
+                self.assertIn("Cleanup encountered errors", result.stderr)
+
+    def test_cleanup_propagates_servo_v2_ftdi_i2c_reinit_failure(self) -> None:
+        """Does not mask ftdii2c_cmd failure behind FTDI_I2C_CLOSED=0."""
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=ite_i2c", "--no_preserve"],
+            servo_type="servo_v2",
+            supported_controls=("cold_reset",),
+            failing_sets=("ftdii2c_cmd:init",),
+            tool_exit_code=0,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        last_tool_idx = max(
+            idx for idx, line in enumerate(calls) if line.startswith("TOOL ")
+        )
+        post_flash = calls[last_tool_idx + 1 :]
+        self.assertIn("SET ftdii2c_cmd:init", post_flash)
+        self.assertIn("SET ftdii2c_cmd:open", post_flash)
+        self.assertIn("SET ftdii2c_cmd:setclock", post_flash)
+        self.assertIn("Cleanup encountered errors", result.stderr)
+
+    def test_cleanup_restores_interp_and_resets_ec_on_flash_failure(
+        self,
+    ) -> None:
+        """Restores ec3po_interp_connect and resets EC on non-zero exit."""
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=npcx_uut"],
+            servo_type="servo_v4p1_with_ccd_ti50",
+            supported_controls=("cold_reset", "gsc_ec_reset"),
+            tool_exit_code=1,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        last_tool_idx = max(
+            idx for idx, line in enumerate(calls) if line.startswith("TOOL ")
+        )
+        post_flash = calls[last_tool_idx + 1 :]
+        self.assertIn("SET ec_ec3po_interp_connect:on", post_flash)
+        self.assertIn("SET ccd_ec_boot_mode_uut:off", post_flash)
+        self.assertIn("SET cold_reset:on", post_flash)
+        self.assertIn("SET cold_reset:off", post_flash)
+
+    def test_cleanup_continues_after_restore_error_and_propagates_status(
+        self,
+    ) -> None:
+        """Continues cleanup past restore errors without masking status."""
+        for tool_rc in (1, 0):
+            result, calls = self._run_bash_flash_ec(
+                ["--chip=npcx_uut"],
+                servo_type="servo_v4p1_with_ccd_ti50",
+                supported_controls=("cold_reset", "gsc_ec_reset"),
+                failing_sets=("ec_ec3po_interp_connect:on",),
+                tool_exit_code=tool_rc,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            last_tool_idx = max(
+                idx
+                for idx, line in enumerate(calls)
+                if line.startswith("TOOL ")
+            )
+            post_flash = calls[last_tool_idx + 1 :]
+            self.assertIn("SET ec_ec3po_interp_connect:on", post_flash)
+            self.assertIn("SET cold_reset:on", post_flash)
+            self.assertIn("SET cold_reset:off", post_flash)
+            if tool_rc == 0:
+                self.assertIn("Cleanup encountered errors", result.stderr)
+            else:
+                self.assertNotIn("Cleanup encountered errors", result.stderr)
 
     def test_hold_reset_fpmcu_skips_cold_reset_restore(self) -> None:
         """Holds fpmcu_reset and skips cold_reset:off (aliases fpmcu_reset)."""

@@ -618,14 +618,18 @@ for entry in data:
 }
 
 servo_ec_hard_reset() {
-	dut_control cold_reset:on
-	dut_control cold_reset:off
+	local rc=0
+	dut_control cold_reset:on || rc=1
+	dut_control cold_reset:off || rc=1
+	return "${rc}"
 }
 
 c2d2_ec_hard_reset() {
+	local rc=0
 	# This is an H1-level reset (instead of just an EC-level reset)
-	dut_control cold_reset:on
-	dut_control cold_reset:off
+	dut_control cold_reset:on || rc=1
+	dut_control cold_reset:off || rc=1
+	return "${rc}"
 }
 
 servo_usbpd_hard_reset() {
@@ -633,7 +637,8 @@ servo_usbpd_hard_reset() {
 }
 
 servo_fpmcu_hard_reset() {
-	dut_control fpmcu_reset:on sleep:0.5 fpmcu_reset:off
+	local rc=0
+	dut_control fpmcu_reset:on sleep:0.5 fpmcu_reset:off || rc=1
 
 	# b/177331210: Workaround for an outstanding issue that prevents
 	# flashing dartmonkey with a servo_micro. The exact root cause is still
@@ -641,13 +646,16 @@ servo_fpmcu_hard_reset() {
 	# sequence twice makes the operation succeed.
 	if [[ "${BOARD}" =~ "dartmonkey" ]] ; then
 		warn "Workaround for dartmonkey + servo_micro: repeat FPMCU reset sequence"
-		dut_control fpmcu_reset:on sleep:0.5 fpmcu_reset:off
+		dut_control fpmcu_reset:on sleep:0.5 fpmcu_reset:off || rc=1
 	fi
+	return "${rc}"
 }
 
 servo_sh_hard_reset() {
-	dut_control sh_reset:on
-	dut_control sh_reset:off
+	local rc=0
+	dut_control sh_reset:on || rc=1
+	dut_control sh_reset:off || rc=1
+	return "${rc}"
 }
 
 ec_reset() {
@@ -818,8 +826,9 @@ HOLD_RESET_ACTIVE=0
 FTDI_I2C_CLOSED=0
 
 reinit_servo_v2_ftdi_i2c() {
+	local rc=0
 	if [[ "${FTDI_I2C_CLOSED}" -ne 1 ]]; then
-		return
+		return 0
 	fi
 	info "Reinitializing ftdi_i2c interface"
 	# Ask servod to close its FTDI I2C interface because it
@@ -832,15 +841,23 @@ reinit_servo_v2_ftdi_i2c() {
 	# servod FTDI I2C interface is open or closed, it would
 	# be preferable to check and only re-initialize if it's
 	# closed.  Patches welcome.
-	dut_control ftdii2c_cmd:close
-	dut_control ftdii2c_cmd:init
-	dut_control ftdii2c_cmd:open
-	dut_control ftdii2c_cmd:setclock
+	dut_control ftdii2c_cmd:close || rc=1
+	dut_control ftdii2c_cmd:init || rc=1
+	dut_control ftdii2c_cmd:open || rc=1
+	dut_control ftdii2c_cmd:setclock || rc=1
 	FTDI_I2C_CLOSED=0
+	return "${rc}"
 }
 
 cleanup() {
 	local exit_status=$?
+	local cleanup_rc=0
+
+	# Cleanup must be best-effort: under set -e (and Bash 5.2's POSIX trap
+	# semantics for bare return), an early non-zero status would abort
+	# cleanup before servo_restore and ec_reset run, leaving the EC wedged
+	# in bootloader/monitor mode.
+	set +e
 
 	for pid in ${FROZEN_PIDS}; do
 		info "Sending SIGCONT to process ${pid}!"
@@ -872,16 +889,16 @@ cleanup() {
 		fi
 	fi
 
-	reinit_servo_v2_ftdi_i2c
+	reinit_servo_v2_ftdi_i2c || cleanup_rc=1
 
 	if [[ "${USBC_CHARGING_ACTIVE}" -eq 1 ]]; then
 		dut_control cold_reset:on || true
 		info "Restoring servo_v4 to PD charging"
-		dut_control servo_pd_role:src
+		dut_control servo_pd_role:src || cleanup_rc=1
 
 		info "Disconnect/reconnect CC lines to reconnect CCD"
-		dut_control servo_v4p1_uart_cmd:"cc off"
-		dut_control servo_v4p1_uart_cmd:"cc on"
+		dut_control servo_v4p1_uart_cmd:"cc off" || cleanup_rc=1
+		dut_control servo_v4p1_uart_cmd:"cc on" || cleanup_rc=1
 		print_or_run sleep 2
 	fi
 
@@ -890,15 +907,15 @@ cleanup() {
 		hold_reset=1
 	fi
 
-	servo_restore "${hold_reset}"
+	servo_restore "${hold_reset}" || cleanup_rc=1
 
 	if [ "${CHIP}" = "stm32" ] || [ "${CHIP}" = "npcx_uut" ]; then
-		dut_control "${MCU}"_boot_mode:off
+		dut_control "${MCU}"_boot_mode:off || cleanup_rc=1
 	fi
 
 	if servo_is_ccd; then
-		dut_control ccd_ec_boot_mode_uut:off
-		dut_control ccd_ec_boot_mode_bitbang:off
+		dut_control ccd_ec_boot_mode_uut:off || cleanup_rc=1
+		dut_control ccd_ec_boot_mode_bitbang:off || cleanup_rc=1
 	fi
 
 	if [[ "${hold_reset}" -eq 1 ]]; then
@@ -909,16 +926,21 @@ cleanup() {
 		# a PE_SNK_Hard_Reset VBUS drop.
 		print_or_run sleep 3
 	elif ! on_raiden || servo_has_cold_reset; then
-		ec_reset
+		ec_reset || cleanup_rc=1
 	fi
 
 	if [[ "${FLAGS_try_apshutdown}" == "${FLAGS_TRUE}" ]]; then
 		info "Attempting to shut down the AP..."
-		dut_control ec_uart_regexp:None
+		dut_control ec_uart_regexp:None || cleanup_rc=1
 		for (( i = 0; i < "${FLAGS_try_apshutdown_count}"; i++ )); do
-			dut_control ec_uart_cmd:apshutdown
+			dut_control ec_uart_cmd:apshutdown || cleanup_rc=1
 			sleep 1
 		done
+	fi
+
+	if [[ ${exit_status} -eq 0 && ${cleanup_rc} -ne 0 ]]; then
+		warn "Cleanup encountered errors; failing despite successful flash."
+		exit "${cleanup_rc}"
 	fi
 }
 
@@ -1305,6 +1327,7 @@ function servo_save() {
 
 function servo_restore() {
 	local hold_reset="${1:-0}"
+	local rc=0
 	info "Restoring servo settings..."
 	for ctrl in "${save[@]}"; do
 		if [[ -n "${ctrl}" ]]; then
@@ -1332,9 +1355,10 @@ function servo_restore() {
 					continue
 				fi
 			fi
-			dut_control "${ctrl}"
+			dut_control "${ctrl}" || rc=1
 		fi
 	done
+	return "${rc}"
 }
 
 function claim_pty() {
