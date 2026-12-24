@@ -59,6 +59,17 @@ class RtkFlasher(BaseEcFlasher):
             return
         logger.info("Using Realtek serial bootloader")
 
+        # Disable EC watchdog before disconnecting ec3po / resetting the EC
+        # (RTS5915 quirk b/502343064). ec_watchdog is write-only; post-flash
+        # EC reset re-enables the hardware watchdog, so no save/restore needed.
+        if self.servo.has_control("ec_watchdog"):
+            try:
+                self.servo.set("ec_watchdog", "off")
+            except ServoError as err:
+                logger.warning(
+                    "Failed to disable ec_watchdog: %s; continuing", err
+                )
+
         self.servo.set("ec_boot_mode", "on")
         self.servo.set_many([("cold_reset", "on"), ("cold_reset", "off")])
         time.sleep(0.3)

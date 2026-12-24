@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from flash.rtk_flasher import RtkFlasher
 from flash.servo_utils import ServoDriver
+from flash.servo_utils import ServoError
 
 
 def _open_same_bytes(*_args, **_kwargs) -> MagicMock:
@@ -282,6 +283,46 @@ class TestRtkFlasher(unittest.TestCase):
             self.servo.restore_state.call_args_list,
             [expected_restore, expected_restore],
         )
+
+    @patch("time.sleep")
+    def test_prepare_disables_ec_watchdog_before_boot_mode(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Disables ec_watchdog before ec_boot_mode and ec3po disconnect."""
+        self.servo.has_control.side_effect = lambda ctrl: ctrl == "ec_watchdog"
+        self.flasher.prepare_dut()
+        set_calls = self.servo.set.call_args_list
+        wdt_idx = set_calls.index(call("ec_watchdog", "off"))
+        boot_idx = set_calls.index(call("ec_boot_mode", "on"))
+        interp_idx = set_calls.index(call("ec_ec3po_interp_connect", "off"))
+        self.assertLess(wdt_idx, boot_idx)
+        self.assertLess(wdt_idx, interp_idx)
+
+    @patch("time.sleep")
+    def test_prepare_skips_or_tolerates_ec_watchdog_errors(
+        self, _mock_sleep: MagicMock
+    ) -> None:
+        """Skips ec_watchdog when unsupported and tolerates ServoError."""
+        self.servo.has_control.return_value = False
+        self.flasher.prepare_dut()
+        self.assertNotIn(
+            call("ec_watchdog", "off"), self.servo.set.call_args_list
+        )
+
+        self.servo.reset_mock()
+        self.servo.has_control.return_value = True
+
+        def _fail_watchdog(ctrl: str, _val: str) -> None:
+            if ctrl == "ec_watchdog":
+                raise ServoError("watchdog busy")
+
+        self.servo.set.side_effect = _fail_watchdog
+        with self.assertLogs("flash.rtk_flasher", level="WARNING") as logs:
+            self.flasher.prepare_dut()
+        self.assertTrue(
+            any("watchdog busy" in msg for msg in logs.output), logs.output
+        )
+        self.servo.set.assert_any_call("ec_boot_mode", "on")
 
 
 if __name__ == "__main__":

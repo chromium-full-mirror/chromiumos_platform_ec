@@ -142,6 +142,7 @@ class TestBashFlashEcHoldReset(unittest.TestCase):
             image_file = tmp_path / "ec.bin"
             image_file.write_bytes(b"\x00" * 64)
             (tmp_path / "npcx_monitor.bin").write_bytes(b"\x00" * 16)
+            (tmp_path / "rts5915_flash_upload.bin").write_bytes(b"\x00" * 16)
 
             supported_list = " ".join(supported_controls)
             failing_sets_list = " ".join(failing_sets)
@@ -198,7 +199,7 @@ if [[ "{int(fail_after_tool)}" -eq 0 ]] || grep -q '^TOOL ' "${{log_file}}"; the
 fi
 """
             _write_executable(bin_dir / "dut-control", dut_control_script)
-            for tool in ("uartupdatetool", "stm32mon", "iteflash"):
+            for tool in ("uartupdatetool", "stm32mon", "iteflash", "rtkupdate"):
                 _write_executable(
                     bin_dir / tool,
                     f"""#!/bin/bash
@@ -425,6 +426,60 @@ exit {tool_exit_code}
                 self.assertIn("Cleanup encountered errors", result.stderr)
             else:
                 self.assertNotIn("Cleanup encountered errors", result.stderr)
+
+    def test_rtk_uart_disables_ec_watchdog_before_claim_pty(self) -> None:
+        """Disables ec_watchdog before disconnecting ec3po on rtk_uart."""
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=rtk_uart"],
+            servo_type="servo_v4p1_with_ccd_ti50",
+            supported_controls=("cold_reset", "gsc_ec_reset", "ec_watchdog"),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        wdt_idx = calls.index("SET ec_watchdog:off")
+        interp_idx = calls.index("SET ec_ec3po_interp_connect:off")
+        rst_idx = calls.index("SET gsc_ec_reset:on")
+        self.assertLess(wdt_idx, interp_idx)
+        self.assertLess(wdt_idx, rst_idx)
+
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=rtk_uart"],
+            servo_type="servo_v4p1_with_ccd_ti50",
+            supported_controls=("cold_reset", "gsc_ec_reset"),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertNotIn("SET ec_watchdog:off", calls)
+
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=rtk_uart"],
+            servo_type="servo_v4p1_with_ccd_ti50",
+            supported_controls=("cold_reset", "gsc_ec_reset", "ec_watchdog"),
+            failing_sets=("ec_watchdog:off",),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("SET ec_watchdog:off", calls)
+        self.assertIn("Failed to disable ec_watchdog", result.stderr)
+
+    def test_rtk_uart_dual_servo_ccd_disables_prefixed_ec_watchdog(
+        self,
+    ) -> None:
+        """Uses active controller prefix for ec_watchdog on dual-servo."""
+        result, calls = self._run_bash_flash_ec(
+            ["--chip=rtk_uart"],
+            servo_type="servo_v4p1_with_servo_micro_and_ccd_gsc",
+            active_dut_controller="ccd_gsc",
+            supported_controls=(
+                "ccd_gsc.cold_reset",
+                "ccd_gsc.gsc_ec_reset",
+                "ccd_gsc.ec_watchdog",
+            ),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("INFO ccd_gsc.ec_watchdog", calls)
+        wdt_idx = calls.index("SET ccd_gsc.ec_watchdog:off")
+        interp_idx = calls.index("SET ccd_gsc.ec_ec3po_interp_connect:off")
+        rst_idx = calls.index("SET ccd_gsc.gsc_ec_reset:on")
+        self.assertLess(wdt_idx, interp_idx)
+        self.assertLess(wdt_idx, rst_idx)
 
     def test_hold_reset_fpmcu_skips_cold_reset_restore(self) -> None:
         """Holds fpmcu_reset and skips cold_reset:off (aliases fpmcu_reset)."""

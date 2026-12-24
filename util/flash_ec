@@ -2439,6 +2439,13 @@ function flash_rtk_uart() {
 
 	info "Using: RTK UART Update Tool"
 	info "${MCU} UART pty : ${EC_UART}"
+	# Disable EC watchdog before disconnecting ec3po and resetting EC
+	# (RTS5915 quirk b/502343064). ec_watchdog is write-only; post-flash
+	# ec_reset re-enables the hardware watchdog, so no save/restore needed.
+	if dut_has_control ec_watchdog; then
+		dut_control ec_watchdog:off || \
+			warn "Failed to disable ec_watchdog; continuing"
+	fi
 	claim_pty "${EC_UART}"
 
 	if [[ "${SERVO_TYPE}" =~ "ccd_cr50" ]] ; then
