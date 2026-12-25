@@ -13,6 +13,7 @@
 
 #include "flash_map_backend.h"
 #include "reg.h"
+#include "rtk_flame_protocol.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -20,25 +21,9 @@
  *      DEFINES
  *********************/
 
-#define RTS_MONITOR_UUT_TAG 0x4352544Bul
-#define RTS_MONITOR_HEADER_ADDR 0x20010000ul
-#define RTS_TEMP_DATA_ADDR 0x20020000ul
-#define RTS_CMD_SEL_ADDR 0x2005F000ul
-#define RTS_CMD_FLASH_READ 0xA5A5A5A5ul
-#define RTS_CMD_ERASE_ONLY 0x5A5A5A5Aul
-#define RTS_CMD_PROBE_CAP_OFFSET 0x50524F42ul
-#define RTS_CMD_PROBE_CAP_SIZE 0x00000000ul
-#define RTS_SPI_PROGRAMMING_FLAG 0x20018000ul
-
-#define WRITE_TO_FLASH_COMPLETE (1ul << 0)
-#define WRITE_TO_FLASH_VERIFIED (1ul << 1)
-#define FLASH_READ_COMPLETE (1ul << 2)
-
-#define RTK_FLAME_FEATURE_ERASE_ONLY (1ul << 0)
 #ifndef RTK_FLAME_VERSION_STR
 #define RTK_FLAME_VERSION_STR "unknown"
 #endif
-#define RTK_FLAME_METADATA_MAGIC 0x464C414Dul
 
 struct rtk_flame_metadata {
 	uint32_t magic;
@@ -46,17 +31,12 @@ struct rtk_flame_metadata {
 	uint32_t features;
 };
 
-const struct rtk_flame_metadata monitor_metadata
-	__attribute__((section(".rodata.metadata"))) = {
-		.magic = RTK_FLAME_METADATA_MAGIC,
-		.version = RTK_FLAME_VERSION_STR,
-		.features = RTK_FLAME_FEATURE_ERASE_ONLY,
-	};
-
-#define WRITE_TO_FLASH_ERASE_ERROR (0x10)
-#define WRITE_TO_FLASH_WRITE_ERROR (0x20)
-#define WRITE_TO_FLASH_NOT_ERASED_ERROR (0x30)
-#define WRITE_TO_FLASH_STATUS_REG_ERROR (0x40)
+const struct rtk_flame_metadata monitor_metadata __attribute__((
+	section(".rodata.metadata"))) = {
+	.magic = RTK_FLAME_METADATA_MAGIC,
+	.version = RTK_FLAME_VERSION_STR,
+	.features = RTK_FLAME_FEATURE_ERASE_ONLY | RTK_FLAME_FEATURE_CRC32,
+};
 
 /**********************
  *      TYPEDEFS
@@ -116,7 +96,12 @@ static void slowtmr_timeout_reach(uint8_t error_code);
  *   GLOBAL FUNCTIONS
  **********************/
 
-int spic_flash_upload(void)
+/*
+ * Pin the entry point to .startup_text (0x20010020) because the RTS5915
+ * bootrom hardcodes Packet B's jump target there; under -O0, static inline
+ * helpers in included headers otherwise land ahead of it in .text.
+ */
+int __attribute__((section(".startup_text"))) spic_flash_upload(void)
 {
 	uint32_t *flag_upload;
 	flag_upload = (uint32_t *)(RTS_SPI_PROGRAMMING_FLAG);
@@ -207,6 +192,36 @@ int spic_flash_upload(void)
 		*flag_upload |= FLASH_READ_COMPLETE;
 	} else if (*temp_to_load == RTS_CMD_ERASE_ONLY) {
 		ret = write_to_flash(flag_upload, spi_offset, sz_image, NULL);
+	} else if (*temp_to_load == RTS_CMD_ERASE_ONLY_CRC32 ||
+		   *temp_to_load == RTS_CMD_WRITE_CRC32) {
+		uint32_t cmd = *temp_to_load;
+		const uint8_t *buf = (cmd == RTS_CMD_WRITE_CRC32) ? image_base :
+								    NULL;
+		uint32_t expected_crc = *(volatile uint32_t *)RTS_CMD_CRC_ADDR;
+		/*
+		 * Reject bad SRAM/header before erasing SPI flash so a
+		 * bootrom Packet A timeout splice cannot corrupt flash.
+		 */
+		if (sz_image == 0 || sz_image > RTS_MAX_ROUND_SIZE ||
+		    (uintptr_t)image_base != RTS_TEMP_DATA_ADDR ||
+		    compute_round_crc32(cmd, (uint32_t)spi_offset, sz_image,
+					buf) != expected_crc) {
+			*flag_upload |= WRITE_TO_FLASH_CRC_ERROR;
+		} else {
+			ret = write_to_flash(flag_upload, spi_offset, sz_image,
+					     buf);
+			if ((*flag_upload & WRITE_TO_FLASH_VERIFIED) != 0) {
+				/*
+				 * Invalidate cached header size so replaying
+				 * the prior set_cmd_sel_crc() on the next
+				 * round cannot re-verify and silently skip it.
+				 */
+				((volatile struct monitor_header_tag *)
+					 RTS_MONITOR_HEADER_ADDR)
+					->size = RTS_MAX_ROUND_SIZE + 1;
+				*flag_upload |= WRITE_TO_FLASH_CRC_VERIFIED;
+			}
+		}
 	} else {
 		ret = write_to_flash(flag_upload, spi_offset, sz_image,
 				     image_base);

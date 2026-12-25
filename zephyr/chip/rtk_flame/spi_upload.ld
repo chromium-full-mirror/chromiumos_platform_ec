@@ -52,3 +52,7 @@ SECTIONS
     _sidata = _etext;
 
 }
+
+ASSERT(ADDR(.startup_text) == 0x20010020 &&
+       (spic_flash_upload == 0x20010020 || spic_flash_upload == 0x20010021),
+       "spic_flash_upload must start at 0x20010020");

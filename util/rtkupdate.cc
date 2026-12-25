@@ -8,6 +8,7 @@
  */
 
 #include "uart_utils.h"
+#include "zephyr/chip/rtk_flame/rtk_flame_protocol.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -46,6 +47,7 @@
 /* Retry count */
 #define SYNC_RETRY_CNT 3
 #define FLASH_RETRY_CNT 2
+#define ROUND_CRC_RETRY_CNT 5
 /*
  * Control ops retry up to 3x; read_bin() retries up to 5x per 4095-byte chunk
  * using set_cmd_sel_once() (avoiding nested retry multiplication), capping a
@@ -79,13 +81,6 @@
 	(64 - PACKET_HEADER_LENGTH - CHECKSUM_LENGTH) /* 56 bytes */
 #define RETRY_COUNT_FOR_SEND_PAGES 10
 
-#define RTS_CMD_FLASH_READ 0xA5A5A5A5ul
-#define RTS_CMD_ERASE_ONLY 0x5A5A5A5Aul
-#define RTS_CMD_PROBE_CAP_OFFSET 0x50524F42ul
-#define RTS_CMD_PROBE_CAP_SIZE 0x00000000ul
-#define RTK_FLAME_FEATURE_ERASE_ONLY (1ul << 0)
-#define RTK_FLAME_METADATA_MAGIC 0x464C414Dul
-
 /* Command type opcode */
 enum command_type {
 	SUCCESS_PROGRAM_TO_FLASH = 0x03,
@@ -115,6 +110,7 @@ static uint8_t tty_changed = TTY_NO_CHANGE;
 static int g_uart_fd;
 static int bootrom_timeouts;
 static int ctrl_retries;
+static int crc_retries;
 
 /* Function to calculate Tool-side checksum (sum of all bytes) */
 uint16_t calculate_checksum_tool(const unsigned char *data, size_t length)
@@ -477,18 +473,21 @@ static int send_upload_header_ack(int uart_fd, uint32_t sram_address,
  * Returns 0 on ACK, 1 on transient response timeout/mismatch, -1 on write
  * error.
  */
-static int set_cmd_sel_once(int uart_fd, uint32_t val)
+static int set_cmd_words_once(int uart_fd, const uint32_t *words, size_t count)
 {
-	uint32_t sram_address = SRAM_CMD_BASE_ADDRESS;
-	uint8_t data_buffer[4];
-	data_buffer[0] = val & 0xFF;
-	data_buffer[1] = (val >> 8) & 0xFF;
-	data_buffer[2] = (val >> 16) & 0xFF;
-	data_buffer[3] = (val >> 24) & 0xFF;
+	uint8_t data_buffer[8];
+
+	if (count == 0 || count > 2) {
+		return -1;
+	}
+
+	for (size_t i = 0; i < count; i++) {
+		rtk_flame_put_le32(&data_buffer[i * 4], words[i]);
+	}
 
 	uart_flush(uart_fd);
-	if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, 4, sram_address,
-			  data_buffer) != 0) {
+	if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, count * 4,
+			  SRAM_CMD_BASE_ADDRESS, data_buffer) != 0) {
 		return -1;
 	}
 	if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM, RESPONSE_TIMEOUT) !=
@@ -498,19 +497,101 @@ static int set_cmd_sel_once(int uart_fd, uint32_t val)
 	return 0;
 }
 
-/* Function: Set command selection address value (with retries) */
-int set_cmd_sel(int uart_fd, uint32_t val)
+static int set_cmd_words(int uart_fd, const uint32_t *words, size_t count)
 {
 	for (int attempt = 0; attempt <= CTRL_RETRY_CNT; attempt++) {
 		if (attempt > 0) {
 			ctrl_retries++;
 			usleep(200 * 1000);
 		}
-		int rc = set_cmd_sel_once(uart_fd, val);
+		int rc = set_cmd_words_once(uart_fd, words, count);
 		if (rc <= 0) {
 			return rc;
 		}
 	}
+	return -1;
+}
+
+static int set_cmd_sel_once(int uart_fd, uint32_t val)
+{
+	return set_cmd_words_once(uart_fd, &val, 1);
+}
+
+/* Function: Set command selection address value (with retries) */
+int set_cmd_sel(int uart_fd, uint32_t val)
+{
+	return set_cmd_words(uart_fd, &val, 1);
+}
+
+static int set_cmd_sel_crc(int uart_fd, uint32_t cmd, uint32_t crc)
+{
+	uint32_t words[2] = { cmd, crc };
+	return set_cmd_words(uart_fd, words, 2);
+}
+
+static int resync_uart(int uart_fd)
+{
+	usleep(100 * 1000);
+	uart_flush(uart_fd);
+	return uart_sync(uart_fd);
+}
+
+/*
+ * Invoke UPLOAD_FUNCTION_POINTER and read the 2-byte completion status.
+ * Returns 0 on status read, 1 on ACK timeout, 2 on status timeout, -1 on write
+ * error.
+ */
+static int exec_monitor(int uart_fd, unsigned char response[2])
+{
+	uart_flush(uart_fd);
+	if (send_packet_b(uart_fd, START_FRAME_TO_WRITE_TO_FLASH,
+			  UPLOAD_FUNCTION_POINTER) != 0) {
+		return -1;
+	}
+	if (wait_for_response(uart_fd, START_FRAME_TO_WRITE_TO_FLASH,
+			      RESPONSE_TIMEOUT) != 0) {
+		return 1;
+	}
+	if (read_exact(uart_fd, response, 2, 1000) != 0) {
+		return 2;
+	}
+	return 0;
+}
+
+/*
+ * Confirm CMD_SEL is armed to CRC-32 mode before round 0 using a zero-byte
+ * header (no-op for legacy erase/write/read paths). Once armed, the monitor
+ * rejects size=0 with 0x06 0x51 instead of returning 0x06 0x03/0x05 or
+ * replaying probe metadata.
+ */
+static int arm_crc32_mode(int uart_fd)
+{
+	for (int attempt = 0; attempt <= ROUND_CRC_RETRY_CNT; attempt++) {
+		if (attempt > 0) {
+			crc_retries++;
+			fprintf(stderr, "\nCRC-32 arm retry (%d/%d)\n", attempt,
+				ROUND_CRC_RETRY_CNT);
+			if (resync_uart(uart_fd) != 0) {
+				return -1;
+			}
+		}
+		if (send_upload_header_ack(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
+					   0, 0) != 0 ||
+		    set_cmd_sel_crc(uart_fd, RTS_CMD_WRITE_CRC32, 0) != 0) {
+			return -1;
+		}
+		unsigned char response[2];
+		int rc = exec_monitor(uart_fd, response);
+		if (rc < 0) {
+			return -1;
+		}
+		if (rc == 0 && response[0] == START_FRAME_TO_WRITE_TO_FLASH &&
+		    response[1] == WRITE_TO_FLASH_CRC_STATUS) {
+			return 0;
+		}
+	}
+	fprintf(stderr, "\nFailed to arm CRC-32 mode after %d retries\n",
+		ROUND_CRC_RETRY_CNT);
 	return -1;
 }
 
@@ -732,6 +813,153 @@ bool get_monitor_metadata(const char *monitor_file, char *version_str,
 }
 
 /* Function: Flash process to send data using Packet A */
+enum round_result {
+	ROUND_OK,
+	ROUND_RETRY_CRC,
+	ROUND_RETRY_LEGACY_OK,
+	ROUND_ERR,
+};
+
+static int upload_round(int uart_fd, uint32_t spi_addr,
+			const unsigned char *buf, size_t data_size,
+			size_t total_sent, size_t page, bool erase_only,
+			bool use_crc32)
+{
+	DBG_PRINT("Sending upload header for new round\n");
+	if (send_upload_header_ack(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
+				   spi_addr, data_size) != 0) {
+		fprintf(stderr,
+			"\nFailed to receive expected response for upload header\n");
+		return -1;
+	}
+
+	if (erase_only) {
+		DBG_PRINT("Block all 0xFF, sending erase only command\n");
+	} else {
+		for (size_t i = 0, sent = 0;
+		     i < PAGES_PER_ROUND && sent < data_size; i++) {
+			size_t page_bytes = data_size - sent > PAGE_SIZE ?
+						    PAGE_SIZE :
+						    data_size - sent;
+			if (send_page_from_buf(uart_fd, &buf[sent], page_bytes,
+					       SRAM_BASE_ADDRESS +
+						       (i * PAGE_SIZE),
+					       &total_sent, &page) != 0) {
+				return -1;
+			}
+			sent += page_bytes;
+		}
+	}
+
+	if (use_crc32) {
+		uint32_t cmd = erase_only ? RTS_CMD_ERASE_ONLY_CRC32 :
+					    RTS_CMD_WRITE_CRC32;
+		uint32_t crc = compute_round_crc32(cmd, spi_addr,
+						   (uint32_t)data_size,
+						   erase_only ? NULL : buf);
+		return set_cmd_sel_crc(uart_fd, cmd, crc);
+	}
+	return set_cmd_sel(uart_fd, erase_only ? RTS_CMD_ERASE_ONLY : 0);
+}
+
+static enum round_result execute_flash_round(int uart_fd, uint32_t spi_addr,
+					     size_t round_idx, bool use_crc32)
+{
+	unsigned char expected_ok = use_crc32 ? (SUCCESS_PROGRAM_TO_FLASH |
+						 WRITE_TO_FLASH_CRC_VERIFIED) :
+						SUCCESS_PROGRAM_TO_FLASH;
+
+	for (int attempt = 0; attempt <= FLASH_RETRY_CNT; attempt++) {
+		if (attempt > 0) {
+			usleep(100 * 1000);
+		}
+		DBG_PRINT(
+			"Round %zu complete, sending function pointer to EC.\n",
+			round_idx);
+		unsigned char response[2];
+		int rc = exec_monitor(uart_fd, response);
+		if (rc < 0) {
+			return ROUND_ERR;
+		}
+		if (rc == 1) {
+			ERR_PRINT(
+				"\nFailed to receive expected response (first 0x06)\n");
+			if (attempt == FLASH_RETRY_CNT) {
+				printf("\nFailed to retry request EC to execute frame.\n");
+			}
+			continue;
+		}
+		if (rc == 2) {
+			ERR_PRINT(
+				"\nexpected 0x06 0x%02X response, received: no data\n",
+				expected_ok);
+			continue;
+		}
+		if (response[0] == START_FRAME_TO_WRITE_TO_FLASH) {
+			if (response[1] == expected_ok) {
+				return ROUND_OK;
+			}
+			if (use_crc32 &&
+			    response[1] == WRITE_TO_FLASH_CRC_STATUS) {
+				return ROUND_RETRY_CRC;
+			}
+			if (use_crc32 &&
+			    response[1] == SUCCESS_PROGRAM_TO_FLASH) {
+				return ROUND_RETRY_LEGACY_OK;
+			}
+		}
+		ERR_PRINT(
+			"\nOffset 0x%0x: expected 0x06 0x%02X response, received: 0x%X 0x%X\n",
+			spi_addr, expected_ok, response[0], response[1]);
+		if (attempt == FLASH_RETRY_CNT) {
+			fprintf(stderr,
+				"\n Failed to retry receive frame result.\n");
+		}
+	}
+	return ROUND_ERR;
+}
+
+static int flash_round(int uart_fd, uint32_t spi_addr, const unsigned char *buf,
+		       size_t data_size, size_t total_sent, size_t page,
+		       bool erase_only, bool use_crc32)
+{
+	int max_retries = use_crc32 ? ROUND_CRC_RETRY_CNT : 0;
+
+	for (int attempt = 0;; attempt++) {
+		if (upload_round(uart_fd, spi_addr, buf, data_size, total_sent,
+				 page, erase_only, use_crc32) != 0) {
+			return -1;
+		}
+		enum round_result rc = execute_flash_round(
+			uart_fd, spi_addr, page / PAGES_PER_ROUND, use_crc32);
+		if (rc == ROUND_OK) {
+			return 0;
+		}
+		if (rc == ROUND_ERR) {
+			return -1;
+		}
+		const char *reason = (rc == ROUND_RETRY_LEGACY_OK) ?
+					     "unexpected legacy 0x03 response" :
+					     "SRAM CRC mismatch";
+		if (attempt >= max_retries) {
+			fprintf(stderr, "\nOffset 0x%X: %s after %d retries\n",
+				spi_addr, reason, max_retries);
+			return -1;
+		}
+		crc_retries++;
+		fprintf(stderr,
+			"\nOffset 0x%X: %s (attempt %d/%d), re-uploading round\n",
+			spi_addr, reason, attempt + 1, max_retries);
+		if (resync_uart(uart_fd) != 0) {
+			return -1;
+		}
+		if (rc == ROUND_RETRY_LEGACY_OK &&
+		    arm_crc32_mode(uart_fd) != 0) {
+			return -1;
+		}
+	}
+}
+
 int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 {
 	FILE *file = fopen(file_name, "rb");
@@ -745,9 +973,11 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 
 	printf("Flash operation initiated\n");
 	ctrl_retries = 0;
+	crc_retries = 0;
 	char monitor_version[32] = "";
 	uint32_t monitor_features = 0;
 	bool monitor_supports_erase_only = false;
+	bool monitor_supports_crc32 = false;
 
 	if (!probe_monitor(uart_fd, monitor_version, sizeof(monitor_version),
 			   &monitor_features)) {
@@ -765,6 +995,18 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 		printf("Erase-only mode for blank sectors enabled\n");
 	} else {
 		printf("Erase-only mode for blank sectors disabled (legacy monitor)\n");
+	}
+
+	monitor_supports_crc32 = (monitor_features & RTK_FLAME_FEATURE_CRC32) !=
+				 0;
+	if (monitor_supports_crc32) {
+		if (arm_crc32_mode(uart_fd) != 0) {
+			fclose(file);
+			return -1;
+		}
+		printf("Per-round CRC-32 verification enabled\n");
+	} else {
+		printf("Per-round CRC-32 verification disabled (legacy monitor)\n");
 	}
 
 	size_t total_bytes_sent = 0;
@@ -816,119 +1058,15 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 			}
 		}
 
-		/* Send upload header packet to inform EC of the remaining data
-		 * size */
-		DBG_PRINT("Sending upload header for new round\n");
-		if (send_upload_header_ack(uart_fd, UPLOAD_HEADER_SRAM_ADDRESS,
-					   upload_header_spi_address,
-					   data_size_to_write) != 0) {
-			fprintf(stderr,
-				"\nFailed to receive expected response for upload header\n");
+		bool use_erase_only = all_ff && monitor_supports_erase_only;
+		if (flash_round(uart_fd, upload_header_spi_address,
+				round_buffer, bytes_read, total_bytes_sent,
+				page, use_erase_only,
+				monitor_supports_crc32) != 0) {
 			goto flash_err;
 		}
-
-		if (all_ff && monitor_supports_erase_only) {
-			DBG_PRINT(
-				"Block all 0xFF, sending erase only command\n");
-			if (set_cmd_sel(uart_fd, RTS_CMD_ERASE_ONLY) != 0) {
-				goto flash_err;
-			}
-		} else {
-			if (set_cmd_sel(uart_fd, 0x00000000) != 0) {
-				goto flash_err;
-			}
-			size_t round_bytes_sent = 0;
-			for (size_t i = 0; i < PAGES_PER_ROUND &&
-					   round_bytes_sent < bytes_read;
-			     i++) {
-				uint32_t sram_address =
-					SRAM_BASE_ADDRESS + (i * PAGE_SIZE);
-
-				size_t page_bytes =
-					bytes_read - round_bytes_sent >
-							PAGE_SIZE ?
-						PAGE_SIZE :
-						bytes_read - round_bytes_sent;
-
-				/* Just send pages to EC's ram from buffer */
-				if (send_page_from_buf(
-					    uart_fd,
-					    &round_buffer[round_bytes_sent],
-					    page_bytes, sram_address,
-					    &total_bytes_sent, &page) != 0) {
-					goto flash_err;
-				}
-				round_bytes_sent += page_bytes;
-			}
-		}
-
-		bool success = false;
-		uint8_t retry_round = 0;
-		while (!success) {
-			/* Send Packet B to request EC to move data, even if
-			 * this round is not full 16 pages */
-			retry_round++;
-			DBG_PRINT(
-				"Round %zu complete, sending function pointer to EC.\n",
-				page / PAGES_PER_ROUND);
-			if (send_packet_b(uart_fd,
-					  START_FRAME_TO_WRITE_TO_FLASH,
-					  UPLOAD_FUNCTION_POINTER) != 0) {
-				goto flash_err;
-			}
-
-			/* Wait for EC to respond with 0x06 (acknowledgment for
-			 * function pointer) */
-			if (wait_for_response(uart_fd, 0x06,
-					      RESPONSE_TIMEOUT) != 0) {
-				ERR_PRINT(
-					"\nFailed to receive expected response (first 0x06)\n");
-
-				if (retry_round > FLASH_RETRY_CNT) {
-					printf("\nFailed to retry request EC to execute frame.\n");
-					goto flash_err;
-				}
-				usleep(100 * 1000);
-				continue;
-			}
-
-			/* Wait for EC to respond with 0x06 0x03 (execution
-			 * success) */
-			unsigned char response[2];
-			int ret = read_exact(uart_fd, response, 2, 1000);
-			if (ret != 0) {
-				ERR_PRINT(
-					"\nexpected 0x06 0x03 response, received: no data\n");
-				if (retry_round > FLASH_RETRY_CNT) {
-					goto flash_err;
-				}
-				usleep(100 * 1000);
-				continue;
-			}
-			if ((response[0] != START_FRAME_TO_WRITE_TO_FLASH) ||
-			    (response[1] != SUCCESS_PROGRAM_TO_FLASH)) {
-				ERR_PRINT(
-					"\nOffset 0x%0x: expected 0x06 0x03 response, received: 0x%X 0x%X\n",
-					upload_header_spi_address, response[0],
-					response[1]);
-				if (retry_round > FLASH_RETRY_CNT) {
-					fprintf(stderr,
-						"\n Failed to retry receive frame result.\n");
-					goto flash_err;
-				}
-				usleep(100 * 1000);
-				continue;
-			}
-			/* Flash write was successful, continue to next chunk.
-			 */
-			success = true;
-		}
-		if (all_ff && monitor_supports_erase_only) {
-			// Restore CMD_SEL to default 0
-			set_cmd_sel(uart_fd, 0x00000000);
-			total_bytes_sent += bytes_read;
-			page += (bytes_read + PAGE_SIZE - 1) / PAGE_SIZE;
-		}
+		total_bytes_sent += bytes_read;
+		page += (bytes_read + PAGE_SIZE - 1) / PAGE_SIZE;
 		/* Update SPI address for next round */
 		upload_header_spi_address += SPI_INCREMENT;
 		DBG_PRINT("EC successfully processed function pointer.\n");
@@ -938,9 +1076,12 @@ int flash(int uart_fd, uint32_t spi_start, const char *file_name)
 		}
 	}
 
+	if (monitor_supports_crc32 || monitor_supports_erase_only) {
+		set_cmd_sel(uart_fd, 0x00000000);
+	}
 	printf("\nFlash operation finished.\n");
-	printf("Retries: bootrom_timeouts=%d, ctrl=%d\n", bootrom_timeouts,
-	       ctrl_retries);
+	printf("Retries: bootrom_timeouts=%d, ctrl=%d, crc=%d\n",
+	       bootrom_timeouts, ctrl_retries, crc_retries);
 	fclose(file);
 	return 0;
 
