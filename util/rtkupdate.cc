@@ -70,6 +70,13 @@
 #define PAGE_SIZE 256 /* 256 bytes per page */
 #define PAGES_PER_ROUND 16 /* 16 pages per round */
 #define MAX_PACKET_A_SIZE (PACKET_HEADER_LENGTH + PAGE_SIZE + CHECKSUM_LENGTH)
+/*
+ * Keep Packet A wire frames <= 64 bytes so servod's stm32uart TX loop sends
+ * each packet in one 64-byte USB bulk transfer without inserting inter-chunk
+ * delays that trigger the RTS5915 bootrom's mid-packet RX timeout.
+ */
+#define MAX_PACKET_A_DATA_SIZE \
+	(64 - PACKET_HEADER_LENGTH - CHECKSUM_LENGTH) /* 56 bytes */
 #define RETRY_COUNT_FOR_SEND_PAGES 10
 
 #define RTS_CMD_FLASH_READ 0xA5A5A5A5ul
@@ -511,39 +518,46 @@ int send_page_from_buf(int uart_fd, const unsigned char *data_buffer,
 		       size_t bytes_to_send, uint32_t sram_address,
 		       size_t *total_bytes_sent, size_t *page)
 {
-	int retry_count = 0;
-
 	if (bytes_to_send == 0) {
 		return 0;
 	}
 
-	while (1) {
-		retry_count++;
-		uart_flush(uart_fd);
+	for (size_t offset = 0; offset < bytes_to_send;) {
+		size_t chunk_size = bytes_to_send - offset >
+						    MAX_PACKET_A_DATA_SIZE ?
+					    MAX_PACKET_A_DATA_SIZE :
+					    bytes_to_send - offset;
+		int retry_count = 0;
 
-		DBG_PRINT("Page %zu, try %d time.\n", *page + 1, retry_count);
+		while (1) {
+			retry_count++;
+			uart_flush(uart_fd);
 
-		/* Send this page's data */
-		if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, bytes_to_send,
-				  sram_address, data_buffer) != 0) {
-			return -1;
+			DBG_PRINT("Page %zu (+%zu, %zuB), try %d time.\n",
+				  *page + 1, offset, chunk_size, retry_count);
+
+			if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM,
+					  chunk_size, sram_address + offset,
+					  &data_buffer[offset]) != 0) {
+				return -1;
+			}
+
+			/* Wait for EC to respond with 0x09 (ACK) */
+			if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
+					      RESPONSE_TIMEOUT) == 0) {
+				break;
+			}
+
+			if (retry_count > RETRY_COUNT_FOR_SEND_PAGES) {
+				ERR_PRINT(
+					"Failed to receive expected response for data page %zu (+%zu)\n",
+					*page + 1, offset);
+				return -1;
+			}
+
+			sleep(1);
 		}
-
-		/* Wait for EC to respond with 0x09
-		 * (acknowledgment for this page) */
-		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
-				      RESPONSE_TIMEOUT) == 0) {
-			break;
-		}
-
-		if (retry_count > RETRY_COUNT_FOR_SEND_PAGES) {
-			ERR_PRINT(
-				"Failed to receive expected response for data page %zu\n",
-				*page + 1);
-			return -1;
-		}
-
-		sleep(1);
+		offset += chunk_size;
 	}
 
 	*total_bytes_sent += bytes_to_send;
@@ -559,7 +573,6 @@ int send_pages(int uart_fd, FILE *file, uint32_t sram_address,
 	       size_t *total_bytes_sent, size_t *page)
 {
 	unsigned char data_buffer[PAGE_SIZE];
-	int retry_count = 0;
 	size_t bytes_read = fread(data_buffer, 1, PAGE_SIZE, file);
 
 	if (bytes_read == 0) {
@@ -570,41 +583,8 @@ int send_pages(int uart_fd, FILE *file, uint32_t sram_address,
 		return -1;
 	}
 
-	while (1) {
-		retry_count++;
-		uart_flush(uart_fd);
-
-		DBG_PRINT("Page %zu, try %d time.\n", *page + 1, retry_count);
-
-		/* Send this page's data */
-		if (send_packet_a(uart_fd, WRITE_DATA_TO_SRAM, bytes_read,
-				  sram_address, data_buffer) != 0) {
-			return -1;
-		}
-
-		/* Wait for EC to respond with 0x09
-		 * (acknowledgment for this page) */
-		if (wait_for_response(uart_fd, WRITE_DATA_TO_SRAM,
-				      RESPONSE_TIMEOUT) == 0) {
-			break;
-		}
-
-		if (retry_count > RETRY_COUNT_FOR_SEND_PAGES) {
-			ERR_PRINT(
-				"Failed to receive expected response for data page %zu\n",
-				*page + 1);
-			return -1;
-		}
-
-		sleep(1);
-	}
-
-	*total_bytes_sent += bytes_read;
-	DBG_PRINT("Page %zu sent successfully. Total bytes sent: %zu\n",
-		  *page + 1, *total_bytes_sent);
-	(*page)++;
-
-	return 0;
+	return send_page_from_buf(uart_fd, data_buffer, bytes_read,
+				  sram_address, total_bytes_sent, page);
 }
 
 bool probe_monitor(int uart_fd, char *version_str, size_t version_len,
