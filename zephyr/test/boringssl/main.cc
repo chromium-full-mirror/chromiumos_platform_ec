@@ -6,6 +6,8 @@
 #define _DEFAULT_SOURCE /* Needed for getentropy */
 #endif
 
+#include <stdlib.h>
+
 #include <zephyr/ztest_assert.h>
 #include <zephyr/ztest_test.h>
 
@@ -13,7 +15,10 @@
 #include <openssl/rand.h>
 #include <unistd.h> /* getentropy */
 
+namespace bssl
+{
 void CRYPTO_sysrand(uint8_t *out, size_t requested);
+}
 
 ZTEST_SUITE(boringssl_crypto, NULL, NULL, NULL, NULL, NULL);
 
@@ -44,9 +49,14 @@ ZTEST(boringssl_crypto, test_rand_large_request)
 	 * request more.
 	 */
 	const int buf_size = UINT16_MAX + 1;
-	uint8_t *buffer = calloc(buf_size, 1);
-	uint8_t *zeroes = calloc(buf_size, 1);
+	uint8_t *buffer = static_cast<uint8_t *>(calloc(buf_size, 1));
+	uint8_t *zeroes = static_cast<uint8_t *>(calloc(buf_size, 1));
 
-	CRYPTO_sysrand(buffer, buf_size);
-	zassert_true(memcmp(buffer, zeroes, buf_size) != 0);
+	zassert_not_null(buffer);
+	zassert_not_null(zeroes);
+	bssl::CRYPTO_sysrand(buffer, buf_size);
+	const int cmp = memcmp(buffer, zeroes, buf_size);
+	free(buffer);
+	free(zeroes);
+	zassert_true(cmp != 0);
 }
