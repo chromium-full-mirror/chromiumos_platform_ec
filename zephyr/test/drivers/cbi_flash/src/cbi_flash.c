@@ -102,6 +102,40 @@ ZTEST(cbi_flash, test_cbi_flash_is_write_protected_when_ro_protected)
 	gpio_wp_l_set(0);
 }
 
+ZTEST(cbi_flash, test_cbi_flash_is_write_protected_when_all_protected)
+{
+	cros_flash_init(cros_flash_dev);
+
+	/* HW WP = 0, ALL_NOW = 1 */
+	gpio_wp_l_set(1);
+	zassert_ok(crec_flash_physical_protect_now(true));
+	zassert_true(cbi_config->drv->is_protected());
+
+	const uint8_t data[] = "SKU ABC";
+
+	struct actual_set_params {
+		struct ec_params_set_cbi params;
+		uint8_t actual_data[ARRAY_SIZE(data)];
+	};
+
+	struct actual_set_params hc_set_params = {
+		.params = {
+		.tag = CBI_TAG_SKU_ID,
+		.flag = CBI_SET_INIT,
+		.size = ARRAY_SIZE(data),
+		},
+	};
+	struct host_cmd_handler_args set_args = BUILD_HOST_COMMAND_PARAMS(
+		EC_CMD_SET_CROS_BOARD_INFO, 0, hc_set_params);
+
+	memcpy(hc_set_params.params.data, data, ARRAY_SIZE(data));
+
+	zassert_equal(host_command_process(&set_args), EC_RES_ACCESS_DENIED);
+
+	cros_flash_emul_protect_reset();
+	gpio_wp_l_set(0);
+}
+
 ZTEST(cbi_flash, test_cbi_flash_is_write_protected_false)
 {
 	system_is_locked_fake.return_val = 0;
