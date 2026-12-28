@@ -15,6 +15,7 @@ import pytest
 import zmake.modules
 import zmake.output_packers
 import zmake.project
+import zmake.util
 
 
 board_names = st.text(alphabet=set(string.ascii_lowercase) | {"_"}, min_size=1)
@@ -350,6 +351,67 @@ another = some_variant.variant(
         tmp_path / "gpio.dts",
         tmp_path / "another.dts",
     ]
+
+
+@pytest.mark.parametrize(
+    ("create_module", "missing_checkout", "expected_skip"),
+    [
+        (True, False, False),
+        (False, False, True),
+        (False, True, True),
+    ],
+)
+def test_register_mtkscp_project_availability(
+    tmp_path, monkeypatch, create_module, missing_checkout, expected_skip
+):
+    """Test register_mtkscp_project sets defaults and skip_build_all."""
+    checkout = tmp_path / "cros"
+    if create_module:
+        module_yml = (
+            checkout
+            / "src"
+            / "third_party"
+            / "zephyr"
+            / "mtk_scp"
+            / "zephyr"
+            / "module.yml"
+        )
+        module_yml.parent.mkdir(parents=True)
+        module_yml.write_text("name: mtk_scp\n", encoding="utf-8")
+
+    def fake_locate():
+        if missing_checkout:
+            raise FileNotFoundError("no checkout")
+        return checkout
+
+    monkeypatch.setattr(zmake.util, "locate_cros_checkout", fake_locate)
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    (proj_dir / "BUILD.py").write_text(
+        """
+register_mtkscp_project(
+    project_name="scp-test",
+    zephyr_board="mtk_scp_board",
+)
+register_mtkscp_project(
+    project_name="scp-override",
+    zephyr_board="mtk_scp_board",
+    modules=["mtk_scp", "ec", "pigweed"],
+    skip_build_all=False,
+)
+""",
+        encoding="utf-8",
+    )
+    projects = zmake.project.find_projects([proj_dir])
+    cfg = projects["scp-test"].config
+    assert cfg.supported_toolchains == ["coreboot-sdk", "zephyr"]
+    assert cfg.output_packer is zmake.output_packers.ElfPacker
+    assert cfg.modules == ["mtk_scp", "ec"]
+    assert cfg.skip_build_all is expected_skip
+
+    override = projects["scp-override"].config
+    assert override.modules == ["mtk_scp", "ec", "pigweed"]
+    assert override.skip_build_all is False
 
 
 @pytest.mark.parametrize(

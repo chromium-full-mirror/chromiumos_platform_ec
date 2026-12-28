@@ -7,6 +7,7 @@
 import os
 
 from zmake import signers  # pylint: disable=unused-import
+import zmake.modules
 import zmake.output_packers
 import zmake.util
 
@@ -112,3 +113,20 @@ def register_rtk_project(**kwargs):
     kwargs.setdefault("output_packer", zmake.output_packers.RTKBinmanPacker)
     kwargs.setdefault("modules", ["cmsis_6", "ec"])
     return register_raw_project(**kwargs)
+
+
+def register_mtkscp_project(**kwargs):
+    """Register a MediaTek SCP project loaded by the AP as an ELF image."""
+    kwargs.setdefault("supported_toolchains", ["coreboot-sdk", "zephyr"])
+    kwargs.setdefault("output_packer", zmake.output_packers.ElfPacker)
+    kwargs.setdefault("modules", ["mtk_scp", "ec"])
+    # Public checkouts lack the SCP SoC and drivers. Keep explicit builds
+    # registered so zmake can report the missing module by name.
+    try:
+        checkout = zmake.util.locate_cros_checkout()
+        module = zmake.modules.third_party_module("mtk_scp", checkout)
+        available = (module / "zephyr" / "module.yml").is_file()
+    except FileNotFoundError:
+        available = False
+    kwargs.setdefault("skip_build_all", not available)
+    return _register_project(**kwargs)
