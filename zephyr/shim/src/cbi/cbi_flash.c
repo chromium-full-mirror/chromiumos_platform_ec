@@ -47,7 +47,8 @@ test_mockable_static int flash_load(uint8_t offset, uint8_t *data, int len)
 static int flash_is_write_protected(void)
 {
 	return system_is_locked() ||
-	       (crec_flash_get_protect() & EC_FLASH_PROTECT_RO_NOW);
+	       (crec_flash_get_protect() &
+		(EC_FLASH_PROTECT_RO_NOW | EC_FLASH_PROTECT_ALL_NOW));
 }
 
 static int flash_store(uint8_t *cbi)
