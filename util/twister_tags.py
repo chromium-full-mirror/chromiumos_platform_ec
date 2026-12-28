@@ -27,6 +27,9 @@ import yaml  # pylint: disable=import-error
 
 TAG_TO_DESCRIPTION = {
     "common": "Directly test shared code in the ec/common dir",
+    "flash_required": (
+        "Tests that must be programmed to flash rather than run from SRAM"
+    ),
     "host_cmd": "EC host command related tests",
     "mkbp": "Testing the MKBP (Matrix Keyboard Protocol) stack",
     "system": "Directly test functions in common/system.c or shim/src/system.c",
