@@ -200,25 +200,16 @@ DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, pb_chipset_shutdown,
 /**
  * Handle button ignore logic for power button.
  *
- * Only ignore presses while the AP is in S0 so a latched BTN_IGN signal cannot
- * delay wake or power-on.
- *
- * @param pressed   Current power button state (1 for pressed, 0 for released).
+ * @param should_ignore Whether the current press should be suppressed.
  * @return Remaining microseconds to ignore the press.
  */
-static int btn_ign_in_get_remaining_time(int pressed)
+static int btn_ign_in_get_remaining_time(bool should_ignore)
 {
 	static timestamp_t ign_start_time;
 
 	int ignore_us = 0;
 
-	/*
-	 * Do not start ignoring a press that was already reported (e.g.
-	 * started in S3/S0ix and still held on wake into S0).
-	 */
-	if (pressed && !debounced_power_pressed &&
-	    chipset_in_state(CHIPSET_STATE_ON) &&
-	    gpio_pin_get_dt(GPIO_DT_FROM_ALIAS(gpio_btn_ign_in)) == 1) {
+	if (should_ignore) {
 		if (ign_start_time.val == 0) {
 			ign_start_time = get_time();
 		}
@@ -288,7 +279,17 @@ test_export_static void power_button_change_deferred(void)
 #endif /* CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD */
 
 #ifdef CONFIG_PLATFORM_EC_BTN_IGN_IN
-	int ignore_us = btn_ign_in_get_remaining_time(new_pressed);
+	/*
+	 * Only ignore presses while the AP is in S0 so a latched BTN_IGN signal
+	 * cannot delay wake or power-on, and do not start ignoring a press that
+	 * was already reported (e.g. started in S3/S0ix and still held on wake
+	 * into S0).
+	 */
+	bool should_ignore =
+		new_pressed && !debounced_power_pressed &&
+		chipset_in_state(CHIPSET_STATE_ON) &&
+		gpio_pin_get_dt(GPIO_DT_FROM_ALIAS(gpio_btn_ign_in)) == 1;
+	int ignore_us = btn_ign_in_get_remaining_time(should_ignore);
 
 	if (ignore_us > 0) {
 		hook_call_deferred(&power_button_change_deferred_data,
