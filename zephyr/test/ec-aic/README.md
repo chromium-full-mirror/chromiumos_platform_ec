@@ -94,10 +94,13 @@ To run the tests from SRAM, append the `--sram` flag.
 ```
 
 Note that any test binaries that use `sysjump` or have other dependencies on
-the SPI flash should not use the `--sram` option.
+the SPI flash should not use the `--sram` option. `./dagwood --sram` also passes
+`-e flash_required` to Twister so tests tagged `flash_required` are skipped
+without configuring them.
 
-The `--sram` option is ignored if the EC architecture doesn't support loading
-directly into SRAM.
+The SRAM flash flag and snippet are ignored if the EC architecture doesn't
+support loading directly into SRAM (such as ITE), though `-e flash_required`
+still excludes `flash_required` tests (including explicit `-s` selections).
 
 ## Running tests on multiple Dagwood boards
 
@@ -143,13 +146,14 @@ Flashing the EC and running the tests requires the `--device-testing` and the
 
 ### Running the tests from SRAM
 To run the tests from SRAM manually, use the same twister command but add the
-`-r` parameter to the `../dagwood/flash.py` script and apply the SRAM
-configuration snippet. This snippet parameter is automatically ignored if the
-platform doesn't support the snippet.
+`-r` parameter to the `../dagwood/flash.py` script, apply the SRAM configuration
+snippet, and exclude tests tagged `flash_required`. This snippet parameter is
+automatically ignored if the platform doesn't support the snippet.
 
 ```bash
 ./twister -ivc -s aic.i2c --toolchain=coreboot-sdk \
   -x=SNIPPET=sram-only \
+  -e flash_required \
   -p npcx9/npcx9m7f \
   --device-testing --device-serial /dev/ttyACM1 \
   --flash-command="../dagwood/flash.py,-r" --device-flash-timeout 60

@@ -18,6 +18,8 @@ DAGWOOD_DIR = Path(__file__).resolve().parents[2] / "dagwood"
 if str(DAGWOOD_DIR) not in sys.path:
     sys.path.append(str(DAGWOOD_DIR))
 
+FLASH_REQUIRED_TAG = "flash_required"
+
 # pylint: disable=import-error, wrong-import-position
 import dagwood_utils
 
@@ -60,7 +62,10 @@ def add_common_args(parser: argparse.ArgumentParser):
         "-r",
         "--sram",
         action="store_true",
-        help="Run tests from SRAM (adds -r to flash command).",
+        help=(
+            "Run tests from SRAM (adds -r to flash command and excludes "
+            "flash_required tests)."
+        ),
     )
     parser.add_argument(
         "-b",
@@ -158,7 +163,7 @@ def get_twister_args(
             twister_args.append(f"--pytest-args=--board-id={board_id}")
 
     if getattr(args, "sram", False):
-        twister_args.append("-x=SNIPPET=sram-only")
+        twister_args.extend(["-x=SNIPPET=sram-only", "-e", FLASH_REQUIRED_TAG])
 
     if extra_args:
         cleaned_extra_args = []

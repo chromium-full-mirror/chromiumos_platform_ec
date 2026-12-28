@@ -48,6 +48,8 @@ class TestDagwoodTestLib(unittest.TestCase):
         self.assertIn("-s", twister_args)
         self.assertIn("aic.fan", twister_args)
         self.assertNotIn("--hardware-map", twister_args)
+        self.assertNotIn("-e", twister_args)
+        self.assertNotIn("flash_required", twister_args)
 
     @mock.patch("dagwood_test_lib.dagwood_utils")
     def test_hardware_map(self, mock_dagwood_utils):
@@ -223,6 +225,8 @@ class TestDagwoodTestLib(unittest.TestCase):
 
         self.assertIn("-x=SNIPPET=sram-only", twister_args)
         self.assertIn("../dagwood/flash.py,-r", twister_args)
+        exclude_idx = twister_args.index("-e")
+        self.assertEqual(twister_args[exclude_idx + 1], "flash_required")
 
 
 if __name__ == "__main__":
