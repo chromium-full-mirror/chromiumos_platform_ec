@@ -620,6 +620,37 @@ ZTEST(btn_ign_in, test_btn_ign_reset_on_eat_next_release_update_suppress_state)
 
 	assert_fresh_ignore_window();
 }
+
+ZTEST(btn_ign_in, test_eat_next_release_cleared_on_forwarded_press)
+{
+	/* Start an ignored press in S0, then suspend while held. */
+	assert_btn_ign();
+	set_power_button_gpio(true);
+	zassert_equal(1, power_button_signal_asserted(),
+		      "Power button signal should be asserted");
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored at window start");
+	current_chipset_state = CHIPSET_STATE_SUSPEND;
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+
+	/*
+	 * Simulate a contact bounce while held in suspend: the press is
+	 * forwarded and must clear eat_next_release so the matching release is
+	 * not swallowed.
+	 */
+	power_button_change_deferred();
+	zassert_equal(1, power_button_is_pressed(),
+		      "Bounce press in suspend should be forwarded");
+	zassert_equal(1, press_count, "Expected one press event");
+
+	set_power_button_gpio(false);
+	power_button_change_deferred();
+	zassert_equal(0, power_button_is_pressed(),
+		      "Release after forwarded press should clear state");
+	zassert_equal(1, release_count,
+		      "Release after forwarded press must not be swallowed");
+}
 #endif /* CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD */
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);

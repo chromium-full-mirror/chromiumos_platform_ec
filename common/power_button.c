@@ -340,6 +340,11 @@ test_export_static void power_button_change_deferred(void)
 
 	debounced_power_pressed = new_pressed;
 	power_button_is_stable = 1;
+#ifdef CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD
+	if (new_pressed) {
+		eat_next_release = false;
+	}
+#endif
 
 	CPRINTS("%s %s", power_button.name,
 		new_pressed ? "pressed" : "released");
