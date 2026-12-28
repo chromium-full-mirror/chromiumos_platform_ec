@@ -134,15 +134,9 @@ static void hash_next_chunk(size_t size)
 #endif
 }
 
-static void vboot_hash_all_chunks(void)
+static void vboot_hash_finish(void)
 {
 	char str_buf[hex_str_buf_size(SHA256_PRINT_SIZE)];
-
-	do {
-		size_t size = min(CHUNK_SIZE, data_size - curr_pos);
-		hash_next_chunk(size);
-		curr_pos += size;
-	} while (curr_pos < data_size);
 
 	hash = SHA256_final(&ctx);
 	snprintf_hex_buffer(str_buf, sizeof(str_buf),
@@ -150,8 +144,17 @@ static void vboot_hash_all_chunks(void)
 	CPRINTS("hash done %s", str_buf);
 	in_progress = 0;
 	clock_enable_module(MODULE_FAST_CPU, 0);
+}
 
-	return;
+static void vboot_hash_all_chunks(void)
+{
+	do {
+		size_t size = min(CHUNK_SIZE, data_size - curr_pos);
+		hash_next_chunk(size);
+		curr_pos += size;
+	} while (curr_pos < data_size);
+
+	vboot_hash_finish();
 }
 
 /**
@@ -175,18 +178,8 @@ static void vboot_hash_next_chunk(void)
 
 	curr_pos += size;
 	if (curr_pos >= data_size) {
-		char str_buf[hex_str_buf_size(SHA256_PRINT_SIZE)];
-
 		/* Store the final hash */
-		hash = SHA256_final(&ctx);
-
-		snprintf_hex_buffer(str_buf, sizeof(str_buf),
-				    HEX_BUF(hash, SHA256_PRINT_SIZE));
-		CPRINTS("hash done %s", str_buf);
-
-		in_progress = 0;
-
-		clock_enable_module(MODULE_FAST_CPU, 0);
+		vboot_hash_finish();
 
 		/* Handle receiving abort during finalize */
 		if (want_abort)
