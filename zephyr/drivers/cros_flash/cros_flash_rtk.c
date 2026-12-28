@@ -450,8 +450,12 @@ static int cros_flash_rtk_protect_at_boot(const struct device *dev,
 	if ((new_flags & (EC_FLASH_PROTECT_RO_AT_BOOT |
 			  EC_FLASH_PROTECT_ALL_AT_BOOT)) == 0) {
 		/* Clear protection bits in status register */
-		write_bbram_flags(lock_flags);
-		return flash_set_status_for_prot(dev, 0, 0);
+		ret = flash_set_status_for_prot(dev, 0, 0);
+		if (ret == EC_SUCCESS) {
+			data->all_protected = 0;
+			write_bbram_flags(lock_flags);
+		}
+		return ret;
 	}
 
 	if (new_flags & EC_FLASH_PROTECT_RO_AT_BOOT) {
@@ -530,15 +534,23 @@ static int cros_flash_rtk_init(const struct device *dev)
 			/* Clear protection bits in status register */
 			ret = flash_set_status_for_prot(dev, 0, 0);
 		}
-		if ((lock_flags & EC_FLASH_PROTECT_ALL_AT_BOOT) &&
+		/*
+		 * Only latch ALL_AT_BOOT when HWWP is asserted. BBRAM stays
+		 * powered across EC resets (e.g., after disabling HWWP), and
+		 * ALL_AT_BOOT / ALL_NOW only apply while HWWP is active.
+		 * Leaving all_protected clear when HWWP is off allows SWWP
+		 * disable and flash writes (such as CBI) to succeed in the
+		 * same boot without an extra EC reset.
+		 */
+		if (write_protect_is_asserted() &&
+		    (lock_flags & EC_FLASH_PROTECT_ALL_AT_BOOT) &&
 		    (system_get_image_copy() == EC_IMAGE_RW)) {
 			data->all_protected = 1;
 			ret = flash_write_prot_reg(
 				dev, 0, CONFIG_PLATFORM_EC_FLASH_SIZE_BYTES, 1);
-		}
-		if (lock_flags & EC_FLASH_PROTECT_RO_AT_BOOT) {
-			ret |= flash_write_prot_reg(dev, CONFIG_WP_STORAGE_OFF,
-						    CONFIG_WP_STORAGE_SIZE, 1);
+		} else if (lock_flags & EC_FLASH_PROTECT_RO_AT_BOOT) {
+			ret = flash_write_prot_reg(dev, CONFIG_WP_STORAGE_OFF,
+						   CONFIG_WP_STORAGE_SIZE, 1);
 		}
 	}
 
