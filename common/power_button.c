@@ -21,6 +21,7 @@
 #include "timer.h"
 #include "util.h"
 
+#include <zephyr/irq.h>
 #include <zephyr/shell/shell.h>
 
 /* Console output macros */
@@ -197,16 +198,21 @@ DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, pb_chipset_shutdown,
 #endif
 
 #ifdef CONFIG_PLATFORM_EC_BTN_IGN_IN
+/* Protected by irq_lock() against concurrent resets. */
+static timestamp_t ign_start_time;
+
+static void btn_ign_in_chipset_inactive(void);
+
 /**
  * Handle button ignore logic for power button.
+ *
+ * Must be called with irq_lock() held.
  *
  * @param should_ignore Whether the current press should be suppressed.
  * @return Remaining microseconds to ignore the press.
  */
 static int btn_ign_in_get_remaining_time(bool should_ignore)
 {
-	static timestamp_t ign_start_time;
-
 	int ignore_us = 0;
 
 	if (should_ignore) {
@@ -289,11 +295,20 @@ test_export_static void power_button_change_deferred(void)
 		new_pressed && !debounced_power_pressed &&
 		chipset_in_state(CHIPSET_STATE_ON) &&
 		gpio_pin_get_dt(GPIO_DT_FROM_ALIAS(gpio_btn_ign_in)) == 1;
+	uint32_t key = irq_lock();
 	int ignore_us = btn_ign_in_get_remaining_time(should_ignore);
 
 	if (ignore_us > 0) {
 		hook_call_deferred(&power_button_change_deferred_data,
 				   ignore_us);
+	}
+	irq_unlock(key);
+
+	if (ignore_us > 0) {
+		if (!chipset_in_state(CHIPSET_STATE_ON)) {
+			btn_ign_in_chipset_inactive();
+			return;
+		}
 		CPRINTS("%s ignored", power_button.name);
 		return;
 	}
@@ -322,6 +337,23 @@ test_export_static void power_button_change_deferred(void)
 	if (new_pressed)
 		host_set_single_event(EC_HOST_EVENT_POWER_BUTTON);
 }
+
+#ifdef CONFIG_PLATFORM_EC_BTN_IGN_IN
+static void btn_ign_in_chipset_inactive(void)
+{
+	uint32_t key = irq_lock();
+
+	if (ign_start_time.val != 0) {
+		ign_start_time.val = 0;
+		hook_call_deferred(&power_button_change_deferred_data, -1);
+	}
+	irq_unlock(key);
+}
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, btn_ign_in_chipset_inactive,
+	     HOOK_PRIO_DEFAULT);
+DECLARE_HOOK(HOOK_CHIPSET_SHUTDOWN, btn_ign_in_chipset_inactive,
+	     HOOK_PRIO_DEFAULT);
+#endif
 
 static void power_button_simulate_deferred(void)
 {

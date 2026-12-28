@@ -6,6 +6,7 @@
 #include "chipset.h"
 #include "hooks.h"
 #include "include/power_button.h"
+#include "lid_switch.h"
 #include "timer.h"
 
 #include <zephyr/drivers/gpio.h>
@@ -27,12 +28,20 @@ BUILD_ASSERT(CONFIG_PLATFORM_EC_BTN_IGN_IN_DELAY_MS > TEST_TIMER_MARGIN_MS,
 #define TEST_CLEANUP_WAIT_MS (TEST_LONG_PRESS_MS + TEST_TIMER_MARGIN_MS)
 
 static int current_chipset_state;
+static int next_chipset_state;
+static int chipset_transition_after_checks;
 static int press_count;
 static int release_count;
 
 int chipset_in_state(int state_mask)
 {
-	return (state_mask & current_chipset_state) != 0;
+	int in_state = (state_mask & current_chipset_state) != 0;
+
+	if (chipset_transition_after_checks > 0 &&
+	    --chipset_transition_after_checks == 0) {
+		current_chipset_state = next_chipset_state;
+	}
+	return in_state;
 }
 
 static void power_button_change_hook(void)
@@ -64,11 +73,21 @@ static void deassert_btn_ign(void)
 		   "Failed to set BTN_IGN low");
 }
 
+static void set_power_button_gpio(bool pressed)
+{
+	const struct gpio_dt_spec *gp_pwr_btn =
+		GPIO_DT_FROM_NODELABEL(gpio_ec_pwr_btn_odl);
+
+	zassert_ok(gpio_emul_input_set_dt(gp_pwr_btn, pressed ? 0 : 1),
+		   "Failed to set power button GPIO");
+}
+
 static void btn_ign_in_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
 	current_chipset_state = CHIPSET_STATE_ON;
+	chipset_transition_after_checks = 0;
 	press_count = 0;
 	release_count = 0;
 	deassert_btn_ign();
@@ -79,7 +98,11 @@ static void btn_ign_in_after(void *fixture)
 	ARG_UNUSED(fixture);
 
 	get_time_mock = NULL;
+	chipset_transition_after_checks = 0;
 	deassert_btn_ign();
+	set_power_button_gpio(false);
+	power_button_interrupt(GPIO_POWER_BUTTON_L);
+	enable_lid_detect(true);
 	/* Allow any pending simulated press and deferred callback to finish. */
 	k_sleep(K_MSEC(TEST_CLEANUP_WAIT_MS));
 	zassert_equal(0, power_button_is_pressed(),
@@ -372,6 +395,114 @@ ZTEST(btn_ign_in, test_btn_ign_resets_timer_at_exact_expiry)
 	power_button_simulate_press(TEST_SHORT_PRESS_MS);
 	zassert_equal(1, power_button_is_pressed(),
 		      "Next press should be reported at exact expiry");
+}
+
+static void assert_inactive_hook_cancels_pending_timer(int inactive_state,
+						       enum hook_type hook)
+{
+	assert_btn_ign();
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should be ignored at window start");
+
+	/* Leave S0 before the ignore window expires while still held. */
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	current_chipset_state = inactive_state;
+	hook_notify(hook);
+
+	/*
+	 * Advance past the original ignore window; the deferred callback must
+	 * have been cancelled so no spurious press is reported while inactive.
+	 */
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Cancelled ignore timer should not report press");
+	zassert_equal(0, press_count,
+		      "Expected no spurious press while inactive");
+
+	/*
+	 * Resume before the simulated release fires so the fresh window depends
+	 * on the hook clearing ign_start_time (not on release).
+	 */
+	current_chipset_state = CHIPSET_STATE_ON;
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored immediately after resume");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored after hook reset");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported after full window");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_suspend_cancels_pending_timer)
+{
+	assert_inactive_hook_cancels_pending_timer(CHIPSET_STATE_SUSPEND,
+						   HOOK_CHIPSET_SUSPEND);
+}
+
+ZTEST(btn_ign_in, test_btn_ign_shutdown_cancels_pending_timer)
+{
+	assert_inactive_hook_cancels_pending_timer(CHIPSET_STATE_HARD_OFF,
+						   HOOK_CHIPSET_SHUTDOWN);
+}
+
+ZTEST(btn_ign_in, test_btn_ign_suspend_preserves_unrelated_debounce)
+{
+	/* Ensure lid is open so raw_power_button_pressed() reads the GPIO. */
+	enable_lid_detect(false);
+	zassert_true(lid_is_open(), "Lid should be open");
+
+	/* Queue a normal press debounce with BTN_IGN deasserted. */
+	set_power_button_gpio(true);
+	power_button_interrupt(GPIO_POWER_BUTTON_L);
+
+	/* Suspend with no active ignore window must not cancel the debounce. */
+	current_chipset_state = CHIPSET_STATE_SUSPEND;
+	hook_notify(HOOK_CHIPSET_SUSPEND);
+
+	k_sleep(K_MSEC(TEST_TIMER_MARGIN_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Normal debounce should complete across suspend");
+	zassert_equal(1, press_count, "Expected normal press event");
+}
+
+ZTEST(btn_ign_in, test_btn_ign_concurrent_s0_exit_cancels_timer)
+{
+	/*
+	 * Transition out of S0 right after should_ignore reads
+	 * chipset_in_state(CHIPSET_STATE_ON), before irq_lock() and the
+	 * post-unlock re-check.
+	 */
+	assert_btn_ign();
+	next_chipset_state = CHIPSET_STATE_SUSPEND;
+	chipset_transition_after_checks =
+		IS_ENABLED(CONFIG_PLATFORM_EC_POWER_BUTTON_KEYBOARD) ? 2 : 1;
+
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Power button should not be reported on S0 exit");
+	zassert_equal(0, press_count, "Expected no spurious press on S0 exit");
+
+	/* Advance past the original ignore window; timer must be cancelled. */
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS + TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Cancelled ignore timer should not report press");
+	zassert_equal(0, press_count,
+		      "Expected no spurious press while inactive");
+
+	/* Resuming before release must start a fresh ignore window. */
+	current_chipset_state = CHIPSET_STATE_ON;
+	power_button_simulate_press(TEST_LONG_PRESS_MS);
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored immediately after resume");
+	k_sleep(K_MSEC(TEST_BEFORE_TIMEOUT_MS));
+	zassert_equal(0, power_button_is_pressed(),
+		      "Next press should be ignored for a full window");
+	k_sleep(K_MSEC(TEST_AFTER_TIMEOUT_STEP_MS));
+	zassert_equal(1, power_button_is_pressed(),
+		      "Next press should be reported after full window");
 }
 
 ZTEST_SUITE(btn_ign_in, NULL, NULL, btn_ign_in_before, btn_ign_in_after, NULL);
