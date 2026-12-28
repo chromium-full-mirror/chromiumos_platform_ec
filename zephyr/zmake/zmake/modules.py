@@ -190,6 +190,7 @@ known_modules = {
         / "stm32"
     ),
     "intel_module_private": third_party_module,
+    "mtk_scp": third_party_module,
     "nanopb": lambda name, checkout: (
         checkout
         / "src"
