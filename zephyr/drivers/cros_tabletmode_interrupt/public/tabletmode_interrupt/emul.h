@@ -15,7 +15,7 @@
  *
  * @param is_ready New state of the bus driver's is_ready state.
  */
-void tabletmode_interrupt_set_device_ready(bool is_ready);
+__test_only void tabletmode_interrupt_set_device_ready(bool is_ready);
 
 /**
  * @brief Initialize the tablet mode driver
