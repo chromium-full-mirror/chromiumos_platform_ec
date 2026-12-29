@@ -50,42 +50,10 @@
 			};
 		};
 
-		power-state-discharge-s0 {
+		power-state-discharge {
 			charge-state = "LED_PWRS_DISCHARGE";
-			chipset-state = "POWER_S0";
 
-			/* Turn on Blue LED */
-			batt-led {
-				led-id = "EC_LED_ID_BATTERY_LED";
-				color-0 {
-					led-color = <&battery_led_blue>;
-				};
-			};
-		};
-
-		power-state-discharge-s3 {
-			charge-state = "LED_PWRS_DISCHARGE";
-			chipset-state = "POWER_S3";
-
-			/* One sec Amber, three secs Off */
-			batt-led {
-				led-id = "EC_LED_ID_BATTERY_LED";
-				color-0 {
-					led-color = <&battery_led_amber>;
-					period-ms = <1000>;
-				};
-				color-1 {
-					led-color = <&battery_led_off>;
-					period-ms = <3000>;
-				};
-			};
-		};
-
-		power-state-discharge-s5 {
-			charge-state = "LED_PWRS_DISCHARGE";
-			chipset-state = "POWER_S5";
-
-			/* Turn off */
+			/* Turn off across all system states (S0/S0ix/S3/S5) */
 			batt-led {
 				led-id = "EC_LED_ID_BATTERY_LED";
 				color-0 {
