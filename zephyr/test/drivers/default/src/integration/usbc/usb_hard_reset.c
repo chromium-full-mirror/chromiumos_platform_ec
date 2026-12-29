@@ -163,6 +163,28 @@ ZTEST_F(usb_hard_reset_source, test_vsafe0v_late)
 }
 
 /**
+ * @brief Enter ErrorRecovery when a PD-capable partner fails to drop VBUS to
+ *        vSafe0V after a Hard Reset. Checks that CC terminations are open
+ *        after PD_T_SAFE_0V (650 ms) expires and before PD_T_ERROR_RECOVERY
+ *        (240 ms) finishes.
+ */
+ZTEST_F(usb_hard_reset_source, test_vsafe0v_never)
+{
+	uint16_t role_ctrl;
+
+	/* Partner sends the Hard Reset and keeps VBUS present. */
+	fixture->src_ext.hard_reset_vbus_drop_delay = K_FOREVER;
+	tcpci_partner_common_send_hard_reset(&fixture->partner_emul);
+	k_sleep(K_MSEC(700));
+
+	zassert_ok(tcpci_emul_get_reg(fixture->tcpci_emul, TCPC_REG_ROLE_CTRL,
+				      &role_ctrl));
+	zassert_false(TCPC_REG_ROLE_CTRL_DRP(role_ctrl));
+	zassert_equal(TCPC_REG_ROLE_CTRL_CC1(role_ctrl), TYPEC_CC_OPEN);
+	zassert_equal(TCPC_REG_ROLE_CTRL_CC2(role_ctrl), TYPEC_CC_OPEN);
+}
+
+/**
  * @brief TestPurpose: Perform a hard reset where the VBUS present is late.
  */
 ZTEST_F(usb_hard_reset_source, test_vbus_present_late)

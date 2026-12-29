@@ -1398,6 +1398,17 @@ static bool tc_perform_snk_hard_reset(int port)
 
 		if (pd_timer_is_expired(port, TC_TIMER_TIMEOUT)) {
 			/*
+			 * A PD-capable partner that never drops VBUS to vSafe0V
+			 * after a Hard Reset cannot safely fall back to Type-C
+			 * 5 V rules. Enter ErrorRecovery to force a disconnect.
+			 */
+			if (pd_capable(port)) {
+				tc[port].ps_reset_state = PS_STATE0;
+				tc_start_error_recovery(port);
+				return true;
+			}
+
+			/*
 			 * No Vbus drop likely indicates a non-PD port partner,
 			 * move to the next stage anyway.
 			 */
