@@ -31,14 +31,14 @@
 
 &pwm5 {
 	status = "okay";
-	prescaler-cx = <PWM_PRESCALER_C6>;
+	prescaler-cx = <PWM_PRESCALER_C7>;
 	pinctrl-0 = <&pwm5_gpa5_default>;
 	pinctrl-names = "default";
 };
 
 &pwm4 {
 	status = "okay";
-	prescaler-cx = <PWM_PRESCALER_C6>;
+	prescaler-cx = <PWM_PRESCALER_C7>;
 	pinctrl-0 = <&pwm4_gpa4_default>;
 	pinctrl-names = "default";
 };

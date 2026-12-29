@@ -14,7 +14,7 @@
 /* gpio_led_1_l */
 &pwm2 {
 	status = "okay";
-	prescaler-cx = <PWM_PRESCALER_C6>;
+	prescaler-cx = <PWM_PRESCALER_C4>;
 	pinctrl-0 = <&pwm2_gpa2_default>;
 	pinctrl-names = "default";
 };
@@ -22,7 +22,7 @@
 /* gpio_led_2_l */
 &pwm3 {
 	status = "okay";
-	prescaler-cx = <PWM_PRESCALER_C6>;
+	prescaler-cx = <PWM_PRESCALER_C4>;
 	pinctrl-0 = <&pwm3_gpa3_default>;
 	pinctrl-names = "default";
 };
