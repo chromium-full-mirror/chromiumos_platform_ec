@@ -63,3 +63,9 @@ flash_fp_mcu-utils-test:
 	@python3 util/flash_fp_mcu_unittest.py
 
 utils-test: flash_fp_mcu-utils-test
+
+.PHONY: rtkupdate-utils-test
+rtkupdate-utils-test: $(out)/util/rtkupdate
+	@RTKUPDATE="$(out)/util/rtkupdate" python3 util/rtkupdate_unittest.py
+
+utils-test: rtkupdate-utils-test
