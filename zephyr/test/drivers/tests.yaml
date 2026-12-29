@@ -1868,6 +1868,19 @@ tests:
     extra_conf_files:
     - prj.conf
     - ec_host_cmd.conf
+  drivers.bb_retimer:
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_BB_RETIMER=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./bb_retimer/bb_retimer.dts
+  drivers.bb_retimer.dp21:
+    extra_configs:
+    - CONFIG_LINK_TEST_SUITE_BB_RETIMER=y
+    - CONFIG_PLATFORM_EC_USB_PD_DP21_MODE=y
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./bb_retimer/bb_retimer.dts
   drivers.usb_retimer_fw_update:
     tags:
     - host_cmd
@@ -1877,6 +1890,9 @@ tests:
     extra_conf_files:
     - prj.conf
     - usb_retimer_fw_update/prj.conf
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./bb_retimer/bb_retimer.dts
   drivers.usb_retimer_fw_update.ec_host_cmd:
     tags:
     - host_cmd
@@ -1887,6 +1903,9 @@ tests:
     - prj.conf
     - usb_retimer_fw_update/prj.conf
     - ec_host_cmd.conf
+    extra_dtc_overlay_files:
+    - ./boards/native_sim.overlay
+    - ./bb_retimer/bb_retimer.dts
   drivers.usbc_alt_mode:
     tags:
     - host_cmd
@@ -2119,8 +2138,6 @@ tests:
     extra_conf_files:
     - prj.conf
     - usbc_svdm_dfp_only/prj.conf
-    extra_dtc_overlay_files:
-    - usbc_svdm_dfp_only/boards/native_sim.overlay
   drivers.usbc_svdm_dfp_only.ec_host_cmd:
     tags:
     - host_cmd
@@ -2130,8 +2147,6 @@ tests:
     - prj.conf
     - usbc_svdm_dfp_only/prj.conf
     - ec_host_cmd.conf
-    extra_dtc_overlay_files:
-    - usbc_svdm_dfp_only/boards/native_sim.overlay
   drivers.usbc_tbt_mode:
     tags:
     - host_cmd

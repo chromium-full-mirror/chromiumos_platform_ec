@@ -65,6 +65,11 @@ config LINK_TEST_SUITE_BATTERY_CONFIG
 	help
 	  Include tests for battery info in CBI.
 
+config LINK_TEST_SUITE_BB_RETIMER
+	bool "Link and test the bb_retimer tests"
+	help
+	  Include tests for the Intel Burnside Bridge retimer driver.
+
 config LINK_TEST_SUITE_BUTTON
 	bool "Link tests for common/button.c"
 

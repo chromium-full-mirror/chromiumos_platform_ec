@@ -21,8 +21,6 @@
 &i2c3 {
 	status = "okay";
 
-	/delete-node/ bbretimer@42;
-
 	usb_c1_anx7452_emul: anx7452@10 {
 		compatible = "analogix,anx7452";
 		reg = <0x10>;

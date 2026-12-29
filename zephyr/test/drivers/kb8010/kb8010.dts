@@ -25,7 +25,6 @@
 &i2c3 {
 	status = "okay";
 
-	/delete-node/ bbretimer@42;
 	/delete-node/ ps8xxx_emul@b;
 
 	kb8010_emul: kb8010@8 {

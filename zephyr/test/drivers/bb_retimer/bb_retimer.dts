@@ -1,0 +1,24 @@
+/* Copyright 2026 The ChromiumOS Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
+
+/ {
+	usbc {
+		port1@1 {
+			usb-mux-chain-1 {
+				usb-muxes = <&usb_c1_bb_retimer_emul
+					     &virtual_mux_c1>;
+			};
+		};
+	};
+};
+
+&i2c3 {
+	usb_c1_bb_retimer_emul: bbretimer@42 {
+		compatible = "intel,jhl8040r";
+		reg = <0x42>;
+		reset-pin = <&usb_c1_rt_rst_odl>;
+		ls-en-pin = <&usb_c1_ls_en>;
+	};
+};
