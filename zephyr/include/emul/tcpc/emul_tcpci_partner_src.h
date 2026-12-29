@@ -38,6 +38,20 @@ struct tcpci_src_emul_data {
 	struct tcpci_partner_data *common_data;
 	/** Delayed work which is executed on SourceCapability timeout */
 	struct k_work_delayable source_capability_timeout;
+	/** Delayed work to drop VBUS to vSafe0V during a Hard Reset */
+	struct k_work_delayable hard_reset_vbus_drop_work;
+	/** Delayed work to restore VBUS during a Hard Reset */
+	struct k_work_delayable hard_reset_vbus_restore_work;
+	/**
+	 * Delay after a Hard Reset before dropping VBUS to vSafe0V.
+	 * Set to K_FOREVER to keep VBUS present.
+	 */
+	k_timeout_t hard_reset_vbus_drop_delay;
+	/**
+	 * Time to hold VBUS at vSafe0V during a Hard Reset before restoring
+	 * VBUS.
+	 */
+	k_timeout_t hard_reset_vbus_recover_delay;
 	/** Flag tracking if partner has received an Alert message */
 	bool alert_received;
 	/** Flag tracking if partner has received a Status message */

@@ -15,6 +15,12 @@
 
 LOG_MODULE_REGISTER(tcpci_src_emul, CONFIG_TCPCI_EMUL_LOG_LEVEL);
 
+/* Default Hard Reset VBUS delays: tPSHardReset (25-35 ms) and tSrcRecover
+ * (660-1000 ms).
+ */
+#define TCPCI_SRC_HARD_RESET_VBUS_DROP K_MSEC(30)
+#define TCPCI_SRC_HARD_RESET_VBUS_RECOVER K_MSEC(760)
+
 /**
  * @brief Start source capability timer. Capability message will be send after
  *        @p time.
@@ -206,6 +212,60 @@ static void tcpci_src_emul_source_capability_timeout(struct k_work *work)
 }
 
 /**
+ * @brief Drop VBUS to vSafe0V after tPSHardReset and schedule VBUS recovery
+ *
+ * @param work Pointer to work which triggered VBUS drop
+ */
+static void tcpci_src_emul_hard_reset_vbus_drop(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct tcpci_src_emul_data *data = CONTAINER_OF(
+		dwork, struct tcpci_src_emul_data, hard_reset_vbus_drop_work);
+	struct tcpci_partner_data *common_data = data->common_data;
+	struct i2c_common_emul_data *common_i2c = common_data->common_i2c;
+
+	i2c_common_emul_lock_data(common_i2c, K_FOREVER);
+
+	/* Make sure that work isn't stopped */
+	if (k_work_busy_get(work) & K_WORK_CANCELING) {
+		i2c_common_emul_unlock_data(common_i2c);
+		return;
+	}
+
+	tcpci_emul_set_vbus_level(common_data->tcpci_emul, VBUS_SAFE0V);
+	k_work_reschedule(&data->hard_reset_vbus_restore_work,
+			  data->hard_reset_vbus_recover_delay);
+	i2c_common_emul_unlock_data(common_i2c);
+}
+
+/**
+ * @brief Restore VBUS after tSrcRecover and advertise source capabilities
+ *
+ * @param work Pointer to work which triggered VBUS restore
+ */
+static void tcpci_src_emul_hard_reset_vbus_restore(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct tcpci_src_emul_data *data =
+		CONTAINER_OF(dwork, struct tcpci_src_emul_data,
+			     hard_reset_vbus_restore_work);
+	struct tcpci_partner_data *common_data = data->common_data;
+	struct i2c_common_emul_data *common_i2c = common_data->common_i2c;
+
+	i2c_common_emul_lock_data(common_i2c, K_FOREVER);
+
+	/* Make sure that work isn't stopped */
+	if (k_work_busy_get(work) & K_WORK_CANCELING) {
+		i2c_common_emul_unlock_data(common_i2c);
+		return;
+	}
+
+	tcpci_emul_set_vbus_level(common_data->tcpci_emul, VBUS_PRESENT);
+	tcpci_src_emul_send_capability_msg_with_timer(data, common_data, 1);
+	i2c_common_emul_unlock_data(common_i2c);
+}
+
+/**
  * @brief Perform action required by source device on hard or soft reset.
  *        Send source capabilities message and start SourceCapability timer.
  *
@@ -236,16 +296,28 @@ static void tcpci_src_emul_reset(struct tcpci_partner_extension *ext,
 static void tcpci_src_emul_hard_reset(struct tcpci_partner_extension *ext,
 				      struct tcpci_partner_data *common_data)
 {
+	struct tcpci_src_emul_data *data =
+		CONTAINER_OF(ext, struct tcpci_src_emul_data, ext);
+
 	if (common_data->power_role != PD_ROLE_SOURCE) {
 		return;
 	}
 
 	tcpci_partner_common_hard_reset_as_role(common_data, PD_ROLE_SOURCE);
-	tcpci_src_emul_reset(ext, common_data);
+	tcpci_src_emul_stop_source_capability_timer(data);
+	k_work_cancel_delayable(&data->hard_reset_vbus_restore_work);
+
+	if (K_TIMEOUT_EQ(data->hard_reset_vbus_drop_delay, K_FOREVER)) {
+		tcpci_src_emul_reset(ext, common_data);
+		return;
+	}
+
+	k_work_reschedule(&data->hard_reset_vbus_drop_work,
+			  data->hard_reset_vbus_drop_delay);
 }
 
 /**
- * @brief Disable source capabilities timer on disconnect
+ * @brief Disable source timers on disconnect
  *
  * @param ext Pointer to USB-C source device emulator extension
  * @param common_data Pointer to USB-C device emulator common data
@@ -257,6 +329,8 @@ static void tcpci_src_emul_disconnect(struct tcpci_partner_extension *ext,
 		CONTAINER_OF(ext, struct tcpci_src_emul_data, ext);
 
 	tcpci_src_emul_stop_source_capability_timer(data);
+	k_work_cancel_delayable(&data->hard_reset_vbus_drop_work);
+	k_work_cancel_delayable(&data->hard_reset_vbus_restore_work);
 }
 
 /**
@@ -412,6 +486,12 @@ tcpci_src_emul_init(struct tcpci_src_emul_data *data,
 
 	k_work_init_delayable(&data->source_capability_timeout,
 			      tcpci_src_emul_source_capability_timeout);
+	k_work_init_delayable(&data->hard_reset_vbus_drop_work,
+			      tcpci_src_emul_hard_reset_vbus_drop);
+	k_work_init_delayable(&data->hard_reset_vbus_restore_work,
+			      tcpci_src_emul_hard_reset_vbus_restore);
+	data->hard_reset_vbus_drop_delay = TCPCI_SRC_HARD_RESET_VBUS_DROP;
+	data->hard_reset_vbus_recover_delay = TCPCI_SRC_HARD_RESET_VBUS_RECOVER;
 	data->common_data = common_data;
 
 	/* Use common handler to initialize roles */

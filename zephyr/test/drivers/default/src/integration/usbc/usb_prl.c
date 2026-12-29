@@ -5,7 +5,6 @@
 
 #include "common.h"
 #include "ec_tasks.h"
-#include "emul/emul_isl923x.h"
 #include "emul/tcpc/emul_tcpci_partner_snk.h"
 #include "emul/tcpc/emul_tcpci_partner_src.h"
 #include "tcpm/tcpci.h"
@@ -266,15 +265,6 @@ ZTEST_F(usb_prl_test_sink, test_prl_hard_reset_and_recovery)
 
 	/* Send Hard Reset from partner */
 	tcpci_partner_common_send_hard_reset(&super_fixture->partner_emul);
-	k_sleep(K_MSEC(30));
-	isl923x_emul_set_adc_vbus(super_fixture->charger_emul, 0);
-	zassert_ok(tcpci_emul_set_vbus_level(super_fixture->tcpci_emul,
-					     VBUS_SAFE0V));
-
-	k_sleep(K_MSEC(660));
-	isl923x_emul_set_adc_vbus(super_fixture->charger_emul, 5000);
-	zassert_ok(tcpci_emul_set_vbus_level(super_fixture->tcpci_emul,
-					     VBUS_PRESENT));
 
 	k_sleep(K_SECONDS(3));
 

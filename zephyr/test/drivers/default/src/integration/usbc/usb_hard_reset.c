@@ -128,26 +128,14 @@ ZTEST_F(usb_hard_reset_source, test_normal)
 {
 	int state;
 
-	/* Partner sends the Hard Reset. */
+	/* Partner sends the Hard Reset and cycles VBUS automatically. */
 	tcpci_partner_common_send_hard_reset(&fixture->partner_emul);
-	/* Partner waits ~30 ms - 650 ms (PD_T_SAFE_0V) */
-	k_sleep(K_MSEC(30));
-	/* Partner drops to vSafe0V */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 0);
-	zassert_ok(tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_SAFE0V));
+	k_sleep(K_MSEC(50));
+	zassert_true(pd_check_vbus_level(TEST_USB_PORT, VBUS_SAFE0V));
 
-	/* Partner waits ~660 ms - 1000 ms (PD_T_SRC_RECOVER_MAX)
-	 * + 0 ms - 275 ms (PD_T_SRC_TURN_ON)
-	 */
-	k_sleep(K_MSEC(660));
-
-	/* Partner sets VBUS present */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 5000);
-	zassert_ok(
-		tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_PRESENT));
-
-	/* Wait for everything to settle, and check state. */
-	k_sleep(K_SECONDS(2));
+	/* Wait for VBUS recovery and PD re-negotiation. */
+	k_sleep(K_SECONDS(3));
+	zassert_true(pd_check_vbus_level(TEST_USB_PORT, VBUS_PRESENT));
 	state = get_state_tc(TEST_USB_PORT);
 	zassert_equal(state, /* TC_ATTACHED_SNK */ 7, "Got %d", state);
 	state = get_state_pe(TEST_USB_PORT);
@@ -162,23 +150,9 @@ ZTEST_F(usb_hard_reset_source, test_vsafe0v_late)
 {
 	int state;
 
-	/* Partner sends the Hard Reset. */
+	/* Drop VBUS later than PD_T_SAFE_0V (650 ms). */
+	fixture->src_ext.hard_reset_vbus_drop_delay = K_MSEC(660);
 	tcpci_partner_common_send_hard_reset(&fixture->partner_emul);
-	/* Partner more than ~30 ms - 650 ms (PD_T_SAFE_0V) */
-	k_sleep(K_MSEC(660));
-	/* Partner drops to vSafe0V */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 0);
-	zassert_ok(tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_SAFE0V));
-
-	/* Partner waits ~660 ms - 1000 ms (PD_T_SRC_RECOVER_MAX)
-	 * + 0 ms - 275 ms (PD_T_SRC_TURN_ON)
-	 */
-	k_sleep(K_MSEC(660));
-
-	/* Partner sets VBUS present */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 5000);
-	zassert_ok(
-		tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_PRESENT));
 
 	/* Wait for everything to settle, and check state. */
 	k_sleep(K_SECONDS(5));
@@ -195,23 +169,12 @@ ZTEST_F(usb_hard_reset_source, test_vbus_present_late)
 {
 	int state;
 
-	/* Partner sends the Hard Reset. */
-	tcpci_partner_common_send_hard_reset(&fixture->partner_emul);
-	/* Partner waits ~30 ms - 650 ms (PD_T_SAFE_0V) */
-	k_sleep(K_MSEC(30));
-	/* Partner drops to vSafe0V */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 0);
-	zassert_ok(tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_SAFE0V));
-
-	/* Partner waits more than ~660 ms - 1000 ms (PD_T_SRC_RECOVER_MAX)
-	 * + 0 ms - 275 ms (PD_T_SRC_TURN_ON)
+	/*
+	 * Restore VBUS later than PD_T_SRC_RECOVER_MAX + PD_T_SRC_TURN_ON
+	 * (1275 ms).
 	 */
-	k_sleep(K_MSEC(1300));
-
-	/* Partner sets VBUS present */
-	isl923x_emul_set_adc_vbus(fixture->charger_emul, 5000);
-	zassert_ok(
-		tcpci_emul_set_vbus_level(fixture->tcpci_emul, VBUS_PRESENT));
+	fixture->src_ext.hard_reset_vbus_recover_delay = K_MSEC(1300);
+	tcpci_partner_common_send_hard_reset(&fixture->partner_emul);
 
 	/* Wait for everything to settle, and check state. */
 	k_sleep(K_SECONDS(5));

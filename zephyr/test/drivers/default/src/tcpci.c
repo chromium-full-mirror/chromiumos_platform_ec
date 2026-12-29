@@ -571,6 +571,7 @@ ZTEST(tcpci, test_tcpci_partner_timeout_cancel)
 		emul_tcpci_generic_get_i2c_common_data(emul);
 	struct tcpci_partner_data partner = { 0 };
 	struct tcpci_src_emul_data src_ext = { 0 };
+	uint16_t pwr_status;
 
 	tcpci_partner_init(&partner, PD_REV20);
 	partner.extensions = tcpci_src_emul_init(&src_ext, &partner, NULL);
@@ -602,6 +603,53 @@ ZTEST(tcpci, test_tcpci_partner_timeout_cancel)
 	zassert_equal(partner.sop_msg_id, 0);
 	zassert_false(
 		k_work_delayable_is_pending(&partner.sender_response_timeout));
+
+	/*
+	 * Disconnect while hard_reset_vbus_drop_work is blocked on data_mtx,
+	 * then unlock and confirm the cancelled work does not drop VBUS to
+	 * vSafe0V or schedule VBUS restore.
+	 */
+	zassert_ok(tcpci_partner_connect_to_tcpci(&partner, emul));
+	zassert_ok(i2c_common_emul_lock_data(common_data, K_FOREVER));
+	k_work_reschedule(&src_ext.hard_reset_vbus_drop_work, K_MSEC(1));
+	k_msleep(5);
+	zassert_ok(tcpci_emul_disconnect_partner(emul));
+	zassert_ok(i2c_common_emul_unlock_data(common_data));
+	k_msleep(5);
+	zassert_false(k_work_delayable_is_pending(
+		&src_ext.hard_reset_vbus_restore_work));
+
+	/*
+	 * Disconnect while hard_reset_vbus_restore_work is blocked on data_mtx,
+	 * then unlock and confirm the cancelled work does not restore VBUS or
+	 * arm source_capability_timeout.
+	 */
+	zassert_ok(tcpci_partner_connect_to_tcpci(&partner, emul));
+	zassert_ok(i2c_common_emul_lock_data(common_data, K_FOREVER));
+	k_work_reschedule(&src_ext.hard_reset_vbus_restore_work, K_MSEC(1));
+	k_msleep(5);
+	zassert_ok(tcpci_emul_disconnect_partner(emul));
+	zassert_ok(i2c_common_emul_unlock_data(common_data));
+	k_msleep(5);
+	zassert_ok(
+		tcpci_emul_get_reg(emul, TCPC_REG_POWER_STATUS, &pwr_status));
+	zassert_false(pwr_status & TCPC_REG_POWER_STATUS_VBUS_PRES);
+	zassert_false(k_work_delayable_is_pending(
+		&src_ext.source_capability_timeout));
+
+	/*
+	 * Confirm K_FOREVER disables automatic VBUS drop on Hard Reset.
+	 */
+	zassert_ok(tcpci_partner_connect_to_tcpci(&partner, emul));
+	src_ext.hard_reset_vbus_drop_delay = K_FOREVER;
+	tcpci_partner_common_send_hard_reset(&partner);
+	k_msleep(50);
+	zassert_false(k_work_delayable_is_pending(
+		&src_ext.hard_reset_vbus_drop_work));
+	zassert_ok(
+		tcpci_emul_get_reg(emul, TCPC_REG_POWER_STATUS, &pwr_status));
+	zassert_true(pwr_status & TCPC_REG_POWER_STATUS_VBUS_PRES);
+	zassert_ok(tcpci_emul_disconnect_partner(emul));
 }
 
 static const struct tcpm_drv *saved_port0_drv;
