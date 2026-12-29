@@ -64,6 +64,7 @@
 
 *   [USB Updater](./usb_updater.md)
 *   [Remote DUT EC Flashing](./flash_dut.md)
+*   [Realtek EC Flash Monitor (RTK Flame)](../zephyr/chip/rtk_flame/README.md)
 
 ## USB
 
