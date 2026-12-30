@@ -41,6 +41,15 @@
  */
 #define DEFAULT_TIMEOUT SECOND
 
+/*
+ * Yield briefly if chipset_task() loops repeatedly within a 1-second window
+ * (e.g. during a power-signal storm) so lower-priority threads such as
+ * sysworkq can feed the watchdog.
+ */
+#define CHIPSET_BURST_WINDOW_US SECOND
+#define CHIPSET_BURST_YIELD_THRESHOLD 16
+#define CHIPSET_BURST_YIELD_MS 10
+
 /* Timeout for dropping back from S5 to G3 in seconds */
 #ifdef CONFIG_CMD_S5_TIMEOUT
 static int s5_inactivity_timeout = 10;
@@ -728,6 +737,9 @@ void chipset_task(void *u)
 	static enum power_state last_state;
 	uint32_t this_in_signals;
 	static uint32_t last_in_signals;
+	timestamp_t burst_window_end = { .val = 0 };
+	timestamp_t now;
+	int burst_count = 0;
 
 #ifdef CONFIG_BATTERY
 	/*
@@ -772,6 +784,16 @@ void chipset_task(void *u)
 			/* Call hooks before we enter G3 */
 			if (new_state == POWER_G3)
 				hook_notify(HOOK_CHIPSET_HARD_OFF);
+		}
+
+		now = get_time();
+		if (timestamp_expired(burst_window_end, &now)) {
+			burst_window_end.val =
+				now.val + CHIPSET_BURST_WINDOW_US;
+			burst_count = 1;
+		} else if (++burst_count >= CHIPSET_BURST_YIELD_THRESHOLD) {
+			burst_count = 0;
+			k_msleep(CHIPSET_BURST_YIELD_MS);
 		}
 	}
 }

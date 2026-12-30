@@ -66,6 +66,41 @@ FAKE_VALUE_FUNC(int, battery_wait_for_stable);
 
 static struct gpio_callback gpio_callback;
 
+#define MAX_STORM_TOGGLES 40
+static bool storm_active;
+static int storm_toggles;
+static int sysworkq_ran_at_toggle;
+static K_SEM_DEFINE(storm_work_done, 0, 1);
+
+static void storm_suspend_hook(void)
+{
+	if (storm_active && storm_toggles < MAX_STORM_TOGGLES) {
+		storm_toggles++;
+		gpio_emul_input_set(GPIO_DEVICE, AP_IN_SLEEP, 0);
+	}
+}
+DECLARE_HOOK(HOOK_CHIPSET_SUSPEND, storm_suspend_hook, HOOK_PRIO_DEFAULT);
+
+static void storm_resume_hook(void)
+{
+	if (storm_active && storm_toggles < MAX_STORM_TOGGLES) {
+		storm_toggles++;
+		gpio_emul_input_set(GPIO_DEVICE, AP_IN_SLEEP, 1);
+	}
+}
+DECLARE_HOOK(HOOK_CHIPSET_RESUME, storm_resume_hook, HOOK_PRIO_DEFAULT);
+
+static void storm_sysworkq_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	sysworkq_ran_at_toggle = storm_toggles;
+	storm_active = false;
+	gpio_emul_input_set(GPIO_DEVICE, AP_IN_SLEEP, 0);
+	k_sem_give(&storm_work_done);
+}
+static K_WORK_DEFINE(storm_work, storm_sysworkq_handler);
+
 int battery_is_present(void)
 {
 	return 1;
@@ -106,6 +141,38 @@ ZTEST(mtk_power, test_watchdog_reset_in_s3)
 	zassert_equal(chipset_get_shutdown_reason(), CHIPSET_RESET_AP_WATCHDOG);
 }
 
+ZTEST(mtk_power, test_ap_in_sleep_storm_does_not_starve_sysworkq)
+{
+	static const struct device *gpio_dev = GPIO_DEVICE;
+
+	/* Expire any burst window from start_in_s0() before starting. */
+	k_sleep(K_MSEC(1100));
+
+	storm_toggles = 0;
+	sysworkq_ran_at_toggle = -1;
+	k_sem_reset(&storm_work_done);
+	storm_active = true;
+
+	/*
+	 * Queue sysworkq work (lowest priority) and trigger an AP_IN_SLEEP_L
+	 * oscillation storm in TASK_ID_CHIPSET (higher priority). Verify
+	 * chipset_task() yields before exhausting MAX_STORM_TOGGLES so
+	 * sysworkq can run and feed the watchdog.
+	 */
+	k_work_submit(&storm_work);
+	zassert_ok(gpio_emul_input_set(gpio_dev, AP_IN_SLEEP, 1));
+
+	zassert_ok(k_sem_take(&storm_work_done, K_MSEC(500)));
+	zassert_true(sysworkq_ran_at_toggle > 0 &&
+			     sysworkq_ran_at_toggle < MAX_STORM_TOGGLES,
+		     "sysworkq ran at toggle %d (expected 1..%d)",
+		     sysworkq_ran_at_toggle, MAX_STORM_TOGGLES - 1);
+
+	/* Let chipset_task settle back to S0. */
+	k_sleep(K_MSEC(50));
+	zassert_equal(power_get_state(), POWER_S0);
+}
+
 void start_in_s0(void *fixture)
 {
 	static const struct device *gpio_dev = GPIO_DEVICE;
@@ -132,6 +199,7 @@ void start_in_s0(void *fixture)
 
 void mtk_cleanup(void *fixture)
 {
+	storm_active = false;
 	if (gpio_callback.handler != NULL) {
 		static const struct device *gpio_dev = GPIO_DEVICE;
 
