@@ -147,6 +147,12 @@ repo upload --cbr .
 # (The --cbr means "upload to the current branch")
 ```
 
+When backporting a fix from `cros/main` (or another branch) to a firmware
+branch, prefer Gerrit's Cherry Pick action or `git cherry-pick -x <SHA1>`, and
+preserve the original `Change-Id` trailer. Keeping `Change-Id` and the
+`(cherry picked from commit <SHA1>)` footer lets automated regression and
+cherry-pick trackers reliably match commits across branches.
+
 Here is a useful command to see commit differences between branches (change the
 branch1...branch2 as needed):
 
