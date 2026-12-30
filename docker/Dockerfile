@@ -134,6 +134,47 @@ RUN VPYTHON_FILE="/opt/repos/src/platform/ec/zephyr/zmake/.vpython3" && \
         fi; \
     fi
 
+# Install protoc and Python protobuf runtime matching Pigweed's pinned versions
+# so protoc, well-known .proto headers, and Python gencode stay in sync.
+RUN <<'EOF'
+set -eu
+PIGWEED_DIR="/opt/repos/src/third_party/pigweed"
+PROTOC_PKG='infra/3pp/tools/protoc/${platform}'
+PROTOC_VER="$(jq -er --arg pkg "${PROTOC_PKG}" \
+    '.packages[] | select(.path == $pkg) | .tags[0]' \
+    "${PIGWEED_DIR}/pw_env_setup/py/pw_env_setup/cipd_setup/pigweed.json")"
+CIPD_DIR="$(mktemp -d)"
+STAGE_DIR="$(mktemp -d)"
+PROTOBUF_REQS="${CIPD_DIR}/protobuf-reqs.txt"
+trap 'rm -rf "${CIPD_DIR}" "${STAGE_DIR}"' EXIT
+
+echo "${PROTOC_PKG} ${PROTOC_VER}" > "${CIPD_DIR}/ensure.txt"
+CIPD_PY_INSTALL_DIR="${CIPD_DIR}" python3 -B \
+    "${PIGWEED_DIR}/pw_env_setup/py/pw_env_setup/cipd_setup/wrapper.py" \
+    export -ensure-file "${CIPD_DIR}/ensure.txt" -root "${STAGE_DIR}"
+install -m u=rwx,go=rx "${STAGE_DIR}/bin/protoc" /usr/local/bin/protoc
+mkdir -p /usr/local/include/google
+cp -a "${STAGE_DIR}/include/google/protobuf" /usr/local/include/google/
+chmod -R a+rX /usr/local/include/google/protobuf
+
+# Smoke-check protoc and verify well-known .proto headers were installed.
+/usr/local/bin/protoc --version
+if [ ! -f /usr/local/include/google/protobuf/descriptor.proto ]; then
+    echo "Error: descriptor.proto missing from CIPD protoc package" >&2
+    exit 1
+fi
+
+LOCK_DIR="${PIGWEED_DIR}/pw_env_setup/py/pw_env_setup/virtualenv_setup"
+LOCKFILE="${LOCK_DIR}/upstream_requirements_linux_lock.txt"
+awk '/^protobuf==/{p=1} p{print; if (!/\\$/) exit}' "${LOCKFILE}" \
+    > "${PROTOBUF_REQS}"
+test -s "${PROTOBUF_REQS}"
+python3 -m pip install --no-cache-dir \
+    --break-system-packages --ignore-installed \
+    --require-hashes --no-deps --only-binary=:all: \
+    -r "${PROTOBUF_REQS}"
+EOF
+
 # Build and install rtkupdate host utility
 RUN g++ -O2 -Wall -o /usr/bin/rtkupdate \
     /opt/repos/src/platform/ec/util/rtkupdate.cc \
