@@ -179,6 +179,7 @@ EOF
 RUN g++ -O2 -Wall -o /usr/bin/rtkupdate \
     /opt/repos/src/platform/ec/util/rtkupdate.cc \
     /opt/repos/src/platform/ec/util/uart_utils.cc \
+    -I/opt/repos/src/platform/ec \
     -I/opt/repos/src/platform/ec/util
 
 # Build and install itecomdbgr host utility
