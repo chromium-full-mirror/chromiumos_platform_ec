@@ -23,6 +23,7 @@ choice CROS_SYSTEM_CHIP_SELECTION
 config CROS_SYSTEM_NPCX
 	bool "Nuvoton NPCX cros system driver"
 	depends on SOC_FAMILY_NPCX
+	select CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT
 	select PINCTRL if DT_HAS_NUVOTON_NPCX_POWER_PSL_ENABLED
 	help
 	  This option enables the cros system driver for the NPCX family of
@@ -33,6 +34,7 @@ config CROS_SYSTEM_NPCX
 config CROS_SYSTEM_IT8XXX2
 	bool "ITE IT8XXX2 cros system driver"
 	depends on SOC_FAMILY_ITE_EC
+	select CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT
 	help
 	  This option enables the cros system driver for the it8xxx2 family of
 	  processors.
@@ -58,6 +60,7 @@ config CROS_SYSTEM_NATIVE_POSIX
 config CROS_SYSTEM_STM32
 	bool "ST STM32 cros system driver"
 	depends on SOC_FAMILY_STM32 && IWDG_STM32
+	select CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT
 	select HWINFO
 	select REBOOT
 	help
@@ -75,6 +78,7 @@ config CROS_SYSTEM_REALTEK
 config CROS_SYSTEM_ET171
 	bool "Egis ET171 cros system driver"
 	depends on SOC_EGIS_ET171
+	select CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT
 	select SYSCON
 	select HWINFO
 	help
@@ -103,6 +107,17 @@ config CROS_SYSTEM_NONE
 	  cros_system drivers (e.g. Intel ISH boards).
 
 endchoice
+
+# TODO(b/580970304): Remove this Kconfig option and unconditionally clear
+# jump_data in RO once RW-to-RO sysjumps are removed.
+config CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT
+	bool "Chip driver clears reset-pin and power-on flags across sysjumps"
+	help
+	  Enable when the cros_system chip driver ensures
+	  EC_RESET_FLAG_RESET_PIN and EC_RESET_FLAG_POWER_ON are only reported
+	  after an actual hardware reset-pin assertion or power-on reset, and
+	  never on a sysjump. When enabled, RO init_jump_data() also discards
+	  stale jump_data if either of those reset flags is set.
 
 config CROS_SYSTEM_INIT_PRIORITY
 	int "cros_system initialization priority"

@@ -910,13 +910,27 @@ static void init_jump_data(void)
 	/*
 	 * If a sysjump target resets before init_jump_data() clears
 	 * jdata->magic, stale jump_data remains in RAM when RO boots.
-	 * Discard jump_data if RO booted from a reset (excluding POWER_ON
-	 * and RESET_PIN, which some chip drivers set even on a sysjump).
+	 * Discard jump_data if RO booted from a reset. Only include
+	 * POWER_ON and RESET_PIN when the chip driver guarantees they
+	 * are not set on a sysjump.
+	 *
+	 * TODO(b/580970304): Remove
+	 * CONFIG_CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT and unconditionally
+	 * clear jump_data in RO once RW-to-RO sysjumps are removed.
 	 */
-	if (IS_ENABLED(CONFIG_CROS_EC_RO) &&
-	    (reset_flags & (EC_RESET_FLAG_WATCHDOG | EC_RESET_FLAG_SOFT |
-			    EC_RESET_FLAG_HARD | EC_RESET_FLAG_HIBERNATE))) {
-		goto clear_jump_data;
+	if (IS_ENABLED(CONFIG_CROS_EC_RO)) {
+		uint32_t ro_discard_flags =
+			EC_RESET_FLAG_WATCHDOG | EC_RESET_FLAG_SOFT |
+			EC_RESET_FLAG_HARD | EC_RESET_FLAG_HIBERNATE;
+
+		if (IS_ENABLED(CONFIG_CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT)) {
+			ro_discard_flags |= EC_RESET_FLAG_POWER_ON |
+					    EC_RESET_FLAG_RESET_PIN;
+		}
+
+		if (reset_flags & ro_discard_flags) {
+			goto clear_jump_data;
+		}
 	}
 
 	/*

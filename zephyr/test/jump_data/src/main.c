@@ -551,6 +551,43 @@ ZTEST(jump_data, test_init_aborted_sysjump_watchdog_reset)
 	}
 }
 
+ZTEST(jump_data, test_init_aborted_sysjump_reset_pin_and_power_on)
+{
+	struct jump_data *jdata = GET_JUMP_DATA_PTR(struct jump_data, 0);
+	const uint32_t flags[] = {
+		EC_RESET_FLAG_RESET_PIN,
+		EC_RESET_FLAG_POWER_ON,
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(flags); i++) {
+		uint32_t flag = flags[i];
+
+		system_common_reset_state();
+		jdata->magic = JUMP_DATA_MAGIC;
+		jdata->version = 3;
+		jdata->reset_flags = EC_RESET_FLAG_OTHER;
+		jdata->struct_size = sizeof(struct jump_data);
+		jdata->jump_tag_total = 0;
+		system_set_reset_flags(flag);
+
+		system_common_pre_init();
+
+		if (IS_ENABLED(CONFIG_CROS_EC_RO) &&
+		    IS_ENABLED(CONFIG_CROS_SYSTEM_CLEAR_RESET_CAUSE_ON_BOOT)) {
+			zassert_equal(jdata->magic, 0);
+			zassert_equal(jdata->version, 0);
+			zassert_equal(system_jumped_to_this_image(), 0);
+			zassert_equal(system_get_reset_flags(), flag);
+		} else {
+			zassert_equal(jdata->magic, 0);
+			zassert_equal(system_jumped_to_this_image(), 1);
+			zassert_equal(system_get_reset_flags(),
+				      EC_RESET_FLAG_OTHER |
+					      EC_RESET_FLAG_SYSJUMP);
+		}
+	}
+}
+
 ZTEST(jump_data, test_pre_system_jump_defaults)
 {
 	chip_pre_system_jump();
